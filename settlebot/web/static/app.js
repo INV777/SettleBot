@@ -14,7 +14,8 @@ const STEP_NAMES = { normalize: "Read descriptor", dedupe: "Duplicate check", re
   bank_check: "Bank details check", post: "Post to books" };
 const MODE_NAMES = { replay: "Recorded responses", fixtures: "Test fixtures", live: "Live" };
 const SOURCE_NAMES = { fake: "Test fixture", crustdata_web: "Crustdata web search",
-  crustdata_identify: "Crustdata company identify", claude: "Claude" };
+  crustdata_identify: "Crustdata company identify", claude: "Claude",
+  fake_account_names: "Test fixture (bank account holder)" };
 const sourceName = (s) => SOURCE_NAMES[s] || s;
 const PROVIDER_NAMES = { crustdata: "Crustdata", "crustdata-replay": "Crustdata (replay)", anthropic: "Claude",
   fake: "Test fixture", razorpay: "Razorpay (test mode)" };

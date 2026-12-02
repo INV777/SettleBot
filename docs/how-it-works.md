@@ -87,6 +87,8 @@ Six steps, each checkpointed:
 5. **Bank check** for invoices: the vendor must be in the master, the live legal name must match the master, and the bank details must match. Lookalike names under an unknown vendor ID, and lookalike sender domains, are held as fraud. On bank lines, an unverified descriptor that resembles a known payee (`SW1GGY`) says so and is never matched to that payee.
 6. **Post** to the journal with a unique entry ID, so each line posts once.
 
+**Before the first payment to a vendor's bank details** (when `bank_name_check.provider` is set), step 5 also asks the bank who holds the account on file. The holder's name must be the vendor's legal name, the one a live source confirmed, and never the account name in the vendor master, because whoever edits the bank details can edit that too. Legal forms may be abbreviated (`PVT LTD`, `P. Ltd`) or left out, and `M/s` is ignored. A different person or company, a lookalike, or another legal form is `HELD_FRAUD`. A name that looks cut short, an account the bank reports as closed or not found, or a provider failure is `CANNOT_VERIFY`. The bank's answer is stored and cited like any other source. A confirmed account is remembered (by a hash of the number, never the number itself) and not asked about again. The check is behind a provider interface (`settlebot/bank_names.py`); only a fake provider exists so far.
+
 Files from a bank or accounts package are read before step 1 by `settlebot/importer.py`: offline rules, no network and no AI. See [What you can give it](running.md#what-you-can-give-it).
 
 ## Crash recovery
@@ -122,7 +124,7 @@ The suite earned its place on its first run: it found a re-sent invoice with a c
 
 | Requirement | How it is checked | Result |
 | --- | --- | --- |
-| Every `VERIFIED` fact is sourced: its quote appears verbatim in a response stored during the run | `grounding.py` on every fact; tests replay real Crustdata responses | 93 tests and the 40-case evaluation suite pass offline; CI runs both on Linux and Windows for every push |
+| Every `VERIFIED` fact is sourced: its quote appears verbatim in a response stored during the run | `grounding.py` on every fact; tests replay real Crustdata responses | 119 tests and the 40-case evaluation suite pass offline; CI runs both on Linux and Windows for every push |
 | Duplicates are never posted or paid; changed bank details are blocked; an unidentifiable payee gives `CANNOT_VERIFY`, not a guess | Fixture batches in `tests/` (`PAYTM*SHARMA TRD` must end as cannot verify) | Pass |
 | Restarts are exactly-once | `scripts/kill_test.py --rounds 20` (kills during verification) and `--pay --rounds 20` (kills during payment) | 20/20 rounds in each. In the payment test, 8 kills landed after the order reached Razorpay but before it was recorded; each restart adopted the order |
 | Limits hold: cost under `limits.max_cost_inr`, active time under `limits.max_time_seconds` | Guard checks before every paid call | Remaining lines fail closed to `CANNOT_VERIFY` |

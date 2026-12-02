@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import json
 import re
+import time
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -67,6 +68,9 @@ class FakeAccountNames(AccountNameSource):
         rec = self.accounts.get(f"{account}|{ifsc}") or {"status": "not_found"}
 
         def call() -> Fetched:
+            slow = float(self.ctx.options.get("slow", 0))   # kill tests: leave time to land a kill mid-call
+            if slow:
+                time.sleep(slow)
             body = {"account": mask_account(account), "ifsc": ifsc, "status": rec.get("status", "active"),
                     "name": rec.get("name")}
             return Fetched(body=json.dumps(body, ensure_ascii=False, sort_keys=True),
