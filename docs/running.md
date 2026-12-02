@@ -33,20 +33,20 @@ Runs and their database live in `console_data/` (git-ignored). Payments go to a 
 **Any bank or accounts export, as it comes.** The console (and `settlebot/importer.py`) reads a bank statement or a list of bills straight from the bank or the accounts software: `.xlsx`, old `.xls`, the HTML pages some banks save as `.xls`, and CSV or text with any delimiter or encoding. Everything is offline rules, with no network and no AI, so reading a file costs nothing.
 
 - **Finds the table:** skips the account details above it and the totals below it, picks the right sheet, and works without column names.
-- **Finds the columns:** from common headings ("Withdrawal Amt.", "Narration", "Dr/Cr", "Bill No", "Supplier"), and when there are none, from the numbers themselves: the column the balance moves by is the amount.
+- **Finds the columns:** from common headings ("Withdrawal Amt.", "Narration", "Dr/Cr", "Bill No", "Supplier", "Supplier GSTIN"), and when there are none, from the numbers themselves: the column the balance moves by is the amount.
 - **Cleans the values:** Indian amounts (`1,18,500.00`, `500.00 Dr`, `(860.50)`), dates in any common format, with day-first or month-first worked out from the file.
 - **Keeps only what it should check:** money going out. Money coming in and opening, closing and total rows are left out and listed.
 - **Shows its reading first:** a preview of each line with its row number in the file, and a dropdown for every column, the sheet, the header row, the date order and how money out is shown. A run can't start while a needed column is missing.
 
 ![What SettleBot read from a bank statement exported as old Excel: 5 payments going out under column names on row 7, with a dropdown for each column](screenshots/import-preview.png)
 
-**Or a JSON batch**, an array of bank lines and invoices. A line without `invoice_no` or `vendor_id` is treated as a bank line.
+**Or a JSON batch**, an array of bank lines and invoices. A line without `invoice_no` or `vendor_id` is treated as a bank line. `gstin` (the vendor's GSTIN as printed on the invoice) is optional; when it is there it is checked, and so are `gstin` and `pan` on the vendor's record in the vendor master.
 
 ```json
 [
   {"date": "2026-10-03", "description": "RAZ*SWIGGY BLR", "amount_inr": 1240},
   {"kind": "invoice", "invoice_no": "INV-101", "vendor_id": "V001", "date": "2026-10-05",
-   "description": "VRL Logistics", "amount_inr": 48000,
+   "description": "VRL Logistics", "amount_inr": 48000, "gstin": "29AABCV5911R1ZN",
    "bank_account": {"account_number": "50100123450001", "ifsc": "HDFC0000123", "name": "VRL LOGISTICS LIMITED"}}
 ]
 ```
@@ -59,8 +59,8 @@ Runs and their database live in `console_data/` (git-ignored). Payments go to a 
 | --- | --- | --- | --- |
 | `VERIFIED` | Legal payee and account backed by a cited source | Yes, once | Invoices, after approval |
 | `HELD_DUPLICATE` | Same date, descriptor and amount as an earlier line (invoices: same vendor, invoice number and amount) | Only if a person releases it | No |
-| `HELD_FRAUD` | Invoice bank details differ from the vendor master, or the invoice imitates a known vendor | No | Never from this batch |
-| `CANNOT_VERIFY` | No source settles the payee, sources disagree, or a limit was reached; names what is missing | No | No |
+| `HELD_FRAUD` | Invoice bank details differ from the vendor master, the invoice imitates a known vendor, or its GSTIN carries another company's PAN | No | Never from this batch |
+| `CANNOT_VERIFY` | No source settles the payee, sources disagree, a GSTIN or PAN is malformed, or a limit was reached; names what is missing | No | No |
 
 Each fact cites the source, the URL, the exact field or passage, the record date where the source gives one, and when it was retrieved. Example from a real run: payee **Swiggy Limited**, from `results[2].snippet`, which reads "Name of the Listed Entity Swiggy Limited…" in a Crustdata web search response, retrieved 22 Nov 2026.
 

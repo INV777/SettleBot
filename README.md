@@ -15,7 +15,7 @@
 
 ![The SettleBot console: a run is crashed halfway through a lookup, resumed, and a line's evidence opened in the stored API response](docs/screenshots/console-demo.gif)
 
-| ₹12 a line | 82 of 83 | 20 of 20 | ₹0 |
+| ₹12 a line | 88 of 89 | 20 of 20 | ₹0 |
 | :---: | :---: | :---: | :---: |
 | charged only when no person was needed, against ₹50–200 an invoice outsourced | evaluation lines answered right, none of them unsafe | crash rounds with nothing posted or paid twice | to try the demo or read a file: no live calls, no AI |
 
@@ -36,7 +36,7 @@ Every line ends with one of four verdicts:
 | --- | --- |
 | **Verified** | The payee and account are backed by a cited source. Posted once; invoices are paid after approval. |
 | **Held: duplicate** | Matches an earlier line or invoice. Posted only if a person releases it. |
-| **Held: do not pay** | The bank details differ from the vendor master, or the invoice imitates a known vendor. |
+| **Held: do not pay** | The bank details differ from the vendor master, the invoice imitates a known vendor, or its GSTIN belongs to another company. |
 | **Cannot verify** | No source settles it. SettleBot says what is missing instead of guessing. |
 
 ## See it
@@ -57,6 +57,7 @@ Every line ends with one of four verdicts:
 - **Cited answers.** Each verified fact names its source, the exact field or passage, the record date and when it was fetched.
 - **Account coding** from the chart of accounts in config (Swiggy goes to 6110 Staff meals).
 - **Fraud and duplicate holds.** Changed bank details, lookalike names (`VRL Logistlcs`) and sender domains (`vrlgr0up.in`), re-sent invoices (`INV-0101` is `INV-101`). The reason names the exact edit.
+- **GSTIN and PAN checks**, offline. A mistyped GSTIN fails its check character and is held; a valid GSTIN that carries a different PAN from the vendor on file is another company's invoice and is never paid. The same PAN registered in another state is the same vendor.
 - **Exactly-once posting and payment** across `kill -9` restarts. A retry asks the payment provider before creating anything.
 - **Any bank or accounts export.** Excel, old `.xls`, CSV or text, read offline without AI. Preview it and fix any column before a run.
 - **Approval rules in config**, such as two approvers from ₹1,00,000. Decisions are stored and survive restarts.
@@ -110,9 +111,9 @@ Architecture, data sources, crash recovery and privacy in full: [How SettleBot w
 
 ## How we know it works
 
-- **Evaluation suite.** 40 hard cases (83 lines) an accounts clerk would recognise, scored +1 right, 0 for an honest "cannot verify" and −2 wrong. CI fails on any wrong or unsafe answer. [Results by category](evals/RESULTS.md).
+- **Evaluation suite.** 46 hard cases (89 lines) an accounts clerk would recognise, scored +1 right, 0 for an honest "cannot verify" and −2 wrong. CI fails on any wrong or unsafe answer. [Results by category](evals/RESULTS.md).
 - **Kill tests.** The worker is killed at random while checking and while paying; 20 of 20 rounds end with nothing posted or paid twice.
-- **CI on Linux and Windows** runs 119 tests, the evaluation suite and both kill tests on every push and pull request.
+- **CI on Linux and Windows** runs 162 tests, the evaluation suite and both kill tests on every push and pull request.
 
 ## Why a 3PL would pay for it
 

@@ -262,7 +262,7 @@ function previewTable(imp) {
       <thead><tr><th scope="col">Row</th><th scope="col">Invoice</th><th scope="col">Vendor</th><th scope="col">Date</th>
         <th scope="col" class="num">Amount</th><th scope="col">Pay to</th></tr></thead>
       <tbody>${rows.map((l) => `<tr><td class="line-no">${l.source.row}</td><td>${esc(l.invoice_no || "–")}</td>
-        <td>${esc(l.description || "")}${l.vendor_id ? `<br><span class="small muted">${esc(l.vendor_id)}</span>` : `<br><span class="small muted">No vendor ID</span>`}</td>
+        <td>${esc(l.description || "")}${l.vendor_id ? `<br><span class="small muted">${esc(l.vendor_id)}</span>` : `<br><span class="small muted">No vendor ID</span>`}${l.gstin ? `<br><span class="small muted">GSTIN ${esc(l.gstin)}</span>` : ""}</td>
         <td>${esc(fmtDate(l.date))}</td><td class="num">${money(l.amount_inr)}</td>
         <td class="small">${l.bank_account ? `${esc(l.bank_account.account || "")}${l.bank_account.ifsc ? `, ${esc(l.bank_account.ifsc)}` : ""}` : "–"}</td></tr>`).join("")}</tbody>
     </table>`;
@@ -476,6 +476,7 @@ function detailHtml(l, runId) {
   const facts = [];
   if (l.invoice_no) facts.push(["Invoice", l.invoice_no]);
   if (l.vendor_id) facts.push(["Vendor", l.vendor_id]);
+  if (l.gstin) facts.push(["GSTIN", l.gstin]);
   if (l.bank_account) facts.push(["Pay to", `${l.bank_account.name || ""}, account ${l.bank_account.account}, IFSC ${l.bank_account.ifsc}`]);
   if (l.sender_email) facts.push(["Sent from", l.sender_email]);
   if (l.account) facts.push(["Account", l.account]);
