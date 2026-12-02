@@ -8,14 +8,16 @@ from pathlib import Path
 from typing import Any
 
 from .accounts import map_account
+from .bank_names import account_and_ifsc, build_account_names, compare_holder
 from .entities import canonical, corroborates
 from .grounding import name_in_passage, passage_in_body
 from .ledger import Guard, Ledger, LimitReached
 from .models import Citation, Decision, LineItem, Status, sha256
 from .normalize import fingerprint, invoice_number_key, normalize_descriptor
+from .pii_guard import mask_account
 from .sources import SourceContext, build_sources
 from .sources.base import PermanentError
-from .store import Store
+from .store import Store, now_iso
 from .vendors import check_invoice, load_vendor_master
 
 STEPS = ["normalize", "dedupe", "resolve", "decide", "bank_check", "post"]
@@ -58,6 +60,7 @@ class Runner:
         ctx = SourceContext(store, self.ledger, cfg, run_id, self.options)
         names = self.options.get("sources") or cfg.get("sources", {}).get("order", [])
         self.sources = build_sources(names, ctx)
+        self.account_names = build_account_names(cfg, ctx)
         if decider is None:
             from .llm import make_decider  # lazy: llm imports this module
             decider = make_decider(cfg, self.options)
@@ -199,9 +202,62 @@ class Runner:
 
     def step_bank_check(self, item: LineItem, key: str, done: dict, attempt: int):
         d = check_invoice(item, Decision.from_dict(done["decide"]), self.vendor_master)
-        effects = [("UPDATE items SET status=?, decision_json=?, updated_at=datetime('now') WHERE run_id=? AND item_key=?",
-                    (d.status.value, d.to_json(), self.run_id, key))]
+        effects: list = []
+        if self.account_names and item.kind == "invoice" and d.status == Status.VERIFIED:
+            d, effects = self._account_holder(key, d, attempt)
+        effects.append(("UPDATE items SET status=?, decision_json=?, updated_at=datetime('now') WHERE run_id=? "
+                        "AND item_key=?", (d.status.value, d.to_json(), self.run_id, key)))
         return d.to_dict(), effects
+
+    def _account_holder(self, key: str, d: Decision, attempt: int) -> tuple[Decision, list]:
+        """Before the first payment to a vendor's bank details, the bank must name the vendor as the holder."""
+        vendor = self.vendor_master[d.extra["vendor_id"]]
+        account, ifsc = account_and_ifsc(vendor.get("bank_account"))
+        shown = f"account {mask_account(account)} (IFSC {ifsc})"
+        acc_sha = sha256(account)
+
+        def hold(status: Status, explanation: str, missing: list[str] | None = None) -> tuple[Decision, list]:
+            d.status, d.explanation, d.missing = status, explanation, missing or []
+            return d, []
+
+        prior = self.store.one("SELECT holder_name, checked_at FROM account_names WHERE vendor_id=? AND account_sha=? "
+                               "AND ifsc=?", (vendor["vendor_id"], acc_sha, ifsc))
+        if prior:
+            d.explanation += (f" The bank confirmed '{prior['holder_name']}' as the holder of {shown} on "
+                              f"{prior['checked_at'][:10]}.")
+            return d, []
+        try:
+            self.guard.check(time.monotonic())
+            got = self.account_names.holder(account, ifsc, item_key=key, step="bank_check", attempt=attempt)
+        except LimitReached as e:
+            self.limit_hit = True
+            return hold(Status.CANNOT_VERIFY, "Stopped before asking the bank who holds the account, because a run "
+                        "limit was reached.", [str(e)])
+        except PermanentError as e:
+            return hold(Status.CANNOT_VERIFY, "The account holder's name could not be checked. Held for a person.",
+                        [f"The bank could not say who holds {shown}: {e}. A person confirms the account with the "
+                         "vendor before the first payment to it."])
+        if got.status != "active":
+            return hold(Status.CANNOT_VERIFY, "The bank account on file cannot be paid. Held for a person.",
+                        [f"The bank reports {shown} as {got.status.replace('_', ' ')}. Check the vendor master's bank "
+                         "details with the vendor through a contact on file."])
+        if got.citation:
+            d.citations.append(got.citation)
+        d.extra["account_holder"] = got.name
+        verdict, why = compare_holder(got.name or "", vendor["legal_name"])
+        if verdict == "unclear":
+            return hold(Status.CANNOT_VERIFY, "The account holder's name may not be the vendor's. Held for a person.",
+                        [f"The bank names '{got.name}' as the holder of {shown}; {why}, so a person compares it "
+                         f"with '{vendor['legal_name']}' before the first payment."])
+        if verdict == "mismatch":
+            return hold(Status.HELD_FRAUD, f"The bank names '{got.name}' as the holder of {shown}, not vendor "
+                        f"{vendor['vendor_id']} '{vendor['legal_name']}' ({why}). Payment blocked; confirm the "
+                        "vendor's bank details through a contact on file.")
+        d.explanation += f" The bank names '{got.name}' as the holder of {shown}, which is the vendor."
+        return d, [("INSERT OR IGNORE INTO account_names (vendor_id, account_sha, ifsc, holder_name, evidence_id, "
+                    "run_id, checked_at) VALUES (?,?,?,?,?,?,?)",
+                    (vendor["vendor_id"], acc_sha, ifsc, got.name,
+                     got.citation.evidence_id if got.citation else None, self.run_id, now_iso()))]
 
     def step_post(self, item: LineItem, key: str, done: dict, attempt: int):
         d = Decision.from_dict(done["bank_check"])

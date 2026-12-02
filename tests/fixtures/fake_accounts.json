@@ -1,0 +1,8 @@
+{
+  "_comment": "FICTIONAL account-holder names for the fake account-name provider (tests and fixtures only). Keys are account number|IFSC from data/vendor_master.json and tests/fixtures/invoices_sample.json.",
+  "accounts": {
+    "50100123450001|HDFC0000123": {"status": "active", "name": "VRL LOGISTICS LTD"},
+    "00020456780002|ICIC0000020": {"status": "active", "name": "TCI EXPRESS LIMITED"},
+    "91201000300003|CITI0000002": {"status": "active", "name": "AMAZON WEB SERVICES EMEA S"}
+  }
+}

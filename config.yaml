@@ -40,6 +40,13 @@ payments:
   currency: INR
   receipt_prefix: "sb_"     # receipt = prefix + 32 hex chars (Razorpay max is 40)
 
+bank_name_check:
+  # Before the first payment to a vendor's bank details, ask the bank who holds the account, and hold the
+  # invoice unless the holder is the vendor. "off" = no check. "fake" = tests and fixtures only. A live
+  # account-validation provider is not wired yet (a human decision).
+  provider: "off"
+  fake_fixture: tests/fixtures/fake_accounts.json
+
 approvals:
   # One rule per line. Of the rules that match an action and amount, the one with the highest
   # min_amount_inr decides how many different people must approve.
