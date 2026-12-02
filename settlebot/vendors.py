@@ -1,9 +1,11 @@
 """Vendor master checks for invoices: the payee must be a known vendor, the live legal name
-must match the master record, and the bank details must not have changed."""
+must match the master record, the bank details must not have changed, and the tax IDs (GSTIN and
+PAN) must be well formed and belong to the vendor on file."""
 from __future__ import annotations
 
 import json
 import re
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
@@ -11,6 +13,7 @@ from .entities import canonical
 from .lookalike import compare_domains, compare_names, core_name, email_domain
 from .models import Decision, LineItem, Status
 from .pii_guard import mask_account
+from .registry_ids import compact, gstin_problem, mask_pan, pan_of_gstin, pan_problem, state_of_gstin
 
 
 def load_vendor_master(cfg: dict[str, Any]) -> dict[str, dict[str, Any]]:
@@ -48,6 +51,74 @@ def lookalike_vendor(name: str | None, master: dict[str, dict[str, Any]], exclud
     return None
 
 
+@dataclass
+class TaxIdFindings:
+    """What the GSTIN on an invoice and the IDs on its vendor record say, checked offline."""
+    problems: list[str] = field(default_factory=list)  # malformed or contradictory IDs: a person fixes them
+    other_entity: str | None = None                     # the invoice's GSTIN belongs to another legal entity
+    notes: list[str] = field(default_factory=list)      # worth saying on a line that passes
+    extra: dict[str, Any] = field(default_factory=dict)
+
+
+def check_tax_ids(item: LineItem, vendor: dict[str, Any] | None) -> TaxIdFindings:
+    """Check the invoice's GSTIN and the vendor master's GSTIN and PAN, and compare the PAN inside the
+    invoice's GSTIN with the vendor's PAN on file. IDs that are missing are not checked."""
+    f = TaxIdFindings()
+    inv = compact(item.raw.get("gstin"))
+    inv_ok = False
+    if inv:
+        f.extra["invoice_gstin"] = inv
+        why = gstin_problem(inv)
+        if why:
+            f.problems.append(f"The GSTIN on the invoice, {inv}, {why}. Ask the vendor for a corrected invoice.")
+        else:
+            inv_ok = True
+    if vendor is None:
+        return f
+
+    vid = vendor["vendor_id"]
+    m_gstin, m_pan = compact(vendor.get("gstin")), compact(vendor.get("pan"))
+    pans: dict[str, str] = {}  # where the vendor's PAN on file comes from -> that PAN
+    if m_gstin:
+        why = gstin_problem(m_gstin)
+        if why:
+            f.problems.append(f"Vendor {vid}'s GSTIN in the vendor master, {m_gstin}, {why}. Correct the vendor master.")
+        else:
+            pans["gstin"] = pan_of_gstin(m_gstin)
+    if m_pan:
+        why = pan_problem(m_pan)
+        if why:
+            f.problems.append(f"Vendor {vid}'s PAN in the vendor master ({mask_pan(m_pan)}) {why}. "
+                              "Correct the vendor master.")
+        else:
+            pans["pan"] = m_pan
+    if len(set(pans.values())) > 1:
+        f.problems.append(f"The vendor master contradicts itself for {vid}: its GSTIN {m_gstin} carries PAN "
+                          f"{mask_pan(pans['gstin'])}, but the PAN on file is {mask_pan(pans['pan'])}. "
+                          "Correct the vendor master.")
+        return f
+    if not inv_ok:
+        return f
+    if not pans:
+        if not (m_gstin or m_pan):
+            f.notes.append(f"Vendor {vid} has no GSTIN or PAN on file, so the invoice's GSTIN {inv} was checked "
+                           "for format only.")
+        return f
+
+    want, got = next(iter(pans.values())), pan_of_gstin(inv)
+    if got != want:
+        f.extra.update(invoice_pan=mask_pan(got), pan_on_file=mask_pan(want))
+        f.other_entity = (f"The GSTIN on the invoice, {inv}, carries PAN {mask_pan(got)}: a different legal entity "
+                          f"from vendor {vid} '{vendor['legal_name']}', whose PAN on file is {mask_pan(want)}. "
+                          "Payment blocked; confirm with the vendor through a contact on file.")
+    elif m_gstin and inv != m_gstin:
+        f.notes.append(f"The invoice's GSTIN {inv} ({state_of_gstin(inv)}) is another registration of the same PAN "
+                       f"as the vendor master's {m_gstin} ({state_of_gstin(m_gstin)}).")
+    else:
+        f.notes.append(f"The invoice's GSTIN {inv} matches the vendor's {'GSTIN' if m_gstin else 'PAN'} on file.")
+    return f
+
+
 def check_invoice(item: LineItem, decision: Decision, master: dict[str, dict[str, Any]]) -> Decision:
     """Return the decision to keep for an invoice line (bank lines pass through unchanged)."""
     if item.kind != "invoice" or decision.status == Status.HELD_DUPLICATE:
@@ -80,7 +151,14 @@ def check_invoice(item: LineItem, decision: Decision, master: dict[str, dict[str
                         lookalike_domain=sender, domain_on_file=k, lookalike_reason=why)
             decision.extra["sender_domain_not_on_file"] = sender
 
+    # Tax IDs. A GSTIN that carries another PAN is another legal entity's invoice: never paid.
+    ids = check_tax_ids(item, vendor)
+    if ids.other_entity:
+        return _hold_fraud(decision, ids.other_entity, **ids.extra)
+    decision.extra.update(ids.extra)
+
     if decision.status != Status.VERIFIED:
+        decision.missing += ids.problems
         return decision
     if vendor is None:
         names = {core_name(invoice_name or ""), core_name(decision.payee or "")} - {""}
@@ -90,13 +168,14 @@ def check_invoice(item: LineItem, decision: Decision, master: dict[str, dict[str
         if same:
             decision.missing.append(f"The name matches vendor {same[0]['vendor_id']} '{same[0]['legal_name']}'; "
                                     "check whether this is the same vendor under a new ID before paying.")
+        decision.missing += ids.problems
         decision.explanation = "Unknown vendor. Held for a person."
         return decision
     if canonical(vendor["legal_name"]) != canonical(decision.payee or ""):
         why = compare_names(vendor["legal_name"], decision.payee or "")
         decision.status = Status.CANNOT_VERIFY
         decision.missing = [f"Live source names '{decision.payee}', but the vendor master says "
-                            f"'{vendor['legal_name']}'" + (f" ({why})." if why else ".")]
+                            f"'{vendor['legal_name']}'" + (f" ({why})." if why else ".")] + ids.problems
         decision.explanation = "The live record does not match the vendor master. Held for a person."
         return decision
     got, want = _acct(item.bank_account), _acct(vendor.get("bank_account"))
@@ -112,6 +191,13 @@ def check_invoice(item: LineItem, decision: Decision, master: dict[str, dict[str
                                 f"(account {mask_account(want[0])}, IFSC {want[1]}). Payment blocked; confirm "
                                 "the change with the vendor through a contact on file, not the invoice.")
         return decision
+    if ids.problems:
+        decision.status = Status.CANNOT_VERIFY
+        decision.missing = ids.problems
+        decision.explanation = "A GSTIN or PAN on this invoice or in the vendor master is not valid. Held for a person."
+        return decision
     decision.extra["vendor_id"] = vendor["vendor_id"]
     decision.explanation += f" Vendor {vendor['vendor_id']} found in the vendor master; bank details match."
+    for note in ids.notes:
+        decision.explanation += " " + note
     return decision

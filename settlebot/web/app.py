@@ -374,7 +374,7 @@ def create_app(data_dir: str | Path | None = None, config_path: str | Path | Non
             lines.append({**row,
                           "steps": [{"step": s, **st.get(s, {"status": "WAITING", "attempts": 0})} for s in STEPS],
                           "invoice_no": raw.get("invoice_no"), "vendor_id": raw.get("vendor_id"),
-                          "sender_email": raw.get("sender_email"),
+                          "sender_email": raw.get("sender_email"), "gstin": raw.get("gstin"),
                           "bank_account": _masked_bank(raw.get("bank_account"))})
         pending = [{"line": p["item"]["line_no"], "action": p["action"], "amount_inr": p["amount_inr"],
                     "need": p["need"],
