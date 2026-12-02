@@ -193,3 +193,14 @@ def test_shipped_fixture_covers_the_sample_vendors(tmp_path):
                           str(ROOT / "tests/fixtures/fake_accounts.json"))
     assert lines[1]["status"] == "VERIFIED" and "VRL LOGISTICS LTD" in lines[1]["explanation"]
     assert lines[2]["status"] == "HELD_FRAUD"
+
+
+def test_invoice_matched_by_gstin_gets_the_holder_check_too(tmp_path):
+    """An invoice with no vendor ID, matched to V001 by its GSTIN, is checked against V001's legal name."""
+    master = json.loads((ROOT / "data" / "vendor_master.json").read_text(encoding="utf-8"))
+    next(v for v in master["vendors"] if v["vendor_id"] == "V001")["gstin"] = "29AABCV5911R1ZN"
+    (tmp_path / "vm.json").write_text(json.dumps(master), encoding="utf-8")
+    fx = accounts(tmp_path, **{"50100123450001|HDFC0000123": {"status": "active", "name": "RAMESH KUMAR"}})
+    line = dict(invoice("G1", 1000, vendor_id=None), gstin="29AABCV5911R1ZN")
+    store, _, lines = run(tmp_path, [line], fx, vendor_master=str(tmp_path / "vm.json"))
+    assert lines[1]["status"] == "HELD_FRAUD" and "not vendor V001" in lines[1]["explanation"]

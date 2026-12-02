@@ -15,7 +15,7 @@
 
 ![The SettleBot console: a run is crashed halfway through a lookup, resumed, and a line's evidence opened in the stored API response](docs/screenshots/console-demo.gif)
 
-| ₹12 a line | 88 of 89 | 20 of 20 | ₹0 |
+| ₹12 a line | 94 of 95 | 20 of 20 | ₹0 |
 | :---: | :---: | :---: | :---: |
 | charged only when no person was needed, against ₹50–200 an invoice outsourced | evaluation lines answered right, none of them unsafe | crash rounds with nothing posted or paid twice | to try the demo or read a file: no live calls, no AI |
 
@@ -58,6 +58,7 @@ Every line ends with one of four verdicts:
 - **Account coding** from the chart of accounts in config (Swiggy goes to 6110 Staff meals).
 - **Fraud and duplicate holds.** Changed bank details, lookalike names (`VRL Logistlcs`) and sender domains (`vrlgr0up.in`), re-sent invoices (`INV-0101` is `INV-101`). The reason names the exact edit.
 - **GSTIN and PAN checks**, offline. A mistyped GSTIN fails its check character and is held; a valid GSTIN that carries a different PAN from the vendor on file is another company's invoice and is never paid. The same PAN registered in another state is the same vendor.
+- **Vendors matched on tax IDs, not just names.** An invoice with no vendor ID is matched to the vendor record its GSTIN fits (never when it fits two). A GSTIN that belongs to a different vendor record is pointed out, whether the invoice has a new vendor ID or another vendor's ID keyed in by mistake; an invoice whose GSTIN is on file for a different company is never paid, even when the vendor keyed in has no GSTIN of its own.
 - **Exactly-once posting and payment** across `kill -9` restarts. A retry asks the payment provider before creating anything.
 - **Any bank or accounts export.** Excel, old `.xls`, CSV or text, read offline without AI. Preview it and fix any column before a run.
 - **Approval rules in config**, such as two approvers from ₹1,00,000. Decisions are stored and survive restarts.
@@ -111,9 +112,9 @@ Architecture, data sources, crash recovery and privacy in full: [How SettleBot w
 
 ## How we know it works
 
-- **Evaluation suite.** 46 hard cases (89 lines) an accounts clerk would recognise, scored +1 right, 0 for an honest "cannot verify" and −2 wrong. CI fails on any wrong or unsafe answer. [Results by category](evals/RESULTS.md).
+- **Evaluation suite.** 52 hard cases (95 lines) an accounts clerk would recognise, scored +1 right, 0 for an honest "cannot verify" and −2 wrong. CI fails on any wrong or unsafe answer. [Results by category](evals/RESULTS.md).
 - **Kill tests.** The worker is killed at random while checking and while paying; 20 of 20 rounds end with nothing posted or paid twice.
-- **CI on Linux and Windows** runs 162 tests, the evaluation suite and both kill tests on every push and pull request.
+- **CI on Linux and Windows** runs 177 tests, the evaluation suite and both kill tests on every push and pull request.
 
 ## Why a 3PL would pay for it
 
@@ -135,4 +136,4 @@ That is less than a quarter of the cheapest outsourced price, and every run prin
 | [Project notes](docs/project-notes.md) | History, changes since the hackathon, what we tried, design choices, prior art |
 | [Evaluation results](evals/RESULTS.md) | Score by category, and every line not answered correctly |
 
-Built by team DestructiblesYC at ContextCon 05, BITS Pilani, on 22 Nov 2026 ([submitted version](https://github.com/INV777/Settlebot/releases/tag/Hackathon)). Next: matching vendors on GSTIN, PAN and CIN instead of names, an account-holder name check before the first payment to new bank details, and scheduled re-checks of vendors.
+Built by team DestructiblesYC at ContextCon 05, BITS Pilani, on 22 Nov 2026 ([submitted version](https://github.com/INV777/Settlebot/releases/tag/Hackathon)). Next: matching live company records on CIN and GSTIN instead of names, a live provider for the account-holder name check, and scheduled re-checks of vendors.

@@ -4,7 +4,7 @@
     {"vendor_id": "V101", "legal_name": "Tarangini Freight Private Limited", "gstin": "29AAECT4821K1Z1",
      "bank_account": {"account_number": "60100200300101", "ifsc": "HDFC0001234", "name": "TARANGINI FREIGHT PVT LTD"},
      "domains": ["taranginifreight.in"]},
-    {"vendor_id": "V102", "legal_name": "Mekhala Roadlines LLP", "gstin": null,
+    {"vendor_id": "V102", "legal_name": "Mekhala Roadlines LLP", "gstin": "33AAMFM2468H1Z5",
      "bank_account": {"account_number": "70200300400102", "ifsc": "SBIN0004567", "name": "MEKHALA ROADLINES LLP"},
      "domains": ["mekhalaroadlines.com"]},
     {"vendor_id": "V103", "legal_name": "Parvati Fuels Limited", "gstin": null,

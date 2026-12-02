@@ -1,0 +1,11 @@
+{
+  "_comment": "Fictional vendor master for one evaluation case: the same company (one PAN) set up as two vendor records.",
+  "vendors": [
+    {"vendor_id": "V101", "legal_name": "Tarangini Freight Private Limited", "gstin": "29AAECT4821K1Z1",
+     "bank_account": {"account_number": "60100200300101", "ifsc": "HDFC0001234", "name": "TARANGINI FREIGHT PVT LTD"},
+     "domains": ["taranginifreight.in"]},
+    {"vendor_id": "V104", "legal_name": "Tarangini Freight Private Limited", "gstin": "27AAECT4821K1Z5",
+     "bank_account": {"account_number": "60100200300104", "ifsc": "HDFC0001234", "name": "TARANGINI FREIGHT PVT LTD"},
+     "domains": ["taranginifreight.in"]}
+  ]
+}
