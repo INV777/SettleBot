@@ -31,8 +31,8 @@ LABELS = {
     "date": "Date", "description": "Description", "debit": "Money out (withdrawals)",
     "credit": "Money in (deposits)", "amount": "Amount", "drcr": "Debit/credit marker", "balance": "Balance",
     "reference": "Reference", "invoice_no": "Invoice number", "vendor_id": "Vendor ID",
-    "vendor_name": "Vendor name", "gstin": "Vendor GSTIN", "sender_email": "Sender email", "account_number": "Pay-to account number",
-    "ifsc": "Pay-to IFSC", "account_name": "Pay-to account name",
+    "vendor_name": "Vendor name", "gstin": "Vendor GSTIN", "sender_email": "Sender email",
+    "account_number": "Pay-to account number", "ifsc": "Pay-to IFSC", "account_name": "Pay-to account name",
 }
 SYNONYMS: dict[str, list[str]] = {
     "date": ["txn date", "transaction date", "tran date", "trans date", "date", "posting date", "booking date",

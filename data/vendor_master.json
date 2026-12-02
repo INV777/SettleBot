@@ -5,6 +5,7 @@
       "vendor_id": "V001",
       "legal_name": "VRL Logistics Limited",
       "gstin": null,
+      "pan": null,
       "bank_account": {
         "account_number": "50100123450001",
         "ifsc": "HDFC0000123",
@@ -18,6 +19,7 @@
       "vendor_id": "V002",
       "legal_name": "TCI Express Limited",
       "gstin": null,
+      "pan": null,
       "bank_account": {
         "account_number": "00020456780002",
         "ifsc": "ICIC0000020",
@@ -31,6 +33,7 @@
       "vendor_id": "V003",
       "legal_name": "Amazon Web Services EMEA SARL",
       "gstin": null,
+      "pan": null,
       "bank_account": {
         "account_number": "91201000300003",
         "ifsc": "CITI0000002",

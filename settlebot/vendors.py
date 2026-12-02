@@ -82,7 +82,8 @@ def check_tax_ids(item: LineItem, vendor: dict[str, Any] | None) -> TaxIdFinding
     if m_gstin:
         why = gstin_problem(m_gstin)
         if why:
-            f.problems.append(f"Vendor {vid}'s GSTIN in the vendor master, {m_gstin}, {why}. Correct the vendor master.")
+            f.problems.append(f"Vendor {vid}'s GSTIN in the vendor master, {m_gstin}, {why}. "
+                              "Correct the vendor master.")
         else:
             pans["gstin"] = pan_of_gstin(m_gstin)
     if m_pan:
