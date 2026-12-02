@@ -106,3 +106,21 @@ def test_reading_files_never_touches_the_network(monkeypatch):
     monkeypatch.setattr(socket, "create_connection", no_network)
     for p in FILES.iterdir():
         read(p.name)
+
+
+def test_invoice_register_reads_the_vendor_gstin_column():
+    csv = ("Bill No,Supplier,Supplier GSTIN,Bill Date,Taxable Value,GST Amount,Bill Amount\n"
+           "TF-1,Tarangini Freight Private Limited,29 aaect 4821 k1z1,05/10/2026,40000,7200,47200\n"
+           "TF-2,Tarangini Freight Private Limited,,06/10/2026,1000,180,1180\n").encode()
+    r = analyse(read_tables(csv, "bills.csv"), "bills.csv", known_vendors={"TARANGINI FREIGHT": "V101"})
+    assert r.kind == "invoice" and not r.problems
+    assert r.mapping["gstin"] == 2 and r.mapping["amount"] == 6 and r.mapping["vendor_name"] == 1
+    assert r.lines[0]["gstin"] == "29 aaect 4821 k1z1" and r.lines[0]["amount_inr"] == 47200
+    assert "gstin" not in r.lines[1]                     # an empty cell adds nothing
+
+
+def test_gst_amount_is_not_read_as_a_gstin():
+    csv = ("Invoice No,Vendor Code,Invoice Date,GST Amount,Invoice Amount\n"
+           "A-1,V101,05/10/2026,180,1180\n").encode()
+    r = analyse(read_tables(csv, "bills.csv"), "bills.csv")
+    assert r.mapping.get("gstin") is None and r.mapping["amount"] == 4
