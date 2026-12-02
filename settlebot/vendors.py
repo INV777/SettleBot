@@ -163,7 +163,18 @@ def check_tax_ids(item: LineItem, vendor: dict[str, Any] | None,
     if not inv_ok:
         return f
     if not pans:
-        if not (m_gstin or m_pan):
+        # The vendor has no usable tax ID on file, but the invoice's GSTIN may be on file for another vendor.
+        other_names = [v for v in others if canonical(v["legal_name"]) != canonical(vendor["legal_name"])]
+        if other_names:
+            f.extra["gstin_fits_vendor"] = [v["vendor_id"] for v in other_names]
+            f.other_entity = (f"The GSTIN on the invoice, {inv}, is on file for vendor {_names(other_names)}, a "
+                              f"different company from vendor {vid} '{vendor['legal_name']}', which has no GSTIN or "
+                              "PAN on file. Payment blocked; check whether the vendor ID on the invoice was keyed "
+                              "wrongly, and confirm with the vendor through a contact on file.")
+        elif others:
+            f.problems.append(f"The invoice's GSTIN {inv} is on file for vendor {_names(others)}, another record "
+                              f"with the same name as {vid}. Check which vendor record is right before paying.")
+        elif not (m_gstin or m_pan):
             f.notes.append(f"Vendor {vid} has no GSTIN or PAN on file, so the invoice's GSTIN {inv} was checked "
                            "for format only.")
         return f

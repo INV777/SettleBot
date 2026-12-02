@@ -277,7 +277,8 @@ def test_another_vendors_gstin_under_a_known_id_points_at_that_vendor():
 def test_a_real_gstin_never_lets_a_lookalike_name_skip_its_hold():
     """Regression: matching by GSTIN must not bypass the lookalike check for invoices without a known ID."""
     d = check_invoice(LineItem.from_dict(1, {
-        "kind": "invoice", "invoice_no": "X-1", "date": "2026-10-10", "description": "Tarangini Frieght Private Limited",
+        "kind": "invoice", "invoice_no": "X-1", "date": "2026-10-10",
+        "description": "Tarangini Frieght Private Limited",
         "amount_inr": 61000, "gstin": TARANGINI_KA,
         "bank_account": {"account_number": "11112222333344", "ifsc": "KKBK0000001"}}), no_source(), two_vendors())
     assert d.status == Status.HELD_FRAUD and "imitates" in d.explanation
@@ -325,3 +326,19 @@ def test_invoice_matched_by_gstin_is_paid_once_after_approval(tmp_path):
     settle_run(runner, provider)
     settle_run(runner, provider)
     assert provider.conn.execute("SELECT COUNT(*) FROM orders").fetchone()[0] == 1
+
+
+def test_gstin_on_file_for_another_company_holds_a_vendor_with_no_ids():
+    """The vendor keyed in has no tax ID on file, but the master says the GSTIN is another company's."""
+    m = two_vendors()
+    m["V101"]["gstin"] = None
+    d = check_invoice(invoice(MEKHALA), verified(), m)
+    assert d.status == Status.HELD_FRAUD
+    assert "on file for vendor V102 'Mekhala Roadlines LLP'" in d.explanation and "keyed wrongly" in d.explanation
+
+
+def test_gstin_on_file_for_a_second_record_of_the_same_name_is_held_for_a_person():
+    m = vendor()
+    m["V105"] = dict(m["V101"], vendor_id="V105", gstin=TARANGINI_KA)
+    d = check_invoice(invoice(TARANGINI_KA), verified(), m)
+    assert d.status == Status.CANNOT_VERIFY and "another record with the same name" in d.missing[0]

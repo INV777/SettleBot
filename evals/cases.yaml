@@ -411,6 +411,17 @@
   expect:
     - {status: HELD_FRAUD, says: "fits vendor V102"}
 
+- id: invoice-gstin-on-file-for-another-vendor
+  category: Matching on tax IDs
+  about: >-
+    The invoice is keyed to V103, which has no GSTIN on file, but its GSTIN is the one on file for V101, a different
+    company. Format alone would pass it; the vendor master says otherwise, so it is never paid.
+  lines:
+    - {kind: invoice, invoice_no: "PF-7706", vendor_id: V103, date: "2026-10-22", description: "Parvati Fuels",
+       amount_inr: 7200, gstin: "29AAECT4821K1Z1", bank_account: {account_number: "80300400500103", ifsc: "ICIC0007890"}}
+  expect:
+    - {status: HELD_FRAUD, says: "on file for vendor V101"}
+
 - id: invoice-no-vendor-id-two-records
   category: Matching on tax IDs
   about: >-
