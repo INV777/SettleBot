@@ -1,7 +1,7 @@
 {
   "_comment": "Fictional vendor master for the evaluation suite only.",
   "vendors": [
-    {"vendor_id": "V101", "legal_name": "Tarangini Freight Private Limited", "gstin": null,
+    {"vendor_id": "V101", "legal_name": "Tarangini Freight Private Limited", "gstin": "29AAECT4821K1Z1",
      "bank_account": {"account_number": "60100200300101", "ifsc": "HDFC0001234", "name": "TARANGINI FREIGHT PVT LTD"},
      "domains": ["taranginifreight.in"]},
     {"vendor_id": "V102", "legal_name": "Mekhala Roadlines LLP", "gstin": null,

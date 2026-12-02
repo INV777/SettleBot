@@ -24,15 +24,15 @@ MAX_ROWS = 20_000
 # ---- the fields SettleBot needs, and what files tend to call them -------------------------------
 FIELDS: dict[str, list[str]] = {
     "bank_line": ["date", "description", "debit", "credit", "amount", "drcr", "balance", "reference"],
-    "invoice": ["invoice_no", "vendor_id", "vendor_name", "date", "amount", "sender_email",
+    "invoice": ["invoice_no", "vendor_id", "vendor_name", "gstin", "date", "amount", "sender_email",
                 "account_number", "ifsc", "account_name"],
 }
 LABELS = {
     "date": "Date", "description": "Description", "debit": "Money out (withdrawals)",
     "credit": "Money in (deposits)", "amount": "Amount", "drcr": "Debit/credit marker", "balance": "Balance",
     "reference": "Reference", "invoice_no": "Invoice number", "vendor_id": "Vendor ID",
-    "vendor_name": "Vendor name", "sender_email": "Sender email", "account_number": "Pay-to account number",
-    "ifsc": "Pay-to IFSC", "account_name": "Pay-to account name",
+    "vendor_name": "Vendor name", "gstin": "Vendor GSTIN", "sender_email": "Sender email",
+    "account_number": "Pay-to account number", "ifsc": "Pay-to IFSC", "account_name": "Pay-to account name",
 }
 SYNONYMS: dict[str, list[str]] = {
     "date": ["txn date", "transaction date", "tran date", "trans date", "date", "posting date", "booking date",
@@ -57,6 +57,8 @@ SYNONYMS: dict[str, list[str]] = {
                   "creditor code", "vendor"],
     "vendor_name": ["vendor name", "supplier name", "supplier", "party name", "party", "creditor", "payee name",
                     "company", "vendor"],
+    "gstin": ["gstin", "gstin uin", "gstin of supplier", "supplier gstin", "vendor gstin", "party gstin", "gst no",
+              "gst number", "gstin no", "gstin number", "gst registration no", "gst registration number"],
     "sender_email": ["sender email", "email", "e mail", "email id", "from", "sender"],
     "account_number": ["bank account number", "bank account", "account number", "account no", "a c no", "acc no",
                        "bank a c", "beneficiary account", "account"],
@@ -607,6 +609,8 @@ def _convert(res: ImportResult, body: list[list[Any]], body_start: int, known_ve
                     "description": name or vendor_id or "", "amount_inr": round(amount, 2), "source": src}
             if _text(get(r, "sender_email")):
                 line["sender_email"] = _text(get(r, "sender_email"))
+            if _text(get(r, "gstin")):
+                line["gstin"] = _text(get(r, "gstin"))
             acct = get(r, "account_number")
             if _text(acct):
                 if isinstance(acct, float) and acct >= 1e15:

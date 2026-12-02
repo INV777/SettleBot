@@ -1,0 +1,8 @@
+{
+  "_comment": "Fictional vendor master for one evaluation case: V101's GSTIN and PAN belong to two different entities.",
+  "vendors": [
+    {"vendor_id": "V101", "legal_name": "Tarangini Freight Private Limited", "gstin": "29AAECT4821K1Z1", "pan": "AAKFT7310B",
+     "bank_account": {"account_number": "60100200300101", "ifsc": "HDFC0001234", "name": "TARANGINI FREIGHT PVT LTD"},
+     "domains": ["taranginifreight.in"]}
+  ]
+}

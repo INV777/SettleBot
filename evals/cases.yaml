@@ -303,6 +303,72 @@
   expect:
     - {status: CANNOT_VERIFY, says: "vendor master says"}
 
+- id: invoice-gstin-matches
+  category: Tax IDs (GSTIN and PAN)
+  about: The GSTIN on the invoice is the one on file for the vendor.
+  lines:
+    - {kind: invoice, invoice_no: "TF-6601", vendor_id: V101, date: "2026-10-21", description: "Tarangini Freight",
+       amount_inr: 48000, gstin: "29AAECT4821K1Z1",
+       bank_account: {account_number: "60100200300101", ifsc: "HDFC0001234"}}
+  expect:
+    - {status: VERIFIED, payee: Tarangini Freight Private Limited, account: "5110", says: "matches the vendor's GSTIN"}
+
+- id: invoice-gstin-other-state
+  category: Tax IDs (GSTIN and PAN)
+  about: >-
+    A GSTIN from Maharashtra while the vendor master has the Karnataka one. Both carry the same PAN, so it is the
+    same company registered in a second state, and it is paid.
+  lines:
+    - {kind: invoice, invoice_no: "TF-6602", vendor_id: V101, date: "2026-10-21", description: "Tarangini Freight",
+       amount_inr: 31000, gstin: "27AAECT4821K1Z5",
+       bank_account: {account_number: "60100200300101", ifsc: "HDFC0001234"}}
+  expect:
+    - {status: VERIFIED, payee: Tarangini Freight Private Limited, says: "same PAN"}
+
+- id: invoice-gstin-typo
+  category: Tax IDs (GSTIN and PAN)
+  about: Two digits of the GSTIN are swapped (4281 for 4821). The check character catches it; a person asks the vendor.
+  lines:
+    - {kind: invoice, invoice_no: "TF-6603", vendor_id: V101, date: "2026-10-21", description: "Tarangini Freight",
+       amount_inr: 22000, gstin: "29AAECT4281K1Z1",
+       bank_account: {account_number: "60100200300101", ifsc: "HDFC0001234"}}
+  expect:
+    - {status: CANNOT_VERIFY, says: "check character"}
+
+- id: invoice-gstin-not-a-gstin
+  category: Tax IDs (GSTIN and PAN)
+  about: The vendor's PAN was typed where the GSTIN goes.
+  lines:
+    - {kind: invoice, invoice_no: "TF-6604", vendor_id: V101, date: "2026-10-21", description: "Tarangini Freight",
+       amount_inr: 9000, gstin: "AAECT4821K",
+       bank_account: {account_number: "60100200300101", ifsc: "HDFC0001234"}}
+  expect:
+    - {status: CANNOT_VERIFY, says: "a GSTIN has 15"}
+
+- id: invoice-gstin-other-entity
+  category: Tax IDs (GSTIN and PAN)
+  about: >-
+    A real-looking GSTIN with a correct check character, but it carries another company's PAN. The invoice is
+    billed as vendor V101 by a different legal entity, so it is never paid.
+  lines:
+    - {kind: invoice, invoice_no: "TF-6605", vendor_id: V101, date: "2026-10-21", description: "Tarangini Freight",
+       amount_inr: 64000, gstin: "29AAKFT7310B1ZA",
+       bank_account: {account_number: "60100200300101", ifsc: "HDFC0001234"}}
+  expect:
+    - {status: HELD_FRAUD, says: "different legal entity"}
+
+- id: vendor-master-ids-disagree
+  category: Tax IDs (GSTIN and PAN)
+  about: >-
+    The vendor master's own GSTIN and PAN for V101 belong to two different entities. Until someone corrects the
+    record, no invoice from that vendor can be checked, even one with no GSTIN on it.
+  vendor_master: evals/vendor_master_bad_ids.json
+  lines:
+    - {kind: invoice, invoice_no: "TF-6606", vendor_id: V101, date: "2026-10-21", description: "Tarangini Freight",
+       amount_inr: 12000, bank_account: {account_number: "60100200300101", ifsc: "HDFC0001234"}}
+  expect:
+    - {status: CANNOT_VERIFY, says: "contradicts itself"}
+
 - id: limit-reached
   category: Limits
   about: With the time limit already used, nothing is verified; every line says why.
