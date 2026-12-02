@@ -369,6 +369,60 @@
   expect:
     - {status: CANNOT_VERIFY, says: "contradicts itself"}
 
+- id: invoice-no-vendor-id-gstin
+  category: Matching on tax IDs
+  about: An invoice with no vendor ID. Its GSTIN is the one on file for V101, so that is the vendor it is checked against.
+  lines:
+    - {kind: invoice, invoice_no: "TF-7701", date: "2026-10-22", description: "Tarangini Freight", amount_inr: 18000,
+       gstin: "29AAECT4821K1Z1", bank_account: {account_number: "60100200300101", ifsc: "HDFC0001234"}}
+  expect:
+    - {status: VERIFIED, payee: Tarangini Freight Private Limited, says: "is the GSTIN on file for vendor V101"}
+
+- id: invoice-no-vendor-id-other-state
+  category: Matching on tax IDs
+  about: >-
+    No vendor ID, and a Maharashtra GSTIN where the vendor master has the Karnataka one. The PAN inside both is the
+    same, so it is the same vendor.
+  lines:
+    - {kind: invoice, invoice_no: "TF-7702", date: "2026-10-22", description: "Tarangini Freight", amount_inr: 26500,
+       gstin: "27AAECT4821K1Z5", bank_account: {account_number: "60100200300101", ifsc: "HDFC0001234"}}
+  expect:
+    - {status: VERIFIED, payee: Tarangini Freight Private Limited, says: "carries the PAN on file for vendor V101"}
+
+- id: invoice-new-id-known-gstin
+  category: Matching on tax IDs
+  about: >-
+    A new vendor ID and a trading name nobody knows, but the GSTIN is the one on file for V102. The name gives no
+    clue; the GSTIN does. A person checks whether it is the same vendor under a new ID.
+  lines:
+    - {kind: invoice, invoice_no: "MR-7703", vendor_id: V556, date: "2026-10-22", description: "MRL Transport",
+       amount_inr: 14000, gstin: "33AAMFM2468H1Z5", bank_account: {account_number: "70200300400102", ifsc: "SBIN0004567"}}
+  expect:
+    - {status: CANNOT_VERIFY, says: "fits vendor V102"}
+
+- id: invoice-gstin-of-another-vendor
+  category: Matching on tax IDs
+  about: >-
+    The invoice is keyed to V101 but carries V102's GSTIN. Never paid, and the reason points at V102, because a
+    wrongly keyed vendor ID is the likeliest cause.
+  lines:
+    - {kind: invoice, invoice_no: "MR-7704", vendor_id: V101, date: "2026-10-22", description: "Tarangini Freight",
+       amount_inr: 21000, gstin: "33AAMFM2468H1Z5", bank_account: {account_number: "60100200300101", ifsc: "HDFC0001234"}}
+  expect:
+    - {status: HELD_FRAUD, says: "fits vendor V102"}
+
+- id: invoice-no-vendor-id-two-records
+  category: Matching on tax IDs
+  about: >-
+    No vendor ID, and the GSTIN's PAN fits two vendor records (the same company set up twice). SettleBot does not
+    pick one; a person does.
+  vendor_master: evals/vendor_master_same_pan.json
+  lines:
+    - {kind: invoice, invoice_no: "TF-7705", date: "2026-10-22", description: "Tarangini Freight", amount_inr: 9900,
+       gstin: "07AAECT4821K1Z7", bank_account: {account_number: "60100200300101", ifsc: "HDFC0001234"}}
+  expect:
+    - {status: CANNOT_VERIFY, says: "more than one vendor record"}
+
 - id: limit-reached
   category: Limits
   about: With the time limit already used, nothing is verified; every line says why.
