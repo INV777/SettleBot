@@ -88,6 +88,17 @@ CREATE TABLE IF NOT EXISTS payments (
     updated_at TEXT NOT NULL,
     PRIMARY KEY (run_id, item_key)
 );
+CREATE TABLE IF NOT EXISTS account_names (
+    -- Bank details whose holder name the bank confirmed as the vendor's: not checked again.
+    vendor_id TEXT NOT NULL,
+    account_sha TEXT NOT NULL,         -- sha256 of the account number; the number itself is not kept here
+    ifsc TEXT NOT NULL,
+    holder_name TEXT NOT NULL,
+    evidence_id TEXT,
+    run_id TEXT NOT NULL,
+    checked_at TEXT NOT NULL,
+    PRIMARY KEY (vendor_id, account_sha, ifsc)
+);
 CREATE TABLE IF NOT EXISTS ledger (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     run_id TEXT NOT NULL,
@@ -125,7 +136,8 @@ class Store:
     def delete_run(self, run_id: str) -> None:
         """Remove every row of one run (public demo clean-up)."""
         with self.tx() as c:
-            for table in ("ledger", "payments", "approvals", "journal", "evidence", "steps", "items", "runs"):
+            for table in ("ledger", "payments", "approvals", "journal", "evidence", "steps", "items", "runs",
+                          "account_names"):
                 c.execute(f"DELETE FROM {table} WHERE run_id=?", (run_id,))
 
     def close(self) -> None:

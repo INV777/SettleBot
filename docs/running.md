@@ -120,6 +120,7 @@ python scripts/smoke_live.py      # live check of Crustdata, Claude and Razorpay
 | New output field | `output.extra_fields`, plus the report builder |
 | Switch Claude model | `llm.model`, plus `llm.price_inr_per_mtok` |
 | New vendor domain on file | `domains` in the vendor master |
+| Check the account holder before the first payment | `bank_name_check.provider` (`fake` for tests; no live provider yet) |
 
 ## Repository layout
 
@@ -135,6 +136,7 @@ settlebot/
   llm.py                Claude proposer behind deterministic gates
   vendors.py            vendor master and bank-change hold
   lookalike.py          names the edit between a known name/domain and a candidate
+  bank_names.py         account-holder name check before the first payment (provider interface, fake provider)
   approvals.py          rules, decision cards
   payments.py           Razorpay Orders (test) and reconcile-before-retry
   ledger.py, report.py, pii_guard.py, normalize.py, accounts.py
