@@ -47,6 +47,15 @@ bank_name_check:
   provider: "off"
   fake_fixture: tests/fixtures/fake_accounts.json
 
+rechecks:
+  # Re-check every vendor in the vendor master on a schedule (`python main.py recheck`, from cron or Task
+  # Scheduler). A vendor found struck off, being wound up, without its GSTIN or under another name is held:
+  # its invoices are not paid, even ones already approved, until a person clears the hold. Designed for a
+  # Crustdata Watch on the vendor list. "off" = no re-checks (holds raised earlier still apply). "fake" =
+  # tests and fixtures only. A live provider is not wired yet.
+  provider: "off"
+  fake_fixture: tests/fixtures/fake_vendor_status.json
+
 approvals:
   # One rule per line. Of the rules that match an action and amount, the one with the highest
   # min_amount_inr decides how many different people must approve.

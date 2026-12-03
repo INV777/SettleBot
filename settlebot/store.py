@@ -99,6 +99,35 @@ CREATE TABLE IF NOT EXISTS account_names (
     checked_at TEXT NOT NULL,
     PRIMARY KEY (vendor_id, account_sha, ifsc)
 );
+CREATE TABLE IF NOT EXISTS vendor_checks (
+    -- Every answer a re-check got about a vendor (rechecks.py). A pass's check_id is also the run_id of its
+    -- evidence and ledger rows.
+    check_id TEXT NOT NULL,
+    vendor_id TEXT NOT NULL,
+    status TEXT NOT NULL,              -- active | struck_off | ... | unknown (no record at the provider)
+    name TEXT,                         -- the company's name as the provider has it
+    record_date TEXT,
+    evidence_id TEXT,
+    problems TEXT NOT NULL,            -- JSON list of what was wrong: "status:struck_off", "name:...", "gone"
+    checked_at TEXT NOT NULL,
+    PRIMARY KEY (check_id, vendor_id)
+);
+CREATE TABLE IF NOT EXISTS vendor_holds (
+    -- A re-check found a change for the worse: the vendor's invoices are held and not paid until a person
+    -- clears the hold. Rows are never deleted; clearing fills in who, why and when.
+    hold_id INTEGER PRIMARY KEY AUTOINCREMENT,
+    vendor_id TEXT NOT NULL,
+    check_id TEXT NOT NULL,
+    status TEXT NOT NULL,
+    reason TEXT NOT NULL,
+    do_not_pay INTEGER NOT NULL,       -- 1: invoices are HELD_FRAUD; 0: CANNOT_VERIFY
+    citation_json TEXT,
+    raised_at TEXT NOT NULL,
+    cleared_by TEXT,
+    cleared_reason TEXT,
+    cleared_at TEXT
+);
+CREATE INDEX IF NOT EXISTS vendor_holds_open ON vendor_holds (vendor_id, cleared_at);
 CREATE TABLE IF NOT EXISTS ledger (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     run_id TEXT NOT NULL,

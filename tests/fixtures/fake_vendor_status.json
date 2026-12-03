@@ -1,0 +1,8 @@
+{
+  "_comment": "FICTIONAL company statuses for the fake re-check provider (tests and demos only). Keys are vendor IDs in data/vendor_master.json. Statuses: active, struck_off, striking_off, under_liquidation, dissolved, amalgamated, dormant, gstin_cancelled, gstin_suspended.",
+  "vendors": {
+    "V001": {"status": "active", "name": "VRL Logistics Limited", "record_date": "2026-12-01"},
+    "V002": {"status": "active", "name": "TCI Express Limited", "record_date": "2026-12-01"},
+    "V003": {"status": "active", "name": "Amazon Web Services EMEA SARL", "record_date": "2026-12-01"}
+  }
+}

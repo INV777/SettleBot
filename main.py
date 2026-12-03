@@ -4,6 +4,8 @@
   python main.py run INPUT.json --run-id oct-2026-run1        # verify and post
   python main.py INPUT.json --run-id oct-2026-run1            # same as `run`
   python main.py report --run-id oct-2026-run1                # print the audit report again
+  python main.py recheck                                      # re-check every vendor (run it on a schedule)
+  python main.py holds                                        # vendors held by a re-check; --clear one
 
 Re-running the same command with the same --run-id resumes after a crash: finished steps are
 skipped, cached source responses are reused, and nothing is posted or paid twice.
@@ -19,7 +21,7 @@ from settlebot.report import build_report, print_report, print_unit_economics, u
 import getpass
 import json
 
-from settlebot import approvals
+from settlebot import approvals, rechecks
 from settlebot.payments import PaymentError, build_provider
 from settlebot.runner import RunError, Runner, settle_run
 from settlebot.store import Store
@@ -84,12 +86,27 @@ def main(argv: list[str] | None = None) -> int:
     rep.add_argument("--run-id", required=True)
     _common(rep)
 
+    rc = sub.add_parser("recheck", help="re-check every vendor's status; hold the vendors that changed")
+    rc.add_argument("--fake", action="store_true", help="use the fixture provider (tests and demos only)")
+    rc.add_argument("--check-id", default=None, help="resume a re-check pass that was cut off")
+    _common(rc)
+
+    hl = sub.add_parser("holds", help="list vendors held by a re-check, or clear one after checking with them")
+    hl.add_argument("--clear", metavar="VENDOR_ID", help="clear every open hold on this vendor")
+    hl.add_argument("--reason", default=None, help="why the hold can be cleared (required with --clear)")
+    hl.add_argument("--approver", default=None, help="name recorded with the clearing (default: OS user)")
+    _common(hl)
+
     args = ap.parse_args(argv)
     load_dotenv()
     if args.cmd == "console":
         return _console(args)
     cfg = load_config(args.config)
     store = Store(args.db)
+    if args.cmd == "recheck":
+        return _recheck(args, cfg, store)
+    if args.cmd == "holds":
+        return _holds(args, store)
 
     if args.cmd == "run":
         options = {"out_dir": args.out, "slow": args.slow, "no_llm": args.no_llm, "pace": args.pace}
@@ -121,6 +138,8 @@ def main(argv: list[str] | None = None) -> int:
             print(f"settlement: {counts}")
             if counts["waiting"]:
                 print(f"waiting for approval: python main.py approve --run-id {args.run_id}")
+            if counts["held"]:
+                print("not paid, vendor on hold after a re-check: python main.py holds")
 
     if args.cmd == "approve":
         approver = args.approver or getpass.getuser()
@@ -169,6 +188,49 @@ def _console(args) -> int:
     mode = "public demo" if app.state.demo else "local"
     print(f"SettleBot console ({mode}) on http://{args.host}:{args.port}  (Ctrl+C to stop)")
     uvicorn.run(app, host=args.host, port=args.port, log_level="warning")
+    return 0
+
+
+def _recheck(args, cfg, store) -> int:
+    """One re-check pass. Exit code 1 when some vendors could not be re-checked, so a scheduler can alert."""
+    try:
+        res = rechecks.run_recheck(store, cfg, check_id=args.check_id, provider="fake" if args.fake else None)
+    except (rechecks.RecheckError, ValueError) as e:
+        print(f"error: {e} (--fake tries the fixture provider)", file=sys.stderr)
+        return 2
+    print(f"Re-check {res['check_id']}: {len(res['vendors'])} vendor(s)")
+    for v in res["vendors"]:
+        print(f"  {v['vendor_id']:<8} {v['legal_name'][:32]:<32}  {v['result']}")
+    print(f"{res['holds_raised']} new hold(s); {res['open_holds']} open in all. List them: python main.py holds")
+    if res["not_checked"]:
+        print(f"{res['not_checked']} vendor(s) not re-checked; run again to retry: "
+              f"python main.py recheck --check-id {res['check_id']}")
+        return 1
+    return 0
+
+
+def _holds(args, store) -> int:
+    if args.clear:
+        approver = args.approver or getpass.getuser()
+        try:
+            n = rechecks.clear_holds(store, args.clear, approver, args.reason or "")
+        except rechecks.RecheckError as e:
+            print(f"error: {e}", file=sys.stderr)
+            return 4
+        if not n:
+            print(f"no open hold on vendor {args.clear}", file=sys.stderr)
+            return 4
+        print(f"cleared {n} hold(s) on vendor {args.clear} by {approver}. Approved invoices that were waiting are "
+              "paid by the next run with --pay; invoices a run already held stay held in that run.")
+        return 0
+    held = rechecks.open_holds(store)
+    if not held:
+        print("No vendor is on hold.")
+        return 0
+    for h in held:
+        kind = "do not pay" if h["do_not_pay"] else "a person checks"
+        print(f"{h['vendor_id']:<8} {kind:<16} raised {h['raised_at']} by {h['check_id']}\n         {h['reason']}")
+    print('Clear one after checking with the vendor: python main.py holds --clear VENDOR_ID --reason "..."')
     return 0
 
 
