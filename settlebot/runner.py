@@ -15,6 +15,7 @@ from .ledger import Guard, Ledger, LimitReached
 from .models import Citation, Decision, LineItem, Status, sha256
 from .normalize import fingerprint, invoice_number_key, normalize_descriptor
 from .pii_guard import mask_account
+from .rechecks import hold_invoice, holds_for_item, open_holds
 from .sources import SourceContext, build_sources
 from .sources.base import PermanentError
 from .store import Store, now_iso
@@ -203,6 +204,11 @@ class Runner:
     def step_bank_check(self, item: LineItem, key: str, done: dict, attempt: int):
         d = check_invoice(item, Decision.from_dict(done["decide"]), self.vendor_master)
         effects: list = []
+        if item.kind == "invoice" and d.status == Status.VERIFIED:
+            vid = d.extra.get("vendor_id")
+            holds = open_holds(self.store, vid) if vid else []   # a re-check found the vendor changed
+            if holds:
+                d = hold_invoice(d, holds)
         if self.account_names and item.kind == "invoice" and d.status == Status.VERIFIED:
             d, effects = self._account_holder(key, d, attempt)
         effects.append(("UPDATE items SET status=?, decision_json=?, updated_at=datetime('now') WHERE run_id=? "
@@ -366,7 +372,7 @@ def settle_run(runner: Runner, provider, ask=None, approver: str | None = None) 
     from .payments import settle
 
     store, cfg, run_id = runner.store, runner.cfg, runner.run_id
-    counts = {"paid": 0, "released": 0, "waiting": 0, "rejected": 0}
+    counts = {"paid": 0, "released": 0, "waiting": 0, "rejected": 0, "held": 0}
     if ask and approver:
         for p in approvals.pending_actions(store, cfg, run_id):
             if any(h["approver"] == approver for h in p["have"]):
@@ -383,11 +389,17 @@ def settle_run(runner: Runner, provider, ask=None, approver: str | None = None) 
         key = it["item_key"]
         if it["kind"] == "invoice" and it["status"] == "VERIFIED":
             st, _ = approvals.state(store, cfg, run_id, key, "PAY", amount)
+            # A re-check hold raised on the vendor after this invoice was verified (or approved) stops any new
+            # payment until a person clears it. A payment already sent before the hold is still looked up.
+            held = bool(holds_for_item(store, it))
             if st == "APPROVED":
                 notes = {"run_id": run_id, "line": str(it["line_no"]), "invoice_no": str(raw.get("invoice_no", "")),
                          "vendor_id": str(raw.get("vendor_id", ""))}
-                settle(store, runner.ledger, provider, cfg, run_id, key, int(round(amount * 100)), notes)
-                counts["paid"] += 1
+                row = settle(store, runner.ledger, provider, cfg, run_id, key, int(round(amount * 100)), notes,
+                             may_create=not held)
+                counts["paid" if row and row["status"] == "CREATED" else "held"] += 1
+            elif held and st == "PENDING":
+                counts["held"] += 1
             else:
                 counts["waiting" if st == "PENDING" else "rejected"] += 1
         elif it["status"] == "HELD_DUPLICATE":

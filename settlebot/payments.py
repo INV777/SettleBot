@@ -109,12 +109,17 @@ def receipt_for(cfg: dict[str, Any], item_key: str) -> str:
 
 
 def settle(store: Store, ledger: Ledger, provider: Provider, cfg: dict[str, Any], run_id: str,
-           item_key: str, amount_paise: int, notes: dict[str, str]) -> dict:
+           item_key: str, amount_paise: int, notes: dict[str, str], may_create: bool = True) -> dict | None:
+    """Pay once. With may_create=False (the vendor is on hold) nothing new is sent: a payment that was already
+    in flight is still looked up and adopted if the provider has it, and otherwise waits. Returns the payment
+    row, or None when no payment was ever started."""
     receipt = receipt_for(cfg, item_key)
     row = store.one("SELECT * FROM payments WHERE run_id=? AND item_key=?", (run_id, item_key))
     if row and row["status"] == "CREATED":
         return dict(row)
     if row is None:
+        if not may_create:
+            return None
         with store.tx() as c:
             c.execute("INSERT OR IGNORE INTO payments (run_id, item_key, receipt, status, provider, amount_paise,"
                       " created_at, updated_at) VALUES (?,?,?,?,?,?,?,?)",
@@ -125,6 +130,8 @@ def settle(store: Store, ledger: Ledger, provider: Provider, cfg: dict[str, Any]
     ledger.record(provider=provider.name, op="find_by_receipt", ok=True, item_key=item_key, step="pay",
                   latency_ms=int((time.monotonic() - t0) * 1000), detail=receipt)
     if existing is None:
+        if not may_create:          # still IN_FLIGHT: nothing is sent while the vendor is on hold
+            return dict(store.one("SELECT * FROM payments WHERE run_id=? AND item_key=?", (run_id, item_key)))
         t0 = time.monotonic()
         existing = provider.create(receipt, amount_paise, notes)
         ledger.record(provider=provider.name, op="create_order", ok=True, item_key=item_key, step="pay",

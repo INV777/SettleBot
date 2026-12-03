@@ -6,6 +6,7 @@ import json
 from typing import Any
 
 from .pii_guard import mask_account
+from .rechecks import holds_for_item
 from .store import Store, now_iso
 
 
@@ -40,13 +41,16 @@ def state(store: Store, cfg: dict[str, Any], run_id: str, item_key: str, action:
 
 
 def pending_actions(store: Store, cfg: dict[str, Any], run_id: str) -> list[dict]:
-    """Every action waiting for a person: PAY for verified invoices, RELEASE_HOLD for duplicates."""
+    """Every action waiting for a person: PAY for verified invoices, RELEASE_HOLD for duplicates. An invoice
+    whose vendor a re-check has put on hold gets no PAY action until a person clears the hold."""
     out = []
     for it in store.items(run_id):
         raw = json.loads(it["raw_json"])
         amount = float(raw.get("amount_inr", raw.get("amount", 0)))
         action = None
         if it["kind"] == "invoice" and it["status"] == "VERIFIED":
+            if holds_for_item(store, it):
+                continue
             action = "PAY"
         elif it["status"] == "HELD_DUPLICATE":
             action = "RELEASE_HOLD"

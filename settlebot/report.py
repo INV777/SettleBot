@@ -5,6 +5,7 @@ import json
 from pathlib import Path
 from typing import Any
 
+from .rechecks import holds_for_item
 from .store import Store
 
 
@@ -40,6 +41,9 @@ def build_report(store: Store, run_id: str) -> dict[str, Any]:
             "approvals": appr.get(it["item_key"], []),
             "payment": ({k: paid[it["item_key"]][k] for k in ("status", "provider", "provider_id", "receipt")}
                         if it["item_key"] in paid else None),
+            # Held now by a vendor re-check made after this line was verified: not paid until a person clears it.
+            "vendor_hold": (" ".join(h["reason"] for h in holds_for_item(store, it)) or None
+                            if it["status"] == "VERIFIED" else None),
         })
     cost = store.total_cost(run_id)
     calls = store.one("SELECT COUNT(*) AS n, SUM(cache_hit) AS c FROM ledger WHERE run_id=?", (run_id,))
@@ -122,8 +126,10 @@ def print_report(report: dict[str, Any]) -> None:
             what = "blocked: " + (r["explanation"] or "")
         elif r["status"] == "CANNOT_VERIFY":
             what = "cannot verify: " + "; ".join(r["missing"][:1])
-        if r.get("payment"):
+        if r.get("payment") and r["payment"]["provider_id"]:
             what += f"  [paid {r['payment']['provider_id']}]"
+        elif r.get("vendor_hold"):
+            what += "  [payment held: vendor re-check]"
         print(f"{r['line']:>3}  {str(r['date']):<11} {str(r['description'])[:24]:<24} "
               f"{float(r['amount_inr']):>12,.2f}  {r['status']:<15} {what[:60]}")
     print("-" * 110)
