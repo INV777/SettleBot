@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import json
 import re
+import secrets
 import time
 from dataclasses import asdict, dataclass
 from pathlib import Path
@@ -193,7 +194,7 @@ def run_recheck(store: Store, cfg: dict[str, Any], *, check_id: str | None = Non
                 options: dict[str, Any] | None = None) -> dict[str, Any]:
     """One re-check pass over the vendor master. Rerunning the same check_id resumes it: vendors already
     answered are skipped, and stored responses are reused."""
-    check_id = check_id or "recheck-" + now_iso().replace("-", "").replace(":", "")
+    check_id = check_id or f"recheck-{now_iso().replace('-', '').replace(':', '')}-{secrets.token_hex(3)}"
     ledger = Ledger(store, check_id, cfg)
     src = build_status_source(cfg, SourceContext(store, ledger, cfg, check_id, options or {}), provider)
     if src is None:
