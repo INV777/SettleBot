@@ -224,6 +224,17 @@ def test_only_a_change_raises_a_hold(tmp_path, store):
     assert res["holds_raised"] == 1 and "dissolved" in rechecks.open_holds(store)[0]["reason"]
 
 
+def test_a_missing_field_or_a_change_for_the_better_raises_no_new_hold(tmp_path, store):
+    recheck(store, statuses(tmp_path, V001={"status": "struck_off", "name": "VRL Logistics (India) Limited"}))
+    rechecks.clear_holds(store, "V001", "ravi", "Checked with the vendor")
+    got, res = recheck(store, statuses(tmp_path, V001={"status": "struck_off", "name": None}))   # no name given
+    assert res["holds_raised"] == 0 and "unchanged since the last re-check" in got["V001"]["result"]
+    got, res = recheck(store, statuses(tmp_path, V001={"status": "struck_off"}))   # the name on file again
+    assert res["holds_raised"] == 0 and rechecks.open_holds(store) == []
+    got, res = recheck(store, statuses(tmp_path, V001={"status": "struck_off", "name": "VRL Freight Limited"}))
+    assert res["holds_raised"] == 1 and got["V001"]["hold"] == "do_not_pay"     # a new problem: held again
+
+
 def test_active_again_does_not_clear_a_hold(tmp_path, store):
     recheck(store, statuses(tmp_path, V001={"status": "struck_off"}))
     got, _ = recheck(store, statuses(tmp_path))

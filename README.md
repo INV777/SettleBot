@@ -36,7 +36,7 @@ Every line ends with one of four verdicts:
 | --- | --- |
 | **Verified** | The payee and account are backed by a cited source. Posted once; invoices are paid after approval. |
 | **Held: duplicate** | Matches an earlier line or invoice. Posted only if a person releases it. |
-| **Held: do not pay** | The bank details differ from the vendor master, the invoice imitates a known vendor, or its GSTIN belongs to another company. |
+| **Held: do not pay** | The bank details differ from the vendor master, the invoice imitates a known vendor, its GSTIN belongs to another company, or a re-check found the vendor struck off or being wound up. |
 | **Cannot verify** | No source settles it. SettleBot says what is missing instead of guessing. |
 
 ## See it
@@ -63,6 +63,7 @@ Every line ends with one of four verdicts:
 - **Any bank or accounts export.** Excel, old `.xls`, CSV or text, read offline without AI. Preview it and fix any column before a run.
 - **Approval rules in config**, such as two approvers from ₹1,00,000. Decisions are stored and survive restarts.
 - **Account-holder check before the first payment** to a vendor's bank details (`bank_name_check` in config). The bank's name for the account must be the vendor's legal name, so a vendor master edited to someone else's account is held. Behind a provider interface; only a fake provider exists until a live one is chosen, so it is off by default.
+- **Vendors re-checked on a schedule** (`python main.py recheck`, `rechecks` in config). A vendor found struck off, being wound up, without its GSTIN or under another name is put on hold: its invoices are held, and none is paid, not even one approved before the change, until a person clears the hold. Designed for a Crustdata Watch on the vendor list; only a fake provider exists, so it is off by default.
 - **Cost ledger and limits.** Every external call is logged in rupees. Past a cost or time limit, the remaining lines stop as "cannot verify".
 - **Replay mode.** Real recorded Crustdata responses rerun with no key and no network.
 - **Privacy.** Account numbers show only their last 4 digits, and personal details are masked before any text reaches Claude.
@@ -114,7 +115,7 @@ Architecture, data sources, crash recovery and privacy in full: [How SettleBot w
 
 - **Evaluation suite.** 52 hard cases (95 lines) an accounts clerk would recognise, scored +1 right, 0 for an honest "cannot verify" and −2 wrong. CI fails on any wrong or unsafe answer. [Results by category](evals/RESULTS.md).
 - **Kill tests.** The worker is killed at random while checking and while paying; 20 of 20 rounds end with nothing posted or paid twice.
-- **CI on Linux and Windows** runs 177 tests, the evaluation suite and both kill tests on every push and pull request.
+- **CI on Linux and Windows** runs 200 tests, the evaluation suite and both kill tests on every push and pull request.
 
 ## Why a 3PL would pay for it
 
@@ -136,4 +137,4 @@ That is less than a quarter of the cheapest outsourced price, and every run prin
 | [Project notes](docs/project-notes.md) | History, changes since the hackathon, what we tried, design choices, prior art |
 | [Evaluation results](evals/RESULTS.md) | Score by category, and every line not answered correctly |
 
-Built by team DestructiblesYC at ContextCon 05, BITS Pilani, on 22 Nov 2026 ([submitted version](https://github.com/INV777/Settlebot/releases/tag/Hackathon)). Next: matching live company records on CIN and GSTIN instead of names, a live provider for the account-holder name check, and scheduled re-checks of vendors.
+Built by team DestructiblesYC at ContextCon 05, BITS Pilani, on 22 Nov 2026 ([submitted version](https://github.com/INV777/Settlebot/releases/tag/Hackathon)). Next: matching live company records on CIN and GSTIN instead of names, and live providers for the account-holder name check and for vendor re-checks (Crustdata Watch).

@@ -59,8 +59,8 @@ Runs and their database live in `console_data/` (git-ignored). Payments go to a 
 | --- | --- | --- | --- |
 | `VERIFIED` | Legal payee and account backed by a cited source | Yes, once | Invoices, after approval |
 | `HELD_DUPLICATE` | Same date, descriptor and amount as an earlier line (invoices: same vendor, invoice number and amount) | Only if a person releases it | No |
-| `HELD_FRAUD` | Invoice bank details differ from the vendor master, the invoice imitates a known vendor, or its GSTIN carries another company's PAN | No | Never from this batch |
-| `CANNOT_VERIFY` | No source settles the payee, sources disagree, a GSTIN or PAN is malformed, or a limit was reached; names what is missing | No | No |
+| `HELD_FRAUD` | Invoice bank details differ from the vendor master, the invoice imitates a known vendor, its GSTIN carries another company's PAN, or a re-check found the vendor struck off or being wound up | No | Never from this batch |
+| `CANNOT_VERIFY` | No source settles the payee, sources disagree, a GSTIN or PAN is malformed, a re-check found the vendor changed in another way, or a limit was reached; names what is missing | No | No |
 
 Each fact cites the source, the URL, the exact field or passage, the record date where the source gives one, and when it was retrieved. Example from a real run: payee **Swiggy Limited**, from `results[2].snippet`, which reads "Name of the Listed Entity Swiggy Limited…" in a Crustdata web search response, retrieved 22 Nov 2026.
 
@@ -76,7 +76,12 @@ python main.py approve --run-id oct-2026-run1                                   
 python main.py run tests/fixtures/pdf_example_bank_lines.json --run-id oct-2026-run1 --pay  # settle (test mode)
 python main.py report --run-id oct-2026-run1                                              # re-print report
 python main.py run tests/fixtures/pdf_example_bank_lines.json --run-id replay-1 --replay    # recorded responses, no keys
+python main.py recheck                                                                    # re-check every vendor
+python main.py holds                                                                      # vendors on hold
+python main.py holds --clear V001 --reason "Confirmed with the vendor by phone"             # a person clears one
 ```
+
+`recheck` is meant to run on a schedule, before payment runs, for example daily from cron (`0 6 * * * cd /path/to/settlebot && python main.py recheck`) or Windows Task Scheduler. It needs `rechecks.provider` in config; `--fake` tries it on the fixture provider. It exits with 1 when some vendors could not be re-checked; `--check-id` resumes that pass.
 
 ## Screening demo
 
@@ -121,11 +126,12 @@ python scripts/smoke_live.py      # live check of Crustdata, Claude and Razorpay
 | Switch Claude model | `llm.model`, plus `llm.price_inr_per_mtok` |
 | New vendor domain on file | `domains` in the vendor master |
 | Check the account holder before the first payment | `bank_name_check.provider` (`fake` for tests; no live provider yet) |
+| Re-check vendors on a schedule | `rechecks.provider` (`fake` for tests; no live provider yet), then schedule `python main.py recheck` |
 
 ## Repository layout
 
 ```
-main.py                 CLI: run, approve, report, console
+main.py                 CLI: run, approve, report, console, recheck, holds
 config.yaml             everything a live fix may change
 settlebot/
   runner.py             steps, checkpoints, settlement
@@ -137,6 +143,7 @@ settlebot/
   vendors.py            vendor master and bank-change hold
   lookalike.py          names the edit between a known name/domain and a candidate
   bank_names.py         account-holder name check before the first payment (provider interface, fake provider)
+  rechecks.py           scheduled vendor re-checks and the holds they raise (provider interface, fake provider)
   approvals.py          rules, decision cards
   payments.py           Razorpay Orders (test) and reconcile-before-retry
   ledger.py, report.py, pii_guard.py, normalize.py, accounts.py

@@ -10,8 +10,8 @@ other than an active company under the vendor master's legal name, the vendor ge
 - `settle_run` sends no payment for them, not even for invoices verified and approved before the hold.
 
 A hold stays until a person clears it (`python main.py holds --clear V001 --reason "..."`), even when a later
-re-check finds the vendor active again: the person decides, not the provider. Only a change raises a hold, so
-a hold that was cleared is not raised again by the same answer.
+re-check finds the vendor active again: the person decides, not the provider. Only a problem the last answer
+didn't show raises a hold, so a hold that was cleared is not raised again by the same news.
 
 Providers sit behind one interface (`VendorStatusSource`), designed for a Crustdata Watch on the vendor list:
 each record a watch run delivers becomes the same `VendorStatus` a poll gives, and goes through the same
@@ -132,51 +132,50 @@ def build_status_source(cfg: dict[str, Any], ctx: SourceContext,
 
 
 # ---- comparing an answer with the last one ------------------------------------------------------------
-def _signature(status: str, name: str | None) -> str:
-    return f"{status}|{canonical(name or '')}"
-
-
-def what_changed(vendor: dict[str, Any], now: VendorStatus, before: dict | None) -> tuple[list[str], bool]:
-    """What is wrong with the vendor in this answer, as phrases that follow "found it", and whether it means
-    do-not-pay. Empty when the vendor is active under its legal name on file, or was never on record."""
-    parts: list[str] = []
+def what_changed(vendor: dict[str, Any], now: VendorStatus, before: dict | None) -> tuple[dict[str, str], bool]:
+    """What is wrong with the vendor in this answer, as {problem: phrase that follows "found it"}, and whether
+    it means do-not-pay. Empty when the vendor is active under its legal name on file, or was never on record."""
+    found: dict[str, str] = {}
     if now.status == UNKNOWN:
         if before and before["status"] != UNKNOWN:
-            parts.append(f"no longer on record at the provider (it was {status_words(before['status'])} on "
-                         f"{before['checked_at'][:10]})")
-        return parts, False
+            found["gone"] = (f"no longer on record at the provider (it was {status_words(before['status'])} on "
+                             f"{before['checked_at'][:10]})")
+        return found, False
     if now.status != "active":
-        parts.append(status_words(now.status))
+        found[f"status:{now.status}"] = status_words(now.status)
     if now.name and canonical(now.name) != canonical(vendor["legal_name"]):
-        parts.append(f"under the name '{now.name}'")
-    return parts, now.status in DO_NOT_PAY
+        found[f"name:{canonical(now.name)}"] = f"under the name '{now.name}'"
+    return found, now.status in DO_NOT_PAY
 
 
 def record_answer(store: Store, check_id: str, vendor: dict[str, Any], now: VendorStatus) -> dict[str, Any]:
-    """Store one answer about one vendor, and raise a hold when it is a change for the worse. One transaction,
-    so a kill leaves the answer recorded with its hold, or not recorded at all. A Crustdata Watch adapter
-    would call this for each record of a watch run."""
+    """Store one answer about one vendor, and raise a hold when it shows a problem the last answer didn't. One
+    transaction, so a kill leaves the answer recorded with its hold, or not recorded at all. A Crustdata Watch
+    adapter would call this for each record of a watch run."""
     vid = str(vendor["vendor_id"])
     with store.tx() as c:
         before = c.execute("SELECT * FROM vendor_checks WHERE vendor_id=? ORDER BY rowid DESC LIMIT 1",
                            (vid,)).fetchone()
         before = dict(before) if before else None
-        parts, do_not_pay = what_changed(vendor, now, before)
-        changed = before is None or _signature(before["status"], before["name"]) != _signature(now.status, now.name)
+        found, do_not_pay = what_changed(vendor, now, before)
+        # Only a new problem raises a hold. The same problem again, a field missing from one answer, or a change
+        # for the better raises none, so a hold a person cleared is not raised again by the same news.
+        new = set(found) - set(json.loads(before["problems"]) if before else [])
         at = now_iso()
         cur = c.execute("INSERT OR IGNORE INTO vendor_checks (check_id, vendor_id, status, name, record_date, "
-                        "evidence_id, note, checked_at) VALUES (?,?,?,?,?,?,?,?)",
+                        "evidence_id, problems, checked_at) VALUES (?,?,?,?,?,?,?,?)",
                         (check_id, vid, now.status, now.name, now.record_date, now.evidence_id,
-                         "; ".join(parts) or None, at))
+                         json.dumps(sorted(found)), at))
         result = {"vendor_id": vid, "legal_name": vendor["legal_name"], "status": now.status, "hold": None}
         if cur.rowcount == 0:      # already answered in this pass (a resumed pass): nothing new
             result["result"] = "already re-checked in this pass"
             return result
+        parts = list(found.values())
         if not parts:
             result["result"] = ("not on record at the provider, so not watched" if now.status == UNKNOWN
                                 else status_words(now.status))
             return result
-        if not changed:
+        if not new:
             result["result"] = f"{'; '.join(parts)}: unchanged since the last re-check, so no new hold"
             return result
         reason = (f"The re-check on {at[:10]} found vendor {vid} '{vendor['legal_name']}' " + " and ".join(parts)

@@ -196,7 +196,7 @@ def _recheck(args, cfg, store) -> int:
     try:
         res = rechecks.run_recheck(store, cfg, check_id=args.check_id, provider="fake" if args.fake else None)
     except (rechecks.RecheckError, ValueError) as e:
-        print(f"error: {e}", file=sys.stderr)
+        print(f"error: {e} (--fake tries the fixture provider)", file=sys.stderr)
         return 2
     print(f"Re-check {res['check_id']}: {len(res['vendors'])} vendor(s)")
     for v in res["vendors"]:
@@ -220,8 +220,8 @@ def _holds(args, store) -> int:
         if not n:
             print(f"no open hold on vendor {args.clear}", file=sys.stderr)
             return 4
-        print(f"cleared {n} hold(s) on vendor {args.clear} by {approver}. Its invoices are checked again in the "
-              "next run, and approved ones are paid by the next run with --pay.")
+        print(f"cleared {n} hold(s) on vendor {args.clear} by {approver}. Approved invoices that were waiting are "
+              "paid by the next run with --pay; invoices a run already held stay held in that run.")
         return 0
     held = rechecks.open_holds(store)
     if not held:

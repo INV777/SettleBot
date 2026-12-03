@@ -108,7 +108,7 @@ CREATE TABLE IF NOT EXISTS vendor_checks (
     name TEXT,                         -- the company's name as the provider has it
     record_date TEXT,
     evidence_id TEXT,
-    note TEXT,
+    problems TEXT NOT NULL,            -- JSON list of what was wrong: "status:struck_off", "name:...", "gone"
     checked_at TEXT NOT NULL,
     PRIMARY KEY (check_id, vendor_id)
 );
