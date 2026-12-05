@@ -70,7 +70,7 @@ def pay_round(i: int, slow: float, max_restarts: int) -> dict:
     if [r["status"] for r in pay] != ["CREATED"]:
         problems.append(f"payments {[dict(r) for r in pay]}")
     charged = [r["line_no"] for r in s.q("SELECT line_no FROM charges WHERE run_id=? ORDER BY line_no", (run_id,))]
-    if charged != [1]:  # the paid invoice, charged once, even when a kill landed between paying and charging
+    if charged != [1]:  # the paid invoice, charged once, whichever restart finished the run
         problems.append(f"charged lines {charged} (want [1])")
     adopted = s.one("SELECT COUNT(*) AS n FROM ledger WHERE run_id=? AND op='adopt_existing_order'", (run_id,))["n"]
     return {"round": i, "kills": kills, "steps_retried_after_kill": adopted, "ok": not problems, "problems": problems,
