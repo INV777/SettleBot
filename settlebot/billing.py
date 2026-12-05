@@ -50,9 +50,10 @@ def finished(store: Store, run_id: str, item: Any) -> dict[str, Any] | None:
 
 
 def recorded_data(store: Store, run_id: str) -> bool:
-    """True when the run checked lines against recorded or fixture data instead of live sources."""
-    return store.one("SELECT 1 FROM ledger WHERE run_id=? AND (provider='fake' OR provider LIKE '%-replay') LIMIT 1",
-                     (run_id,)) is not None
+    """True when the run checked lines against recorded or fixture data instead of live sources. Payment calls don't
+    count here: a simulated payment marks only the invoice it paid (SIMULATED_PAYMENTS)."""
+    return store.one("SELECT 1 FROM ledger WHERE run_id=? AND (provider='fake' OR provider LIKE '%-replay') "
+                     "AND COALESCE(step, '') != 'pay' LIMIT 1", (run_id,)) is not None
 
 
 def meter(store: Store, cfg: dict[str, Any], run_id: str) -> int:

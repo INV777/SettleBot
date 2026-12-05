@@ -124,16 +124,19 @@ def test_a_charge_keeps_the_price_it_was_made_at(tmp_path, store, cfg):
 
 
 def test_only_live_data_and_a_real_payment_make_a_charge_that_is_not_a_test(tmp_path, store, cfg):
-    runner = run(tmp_path, store, cfg, INVOICES)
-    approvals.record(store, "r1", key(store, "r1", 1), "PAY", "asha", True)
-    settle_run(runner, FakeProvider(tmp_path / "remote.db"))
-    run(tmp_path, store, cfg, BANK_LINES, run_id="r2")
-    with store.tx() as c:   # pretend both runs checked live sources
+    mixed = tmp_path / "mixed.json"   # a bank line and an invoice in one batch
+    mixed.write_text(json.dumps([json.loads(BANK_LINES.read_text(encoding="utf-8"))[0],
+                                 json.loads(INVOICES.read_text(encoding="utf-8"))[0]]), encoding="utf-8")
+    runner = run(tmp_path, store, cfg, mixed)
+    assert billing.recorded_data(store, "r1")             # fixture sources: every charge would be a test
+    with store.tx() as c:                                 # pretend the lookups were live
         c.execute("UPDATE ledger SET provider='crustdata' WHERE provider='fake'")
-    billing.meter(store, cfg, "r1")
-    billing.meter(store, cfg, "r2")
-    assert charged(store, "r1")[1]["test"] == 1           # paid through the simulated provider
-    assert {c["test"] for c in charged(store, "r2").values()} == {0}
+    approvals.record(store, "r1", key(store, "r1", 2), "PAY", "asha", True)
+    settle_run(runner, FakeProvider(tmp_path / "remote.db"))   # its calls are logged as provider 'fake'
+    assert billing.meter(store, cfg, "r1") == 2
+    got = charged(store)
+    assert got[1]["outcome"] == "posted" and got[1]["test"] == 0   # a live check, nothing simulated
+    assert got[2]["outcome"] == "paid" and got[2]["test"] == 1     # paid through the simulated provider
     assert "razorpay" in billing.SIMULATED_PAYMENTS       # Razorpay runs in test mode only, so it moves no money
 
 
