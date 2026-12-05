@@ -15,13 +15,14 @@ from __future__ import annotations
 import argparse
 import os
 import sys
+from pathlib import Path
 
 from settlebot.config import load_config, load_dotenv
 from settlebot.report import build_report, print_report, print_unit_economics, unit_economics, write_report
 import getpass
 import json
 
-from settlebot import approvals, rechecks
+from settlebot import approvals, billing, rechecks
 from settlebot.payments import PaymentError, build_provider
 from settlebot.runner import RunError, Runner, settle_run
 from settlebot.store import Store
@@ -166,12 +167,15 @@ def main(argv: list[str] | None = None) -> int:
                 recorded += 1
             print(f"{recorded} decision(s) recorded by {approver}. Run again with --pay to settle.")
 
+    billing.meter(store, cfg, args.run_id)  # charge each line finished without a person, once (billing.py)
     report = build_report(store, args.run_id)
     report["unit_economics"] = unit_economics(report, cfg)
     path = write_report(report, args.out)
+    charges = billing.export_jsonl(store, cfg, args.run_id, Path(args.out) / args.run_id / "charges.jsonl")
     print_report(report)
     print_unit_economics(report["unit_economics"])
     print(f"report: {path}")
+    print(f"charges: {charges}")
     return 0
 
 
