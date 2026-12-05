@@ -17,7 +17,7 @@
 
 | ₹12 a line | 94 of 95 | 20 of 20 | ₹0 |
 | :---: | :---: | :---: | :---: |
-| charged only when no person was needed, against ₹50–200 an invoice outsourced | evaluation lines answered right, none of them unsafe | crash rounds with nothing posted or paid twice | to try the demo or read a file: no live calls, no AI |
+| charged only when no person was needed, against ₹50–200 an invoice outsourced | evaluation lines answered right, none of them unsafe | crash rounds with nothing posted, paid or charged twice | to try the demo or read a file: no live calls, no AI |
 
 The live demo runs on recorded and invented data with a simulated payment provider, so nothing real is checked, spent or paid. Free hosting sleeps when idle; the first visit can take a minute.
 
@@ -65,6 +65,7 @@ Every line ends with one of four verdicts:
 - **Account-holder check before the first payment** to a vendor's bank details (`bank_name_check` in config). The bank's name for the account must be the vendor's legal name, so a vendor master edited to someone else's account is held. Behind a provider interface; only a fake provider exists until a live one is chosen, so it is off by default.
 - **Vendors re-checked on a schedule** (`python main.py recheck`, `rechecks` in config). A vendor found struck off, being wound up, without its GSTIN or under another name is put on hold: its invoices are held, and none is paid, not even one approved before the change, until a person clears the hold. Designed for a Crustdata Watch on the vendor list; only a fake provider exists, so it is off by default.
 - **Cost ledger and limits.** Every external call is logged in rupees. Past a cost or time limit, the remaining lines stop as "cannot verify".
+- **Outcome billing.** Each line finished without a person is charged once: a bank line when it is verified and posted, an invoice when it is paid. Held lines are never charged, even after a person releases them, and neither is a payment a person rejected. Every charge has a fixed id and keeps the price it was made at, so a restart after a crash never charges twice. `out/<run-id>/charges.jsonl` lists them as CloudEvents for a billing system; charges from recorded or fixture data or a simulated payment are marked as tests.
 - **Replay mode.** Real recorded Crustdata responses rerun with no key and no network.
 - **Privacy.** Account numbers show only their last 4 digits, and personal details are masked before any text reaches Claude.
 
@@ -114,8 +115,8 @@ Architecture, data sources, crash recovery and privacy in full: [How SettleBot w
 ## How we know it works
 
 - **Evaluation suite.** 52 hard cases (95 lines) an accounts clerk would recognise, scored +1 right, 0 for an honest "cannot verify" and −2 wrong. CI fails on any wrong or unsafe answer. [Results by category](evals/RESULTS.md).
-- **Kill tests.** The worker is killed at random while checking and while paying; 20 of 20 rounds end with nothing posted or paid twice.
-- **CI on Linux and Windows** runs 200 tests, the evaluation suite and both kill tests on every push and pull request.
+- **Kill tests.** The worker is killed at random while checking and while paying; 20 of 20 rounds end with nothing posted, paid or charged twice.
+- **CI on Linux and Windows** runs 212 tests, the evaluation suite and both kill tests on every push and pull request.
 
 ## Why a 3PL would pay for it
 

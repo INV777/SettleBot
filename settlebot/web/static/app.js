@@ -598,10 +598,11 @@ function renderRun(data) {
         <div><dt>Spent on this run</dt><dd>${money(ue.measured_cost_inr)}</dd></div>
         ${ue.replay ? `<div><dt>Same calls live, estimated</dt><dd>${money(ue.live_cost_estimate_inr)}</dd></div>` : ""}
         <div><dt>Our price per finished line</dt><dd>${money(ue.price_inr_per_line)}</dd></div>
+        <div><dt>Charged for this run${ue.test_charges ? " (test)" : ""}</dt><dd>${money(ue.revenue_inr)}</dd></div>
         <div><dt>Outsourced AP, per invoice</dt><dd>${ue.benchmark_inr_per_line ? money(ue.benchmark_inr_per_line) : "–"}</dd></div>
         <div><dt>Margin${ue.replay ? " at live cost" : ""}</dt><dd>${ue.margin_pct == null ? "–" : ue.margin_pct + "%"}</dd></div>
       </dl>
-      <p class="small muted">We charge only for lines finished without a person. Benchmark: <a href="${esc(ue.benchmark_source_url)}">Pazy’s guide to AP outsourcing in India</a>, low end of ₹50–80 per invoice.</p>` : ""}
+      <p class="small muted">We charge only for lines finished without a person, once each: ${plural(ue.finished_lines, "line", "lines")} of ${ue.lines} so far${ue.not_charged_yet ? `, and ${plural(ue.not_charged_yet, "line isn’t", "lines aren’t")} finished yet (an invoice is charged once it is paid)` : ""}.${ue.test_charges ? " Recorded or fixture data and simulated payments make test charges, which are never invoiced." : ""} Benchmark: <a href="${esc(ue.benchmark_source_url)}">Pazy’s guide to AP outsourcing in India</a>, low end of ₹50–80 per invoice.</p>` : ""}
       <div id="calls"><p class="muted small">Open this section to load every call this run made.</p></div>
     </details>`;
 
