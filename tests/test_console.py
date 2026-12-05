@@ -100,8 +100,14 @@ def test_invoice_is_paid_once_however_often_you_settle(client):
     assert orders == 1
     # Charged once, when it was paid, however often the settle worker ran.
     assert d["lines"][0]["charge"]["outcome"] == "paid" and d["unit_economics"]["finished_lines"] == 1
-    charges = sqlite3.connect(client.data_dir / "console.db").execute("SELECT COUNT(*) FROM charges").fetchone()[0]
-    assert charges == 1
+    db = sqlite3.connect(client.data_dir / "console.db", isolation_level=None)
+    assert db.execute("SELECT COUNT(*) FROM charges").fetchone()[0] == 1
+    # A worker killed right after paying never reaches its own metering, and the page then offers nothing to run
+    # again. Showing the run, with no worker running, charges what is finished.
+    db.execute("DELETE FROM charges")
+    assert client.get(f"/api/runs/{run}").json()["unit_economics"]["finished_lines"] == 1
+    assert db.execute("SELECT COUNT(*) FROM charges").fetchone()[0] == 1
+    db.close()
 
 
 def test_crash_the_worker_then_resume(client):

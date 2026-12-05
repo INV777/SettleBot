@@ -138,7 +138,8 @@ CREATE TABLE IF NOT EXISTS charges (
     kind TEXT NOT NULL,
     outcome TEXT NOT NULL,             -- posted (a bank line) | paid (an invoice)
     reference TEXT NOT NULL,           -- the journal entry, or the payment receipt
-    price_paise INTEGER NOT NULL,      -- finance.price_inr_per_line when the charge was made
+    price_paise INTEGER NOT NULL,      -- finance.price_inr_per_line in the config the run was started with
+    customer TEXT NOT NULL,            -- client.name in that config
     test INTEGER NOT NULL,             -- 1: recorded or fixture data, or a simulated payment; never invoice it
     charged_at TEXT NOT NULL
 );

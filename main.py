@@ -126,6 +126,7 @@ def main(argv: list[str] | None = None) -> int:
             print(f"error: {e}", file=sys.stderr)
             return 2
         runner.run()
+        billing.meter(store, cfg, args.run_id)  # charge what verification finished, before any payment step can fail
         if args.pay:
             options.update({"pay_provider": args.pay_provider, "fake_remote_db": args.fake_remote_db})
             try:
@@ -135,7 +136,10 @@ def main(argv: list[str] | None = None) -> int:
                 return 3
             approver = args.approver or getpass.getuser()
             ask = _ask if _has_terminal() else None
-            counts = settle_run(runner, provider, ask=ask, approver=approver)
+            try:
+                counts = settle_run(runner, provider, ask=ask, approver=approver)
+            finally:
+                billing.meter(store, cfg, args.run_id)  # charge what was paid, even if settling stopped half-way
             print(f"settlement: {counts}")
             if counts["waiting"]:
                 print(f"waiting for approval: python main.py approve --run-id {args.run_id}")
@@ -171,7 +175,7 @@ def main(argv: list[str] | None = None) -> int:
     report = build_report(store, args.run_id)
     report["unit_economics"] = unit_economics(report, cfg)
     path = write_report(report, args.out)
-    charges = billing.export_jsonl(store, cfg, args.run_id, Path(args.out) / args.run_id / "charges.jsonl")
+    charges = billing.export_jsonl(store, args.run_id, Path(args.out) / args.run_id / "charges.jsonl")
     print_report(report)
     print_unit_economics(report["unit_economics"])
     print(f"report: {path}")

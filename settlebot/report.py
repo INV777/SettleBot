@@ -111,8 +111,8 @@ def print_unit_economics(ue: dict[str, Any]) -> None:
     if later:
         print("Not charged: " + "; ".join(later))
     if ue.get("test_charges"):
-        print(f"Test charges: {ue['test_charges']} (recorded or fixture data, or a simulated payment); "
-              "never invoice them")
+        print(f"Test charges: {ue['test_charges']} of the {ue['finished_lines']} (recorded or fixture data, or a "
+              "simulated payment); counted in revenue above, never invoiced")
     if ue["benchmark_inr_per_line"] and ue["benchmark_source_url"]:
         print(f"Outsourced benchmark: INR {ue['benchmark_inr_per_line']}/line ({ue['benchmark_source_url']})")
     else:
