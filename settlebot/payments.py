@@ -49,7 +49,7 @@ class RazorpayOrders(Provider):
         self.timeout = float(cfg.get("sources", {}).get("timeout_seconds", 20))
 
     def _req(self, method: str, path: str, **kw) -> Any:
-        r = requests.request(method, self.base + path, auth=(self.key_id, self.secret), timeout=self.timeout, **kw)
+        r = requests.request(method, self.base + path, auth=(self.key_id, self.secret), timeout=self.timeout, **kw)  # ty: ignore[invalid-argument-type]
         if r.status_code >= 400:
             raise PaymentError(f"razorpay {method} {path}: HTTP {r.status_code} {r.text[:200]}")
         return r.json()
@@ -131,7 +131,7 @@ def settle(store: Store, ledger: Ledger, provider: Provider, cfg: dict[str, Any]
                   latency_ms=int((time.monotonic() - t0) * 1000), detail=receipt)
     if existing is None:
         if not may_create:          # still IN_FLIGHT: nothing is sent while the vendor is on hold
-            return dict(store.one("SELECT * FROM payments WHERE run_id=? AND item_key=?", (run_id, item_key)))
+            return dict(store.one("SELECT * FROM payments WHERE run_id=? AND item_key=?", (run_id, item_key)))  # ty: ignore[no-matching-overload]
         t0 = time.monotonic()
         existing = provider.create(receipt, amount_paise, notes)
         ledger.record(provider=provider.name, op="create_order", ok=True, item_key=item_key, step="pay",
@@ -142,4 +142,4 @@ def settle(store: Store, ledger: Ledger, provider: Provider, cfg: dict[str, Any]
     with store.tx() as c:
         c.execute("UPDATE payments SET status='CREATED', provider_id=?, updated_at=? WHERE run_id=? AND item_key=?",
                   (existing.get("id"), now_iso(), run_id, item_key))
-    return dict(store.one("SELECT * FROM payments WHERE run_id=? AND item_key=?", (run_id, item_key)))
+    return dict(store.one("SELECT * FROM payments WHERE run_id=? AND item_key=?", (run_id, item_key)))  # ty: ignore[no-matching-overload]

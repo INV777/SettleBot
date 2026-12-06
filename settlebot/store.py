@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import sqlite3
 import time
-from collections.abc import Iterator
+from collections.abc import Generator
 from contextlib import contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
@@ -175,7 +175,7 @@ class Store:
         self.conn.close()
 
     @contextmanager
-    def tx(self) -> Iterator[sqlite3.Connection]:
+    def tx(self) -> Generator[sqlite3.Connection, None, None]:
         self.conn.execute("BEGIN IMMEDIATE")
         try:
             yield self.conn
@@ -293,7 +293,7 @@ class Store:
 
     def total_cost(self, run_id: str) -> float:
         row = self.one("SELECT COALESCE(SUM(cost_inr),0) AS c FROM ledger WHERE run_id=?", (run_id,))
-        return float(row["c"])
+        return float(row["c"])  # ty: ignore[not-subscriptable]
 
     def export_ledger_jsonl(self, run_id: str, path: str | Path) -> None:
         rows = self.q("SELECT * FROM ledger WHERE run_id=? ORDER BY id", (run_id,))

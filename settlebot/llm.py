@@ -88,7 +88,7 @@ class Claude:
             try:
                 msg = self.client.messages.create(
                     model=self.model, max_tokens=self.max_tokens, system=SYSTEM,
-                    tools=[tool], tool_choice={"type": "tool", "name": tool["name"]},
+                    tools=[tool], tool_choice={"type": "tool", "name": tool["name"]},  # ty: ignore[invalid-argument-type]
                     messages=[{"role": "user", "content": prompt}])
             except (self._anthropic.RateLimitError, self._anthropic.APIConnectionError,
                     self._anthropic.InternalServerError, self._anthropic.APITimeoutError) as e:

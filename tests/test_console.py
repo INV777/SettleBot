@@ -22,7 +22,7 @@ def client(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)  # no .env here
     app = create_app(data_dir=tmp_path / "data", config_path=ROOT / "config.yaml", demo=False)
     with TestClient(app) as c:
-        c.data_dir = tmp_path / "data"
+        c.data_dir = tmp_path / "data"  # ty: ignore[missing-attribute]
         yield c
 
 

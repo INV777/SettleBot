@@ -19,6 +19,7 @@ import sys
 import time
 from datetime import datetime
 from pathlib import Path
+from typing import Any
 
 ROOT = Path(__file__).resolve().parents[1]
 BANK = "tests/fixtures/pdf_example_bank_lines.json"
@@ -28,7 +29,7 @@ ENV = {**os.environ, "PYTHONIOENCODING": "utf-8"}
 
 def main_py(*args: str, quiet: bool = False, stdin_null: bool = True) -> int:
     cmd = [sys.executable, "main.py", *args]
-    kw = {"cwd": ROOT, "env": ENV}
+    kw: dict[str, Any] = {"cwd": ROOT, "env": ENV}
     if stdin_null:
         kw["stdin"] = subprocess.DEVNULL
     if quiet:

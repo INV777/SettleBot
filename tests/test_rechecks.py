@@ -74,12 +74,12 @@ def store(tmp_path):
 # ---- providers ----------------------------------------------------------------------------------
 def test_rechecks_are_off_by_default_and_only_fake_exists(tmp_path, store):
     cfg = load_config(ROOT / "config.yaml")
-    ctx = SourceContext(store, None, cfg, "c")
+    ctx = SourceContext(store, None, cfg, "c")  # ty: ignore[invalid-argument-type]
     assert rechecks.build_status_source(cfg, ctx) is None
     with pytest.raises(rechecks.RecheckError, match="off"):
         rechecks.run_recheck(store, cfg)
     cfg["rechecks"]["provider"] = "fake"
-    assert rechecks.build_status_source(cfg, ctx).provider == "fake"
+    assert rechecks.build_status_source(cfg, ctx).provider == "fake"  # ty: ignore[missing-union-attribute]
     cfg["rechecks"]["provider"] = "crustdata_watch"
     with pytest.raises(ValueError, match="not wired"):
         rechecks.build_status_source(cfg, ctx)

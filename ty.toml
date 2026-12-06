@@ -1,0 +1,14 @@
+# Type-check settings for `python -m ty check` (run in CI; the version is pinned in requirements-dev.txt).
+#
+# Every remaining finding at the time ty was added is marked in place with `# ty: ignore[<rule>]`, so new code is
+# checked in full from now on. Most of those mark a spot where ty can't follow a guard the code already has (an
+# aggregate query always returns a row; a field is checked in __init__). Remove a marker once its line is fixed:
+# ty fails on a marker that no longer hides anything.
+
+[environment]
+python-version = "3.12"   # the same Python as .python-version, CI and the Render demo
+python-platform = "all"   # CI also runs on Windows, so don't assume Linux-only modules or attributes
+extra-paths = ["scripts"] # tests import scripts/eval.py and scripts/export_cassette.py from here
+
+[analysis]
+allowed-unresolved-imports = ["xlwt"]  # only scripts/make_import_samples.py uses it, to write one .xls sample

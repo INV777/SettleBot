@@ -56,8 +56,8 @@ class Runner:
         self.t_start = time.monotonic()
         self.guard = Guard(self.ledger, float(cfg["limits"]["max_cost_inr"]),
                            float(cfg["limits"]["max_time_seconds"]),
-                           float(run["elapsed_seconds"]), self.t_start)
-        self.elapsed_before = float(run["elapsed_seconds"])
+                           float(run["elapsed_seconds"]), self.t_start)  # ty: ignore[not-subscriptable]
+        self.elapsed_before = float(run["elapsed_seconds"])  # ty: ignore[not-subscriptable]
         ctx = SourceContext(store, self.ledger, cfg, run_id, self.options)
         names = self.options.get("sources") or cfg.get("sources", {}).get("order", [])
         self.sources = build_sources(names, ctx)
@@ -234,7 +234,7 @@ class Runner:
             return d, []
         try:
             self.guard.check(time.monotonic())
-            got = self.account_names.holder(account, ifsc, item_key=key, step="bank_check", attempt=attempt)
+            got = self.account_names.holder(account, ifsc, item_key=key, step="bank_check", attempt=attempt)  # ty: ignore[missing-union-attribute]
         except LimitReached as e:
             self.limit_hit = True
             return hold(Status.CANNOT_VERIFY, "Stopped before asking the bank who holds the account, because a run "

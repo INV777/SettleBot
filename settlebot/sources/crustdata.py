@@ -134,7 +134,7 @@ class _CrustdataSource(Source):
             return Fetched(body=json.dumps(data, ensure_ascii=False, sort_keys=True), url=self.client.base + path,
                            record_date=None, units=credits, unit_type="credits",
                            cost_inr=0.0 if replay else self.ctx.ledger.crustdata_inr(credits),
-                           retrieved_at=self.client.recorded_at if replay else None)
+                           retrieved_at=self.client.recorded_at if replay else None)  # ty: ignore[missing-union-attribute]
         return call
 
 

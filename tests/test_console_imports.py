@@ -49,7 +49,7 @@ def local(tmp_path, monkeypatch):
     no_keys(monkeypatch, tmp_path)
     app = create_app(data_dir=tmp_path / "data", config_path=ROOT / "config.yaml", demo=False)
     with TestClient(app) as c:
-        c.paths = app.state.paths
+        c.paths = app.state.paths  # ty: ignore[missing-attribute]
         yield c
 
 
@@ -124,7 +124,7 @@ def demo(tmp_path, monkeypatch):
     no_keys(monkeypatch, tmp_path)
     app = create_app(data_dir=tmp_path / "data", config_path=ROOT / "config.yaml", demo=True, seed=False)
     with TestClient(app) as c:
-        c.app_ = app
+        c.app_ = app  # ty: ignore[missing-attribute]
         yield c
 
 

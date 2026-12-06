@@ -19,7 +19,7 @@ import threading
 import time
 from contextlib import asynccontextmanager
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Request
 from fastapi.concurrency import run_in_threadpool
@@ -39,7 +39,7 @@ from ..vendors import load_vendor_master
 from .workers import MODES, ROOT, Paths, Workers
 
 STATIC = Path(__file__).resolve().parent / "static"
-SAMPLES = {
+SAMPLES: dict[str, dict[str, Any]] = {
     "bank-lines": {
         "path": ROOT / "tests" / "fixtures" / "pdf_example_bank_lines.json",
         "title": "Bank lines from the problem statement",
@@ -123,7 +123,7 @@ def create_app(data_dir: str | Path | None = None, config_path: str | Path | Non
                 s = local.store = Store(paths.db)
             return getattr(s, name)
 
-    store = _StorePerThread()
+    store = cast(Store, _StorePerThread())  # it hands every attribute on to this thread's Store
     known_vendors = {core_name(v["legal_name"]): vid for vid, v in load_vendor_master(cfg).items()}
 
     def owner_dep(x_settlebot_owner: str | None = Header(default=None)) -> str | None:
@@ -323,7 +323,7 @@ def create_app(data_dir: str | Path | None = None, config_path: str | Path | Non
         else:
             raw = json.dumps(body.lines, ensure_ascii=False, indent=1)
             label = body.label or "Uploaded batch"
-            if demo and (len(body.lines) > DEMO_MAX_LINES or len(raw.encode()) > DEMO_MAX_BYTES):
+            if demo and (len(body.lines) > DEMO_MAX_LINES or len(raw.encode()) > DEMO_MAX_BYTES):  # ty: ignore[invalid-argument-type]
                 raise HTTPException(413, f"The demo takes up to {DEMO_MAX_LINES} lines per batch.")
         private = demo and not body.sample
         if private:
@@ -381,21 +381,21 @@ def create_app(data_dir: str | Path | None = None, config_path: str | Path | Non
                     "have": [{"approver": h["approver"], "decision": h["decision"]} for h in p["have"]]}
                    for p in approvals.pending_actions(store, cfg, run_id)]
         ue = unit_economics(report, cfg)
-        retried = store.one("SELECT COALESCE(SUM(attempts - 1), 0) AS n FROM steps WHERE run_id=?", (run_id,))["n"]
+        retried = store.one("SELECT COALESCE(SUM(attempts - 1), 0) AS n FROM steps WHERE run_id=?", (run_id,))["n"]  # ty: ignore[not-subscriptable]
         adopted = store.one("SELECT COUNT(*) AS n FROM ledger WHERE run_id=? AND op='adopt_existing_order'",
-                            (run_id,))["n"]
+                            (run_id,))["n"]  # ty: ignore[not-subscriptable]
         return {
             "meta": _public_meta(meta), "status": run["status"], "worker": worker,
             "lines": lines, "pending": pending, "unit_economics": ue,
             "totals": {k: report[k] for k in ("elapsed_seconds", "total_cost_inr", "ledger_calls", "cache_hits",
                                               "replay")}
             | {"steps_redone_after_crash": retried, "orders_adopted_after_crash": adopted,
-               "posted": store.one("SELECT COUNT(*) AS n FROM journal WHERE run_id=?", (run_id,))["n"],
+               "posted": store.one("SELECT COUNT(*) AS n FROM journal WHERE run_id=?", (run_id,))["n"],  # ty: ignore[not-subscriptable]
                # Measured, not assumed: lines with more than one journal entry or payment order.
                "posted_twice": store.one("SELECT COUNT(*) AS n FROM (SELECT item_key FROM journal WHERE run_id=? "
-                                         "GROUP BY item_key HAVING COUNT(*) > 1)", (run_id,))["n"],
+                                         "GROUP BY item_key HAVING COUNT(*) > 1)", (run_id,))["n"],  # ty: ignore[not-subscriptable]
                "paid_twice": store.one("SELECT COUNT(*) AS n FROM (SELECT item_key FROM payments WHERE run_id=? "
-                                       "GROUP BY item_key HAVING COUNT(*) > 1)", (run_id,))["n"]},
+                                       "GROUP BY item_key HAVING COUNT(*) > 1)", (run_id,))["n"]},  # ty: ignore[not-subscriptable]
             "log": workers.log_tail(run_id) if worker["exit_code"] not in (None, 0) else "",
         }
 
@@ -491,7 +491,7 @@ def _public_meta(m: dict[str, Any]) -> dict[str, Any]:
 
 def _mask_long_numbers(text: str | None) -> str | None:
     """Card and account numbers in a preview show only their last 4 digits."""
-    return re.sub(r"\d{9,}", lambda m: mask_account(m.group()), text) if text else text
+    return re.sub(r"\d{9,}", lambda m: mask_account(m.group()), text) if text else text  # ty: ignore[no-matching-overload]
 
 
 def _masked_bank(b: dict[str, Any] | None) -> dict[str, Any] | None:

@@ -34,7 +34,7 @@ def _common(p: argparse.ArgumentParser) -> None:
 def main(argv: list[str] | None = None) -> int:
     for stream in (sys.stdout, sys.stderr):  # Windows consoles: never crash on a curly quote
         try:
-            stream.reconfigure(errors="replace")
+            stream.reconfigure(errors="replace")  # ty: ignore[missing-union-attribute]
         except (AttributeError, ValueError):
             pass
     argv = list(sys.argv[1:] if argv is None else argv)
