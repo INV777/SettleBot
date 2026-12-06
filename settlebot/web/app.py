@@ -454,7 +454,8 @@ def create_app(data_dir: str | Path | None = None, config_path: str | Path | Non
         lines = {it["item_key"]: it["line_no"] for it in store.items(run_id)}
         rows = store.q("SELECT ts, item_key, step, attempt, provider, op, units, unit_type, cost_inr, latency_ms, ok, "
                        "cache_hit, detail FROM ledger WHERE run_id=? ORDER BY id", (run_id,))
-        return [{**{k: r[k] for k in r.keys() if k != "item_key"}, "line": lines.get(r["item_key"])} for r in rows]
+        # r.keys(), not r: iterating a sqlite3.Row gives its values, not its column names.
+        return [{**{k: r[k] for k in r.keys() if k != "item_key"}, "line": lines.get(r["item_key"])} for r in rows]  # noqa: SIM118
 
     @app.get("/api/runs/{run_id}/evidence/{evidence_id}")
     def evidence(run_id: str, evidence_id: str, owner: str | None = Depends(owner_dep)):

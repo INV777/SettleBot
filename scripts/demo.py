@@ -34,7 +34,7 @@ def main_py(*args: str, quiet: bool = False, stdin_null: bool = True) -> int:
     if quiet:
         kw["stdout"] = subprocess.DEVNULL
         kw["stderr"] = subprocess.DEVNULL
-    return subprocess.run(cmd, **kw).returncode
+    return subprocess.run(cmd, check=False, **kw).returncode
 
 
 def step(n: int, title: str, pause: bool) -> None:

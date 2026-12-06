@@ -1,0 +1,19 @@
+# Lint settings for `python -m ruff check .` (run in CI; the version is pinned in requirements-dev.txt).
+# Ruff's own default rules, plus two the code already marks with `# noqa`, minus a few that fight the house style.
+target-version = "py312"   # the same Python as .python-version, CI and the Render demo
+line-length = 120          # the width the code is already written to (only import sorting uses it; E501 is off)
+
+[lint]
+extend-select = [
+    "E402",  # imports at the top of the file, except after the sys.path set-up in scripts and tests (marked noqa)
+    "E731",  # no lambdas assigned to names, except the short column getters marked noqa
+]
+ignore = [
+    "FURB167",  # re.I is the same flag as re.IGNORECASE; the short name is fine
+    "ISC004",   # long messages and SQL are split across lines inside lists and tuples on purpose
+    "RUF046",   # int(round(amount * 100)) stays explicit wherever money is turned into paise
+    "RUF059",   # unpacking a helper's tuple and using only part of it reads fine, mostly in tests
+]
+
+[lint.per-file-ignores]
+"settlebot/approvals.py" = ["SIM102"]  # "this rule applies" and "it beats the best rule so far" stay two separate tests

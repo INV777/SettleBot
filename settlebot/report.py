@@ -130,6 +130,6 @@ def print_report(report: dict[str, Any]) -> None:
             what += f"  [paid {r['payment']['provider_id']}]"
         elif r.get("vendor_hold"):
             what += "  [payment held: vendor re-check]"
-        print(f"{r['line']:>3}  {str(r['date']):<11} {str(r['description'])[:24]:<24} "
+        print(f"{r['line']:>3}  {r['date']!s:<11} {str(r['description'])[:24]:<24} "
               f"{float(r['amount_inr']):>12,.2f}  {r['status']:<15} {what[:60]}")
     print("-" * 110)

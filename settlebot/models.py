@@ -46,7 +46,7 @@ class LineItem:
         return sha256(f"{input_sha}:{self.line_no}")[:32]
 
     @classmethod
-    def from_dict(cls, line_no: int, d: dict[str, Any]) -> "LineItem":
+    def from_dict(cls, line_no: int, d: dict[str, Any]) -> LineItem:
         amount = d.get("amount_inr", d.get("amount"))
         if amount is None:
             raise ValueError(f"line {line_no}: missing amount_inr")
@@ -93,7 +93,7 @@ class Decision:
         return d
 
     @classmethod
-    def from_dict(cls, d: dict[str, Any]) -> "Decision":
+    def from_dict(cls, d: dict[str, Any]) -> Decision:
         d = dict(d)
         d["status"] = Status(d["status"])
         d["citations"] = [Citation(**c) for c in d.get("citations", [])]

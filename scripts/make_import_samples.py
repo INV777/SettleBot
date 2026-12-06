@@ -5,9 +5,12 @@
 
 All names, accounts and amounts are invented. The layouts imitate common Indian bank exports.
 """
-import datetime as dt, sys
+import datetime as dt
+import sys
 from pathlib import Path
-import openpyxl, xlwt
+
+import openpyxl
+import xlwt
 from openpyxl.styles import Font
 
 OUT = Path(sys.argv[1])

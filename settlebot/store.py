@@ -5,10 +5,11 @@ from __future__ import annotations
 import json
 import sqlite3
 import time
+from collections.abc import Iterator
 from contextlib import contextmanager
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, Iterator
+from typing import Any
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS runs (
@@ -149,7 +150,7 @@ CREATE TABLE IF NOT EXISTS ledger (
 
 
 def now_iso() -> str:
-    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    return datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
 class Store:
@@ -298,8 +299,7 @@ class Store:
         rows = self.q("SELECT * FROM ledger WHERE run_id=? ORDER BY id", (run_id,))
         tmp = Path(str(path) + ".tmp")
         with open(tmp, "w", encoding="utf-8") as f:
-            for r in rows:
-                f.write(json.dumps(dict(r), ensure_ascii=False) + "\n")
+            f.writelines(json.dumps(dict(r), ensure_ascii=False) + "\n" for r in rows)
         tmp.replace(path)  # atomic rename: the file is never half-written
 
 

@@ -17,7 +17,7 @@ from .entities import corroborates
 from .grounding import name_in_passage
 from .models import Decision, LineItem, Status, sha256
 from .pii_guard import mask
-from .runner import (RulesDecider, ambiguous, cannot_verify_no_payee, citation_for, grounded_by_name)
+from .runner import RulesDecider, ambiguous, cannot_verify_no_payee, grounded_by_name
 from .store import now_iso
 
 EXTRACT_TOOL = {

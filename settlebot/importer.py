@@ -123,7 +123,7 @@ def decode_text(data: bytes) -> str:
         best = from_bytes(data[:200_000]).best()
         if best is not None:
             return data.decode(best.encoding, errors="replace")
-    except Exception:  # pragma: no cover - detection is best effort
+    except Exception:  # noqa: BLE001, S110  # pragma: no cover - detection is best effort; cp1252 below
         pass
     return data.decode("cp1252", errors="replace")
 

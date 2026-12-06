@@ -37,6 +37,7 @@ def crustdata(cfg):
 
 def claude(cfg):
     import anthropic
+
     from settlebot.llm import ACCOUNT_TOOL, SYSTEM
     c = anthropic.Anthropic(api_key=env("ANTHROPIC_API_KEY"))
     msg = c.messages.create(model=cfg["llm"]["model"], max_tokens=200, system=SYSTEM,

@@ -306,7 +306,7 @@ def cannot_verify_no_payee(item: LineItem, norm: dict, res: dict) -> Decision:
                     explanation="No source identifies the payee. Held for a person.")
 
 
-def grounded_by_name(runner: "Runner", norm: dict, res: dict) -> dict[str, list[dict]]:
+def grounded_by_name(runner: Runner, norm: dict, res: dict) -> dict[str, list[dict]]:
     """Grounded hits grouped by canonical legal name."""
     groups: dict[str, list[dict]] = {}
     for h in res.get("hits", []):
