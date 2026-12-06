@@ -128,6 +128,22 @@ CREATE TABLE IF NOT EXISTS vendor_holds (
     cleared_at TEXT
 );
 CREATE INDEX IF NOT EXISTS vendor_holds_open ON vendor_holds (vendor_id, cleared_at);
+CREATE TABLE IF NOT EXISTS charges (
+    -- Outcome billing (billing.py): one row per line finished without a person. Rows are never changed.
+    charge_id TEXT PRIMARY KEY,        -- sha256(run|item|charge)[:32]: one per line per run, and the id a billing
+                                       -- system drops repeats by
+    run_id TEXT NOT NULL,
+    item_key TEXT NOT NULL,
+    line_no INTEGER NOT NULL,
+    kind TEXT NOT NULL,
+    outcome TEXT NOT NULL,             -- posted (a bank line) | paid (an invoice)
+    reference TEXT NOT NULL,           -- the journal entry, or the payment receipt
+    price_paise INTEGER NOT NULL,      -- finance.price_inr_per_line in the config the run was started with
+    customer TEXT NOT NULL,            -- client.name in that config
+    test INTEGER NOT NULL,             -- 1: recorded or fixture data, or a simulated payment; never invoice it
+    charged_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS charges_run ON charges (run_id);
 CREATE TABLE IF NOT EXISTS ledger (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     run_id TEXT NOT NULL,
@@ -166,7 +182,7 @@ class Store:
         """Remove every row of one run (public demo clean-up)."""
         with self.tx() as c:
             for table in ("ledger", "payments", "approvals", "journal", "evidence", "steps", "items", "runs",
-                          "account_names"):
+                          "account_names", "charges"):
                 c.execute(f"DELETE FROM {table} WHERE run_id=?", (run_id,))
 
     def close(self) -> None:

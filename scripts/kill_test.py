@@ -69,6 +69,9 @@ def pay_round(i: int, slow: float, max_restarts: int) -> dict:
         problems.append(f"{n_orders} orders at the provider (want 1)")
     if [r["status"] for r in pay] != ["CREATED"]:
         problems.append(f"payments {[dict(r) for r in pay]}")
+    charged = [r["line_no"] for r in s.q("SELECT line_no FROM charges WHERE run_id=? ORDER BY line_no", (run_id,))]
+    if charged != [1]:  # the paid invoice, charged once, whichever restart finished the run
+        problems.append(f"charged lines {charged} (want [1])")
     adopted = s.one("SELECT COUNT(*) AS n FROM ledger WHERE run_id=? AND op='adopt_existing_order'", (run_id,))["n"]
     return {"round": i, "kills": kills, "steps_retried_after_kill": adopted, "ok": not problems, "problems": problems,
             "adopted": adopted}
@@ -114,6 +117,9 @@ def one_round(i: int, input_path: Path, slow: float, max_restarts: int) -> dict:
         problems.append(f"{dup_steps} steps recorded twice")
     if dup_ledger:
         problems.append(f"{dup_ledger} duplicate ledger rows")
+    charged = [r["line_no"] for r in s.q("SELECT line_no FROM charges WHERE run_id=? ORDER BY line_no", (run_id,))]
+    if charged != [1, 2]:  # the two verified lines, charged once each; held lines never
+        problems.append(f"charged lines {charged} (want [1, 2])")
     retried = s.one("SELECT COALESCE(SUM(attempts - 1), 0) AS n FROM steps WHERE run_id=?", (run_id,))["n"]
     return {"round": i, "kills": kills, "steps_retried_after_kill": retried, "ok": not problems,
             "problems": problems}
