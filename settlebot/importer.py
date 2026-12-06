@@ -123,7 +123,7 @@ def decode_text(data: bytes) -> str:
         best = from_bytes(data[:200_000]).best()
         if best is not None:
             return data.decode(best.encoding, errors="replace")
-    except Exception:  # pragma: no cover - detection is best effort
+    except Exception:  # noqa: BLE001, S110  # pragma: no cover - detection is best effort; cp1252 below
         pass
     return data.decode("cp1252", errors="replace")
 
@@ -351,8 +351,8 @@ def _balance_fits(bal: list[float | None], out: list[float | None], inn: list[fl
         n += 1
         o, c = out[i] or 0.0, inn[i] or 0.0
         o0, c0 = out[i - 1] or 0.0, inn[i - 1] or 0.0
-        fwd += abs(bal[i - 1] - o + c - bal[i]) < 0.011
-        back += abs(bal[i] - o0 + c0 - bal[i - 1]) < 0.011
+        fwd += abs(bal[i - 1] - o + c - bal[i]) < 0.011  # ty: ignore[unsupported-operator]
+        back += abs(bal[i] - o0 + c0 - bal[i - 1]) < 0.011  # ty: ignore[unsupported-operator]
     return n >= 2 and max(fwd, back) >= 0.8 * n
 
 
@@ -472,7 +472,7 @@ def analyse(sheets: list[Sheet], filename: str, choices: dict[str, Any] | None =
                 mapping["description"] = best
                 notes.append(f"No description heading found; column {_col_letter(best)} has the longest text.")
     for f in FIELDS[kind]:
-        mapping.setdefault(f, None)
+        mapping.setdefault(f, None)  # ty: ignore[no-matching-overload]
 
     # how money out is shown (bank lines)
     amount_mode = None
@@ -500,7 +500,7 @@ def analyse(sheets: list[Sheet], filename: str, choices: dict[str, Any] | None =
 
     res = ImportResult(filename=filename, sheets=[{"name": s.name, "rows": len(s.rows)} for s in sheets],
                        sheet=sheet.name, kind=kind, header_row=(h + 1) if h is not None else None, columns=columns,
-                       mapping=mapping, amount_mode=amount_mode, day_first=day_first, day_first_certain=certain,
+                       mapping=mapping, amount_mode=amount_mode, day_first=day_first, day_first_certain=certain,  # ty: ignore[invalid-argument-type]
                        notes=notes)
     _convert(res, body, body_start, known_vendors or {})
     return res
@@ -545,7 +545,7 @@ def _infer_bank_columns(mapping: dict[str, int], col, width: int, notes: list[st
 
 def _convert(res: ImportResult, body: list[list[Any]], body_start: int, known_vendors: dict[str, str]) -> None:
     m, kind = res.mapping, res.kind
-    get = lambda r, f: (r[m[f]] if m.get(f) is not None and m[f] < len(r) else "")  # noqa: E731
+    get = lambda r, f: (r[m[f]] if m.get(f) is not None and m[f] < len(r) else "")  # noqa: E731  # ty: ignore[unsupported-operator]
     need = ["date", "description"] if kind == "bank_line" else ["invoice_no", "amount"]
     if kind == "bank_line" and m.get("debit") is None and m.get("amount") is None:
         res.problems.append("Choose the column with the money going out (withdrawals or amount).")
@@ -584,13 +584,13 @@ def _convert(res: ImportResult, body: list[list[Any]], body_start: int, known_ve
             if out == "in":
                 res.money_in += 1
                 continue
-            if out is None or out <= 0:
+            if out is None or out <= 0:  # ty: ignore[unsupported-operator]
                 res.skipped.append({"row": row_no, "reason": "No amount going out", "text": text[:90]})
                 continue
             if not desc:
                 res.skipped.append({"row": row_no, "reason": "No description", "text": text[:90]})
                 continue
-            line = {"date": date, "description": desc, "amount_inr": round(out, 2), "source": src}
+            line = {"date": date, "description": desc, "amount_inr": round(out, 2), "source": src}  # ty: ignore[no-matching-overload]
             if _text(get(r, "reference")):
                 line["reference"] = _text(get(r, "reference"))
         else:

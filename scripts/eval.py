@@ -118,7 +118,7 @@ def run_case(case: dict, base_cfg: dict, tmp: Path) -> list[dict]:
 
 
 def scorecard(rows: list[dict], seconds: float) -> tuple[str, dict]:
-    cats: "OrderedDict[str, dict]" = OrderedDict()
+    cats: OrderedDict[str, dict] = OrderedDict()
     for r in rows:
         c = cats.setdefault(r["category"], {"cases": set(), "lines": 0, "correct": 0, "abstained": 0, "wrong": 0,
                                             "unsafe": 0, "score": 0})

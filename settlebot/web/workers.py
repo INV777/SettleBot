@@ -132,7 +132,8 @@ class Workers:
             job = self.jobs.get(meta["run_id"])
             if job and job.proc.poll() is None:
                 raise RuntimeError("this run already has a worker running")
-            log = open(self.paths.meta / f"{meta['run_id']}.log", "a", encoding="utf-8")
+            # Stays open while the worker writes to it; closed when the job is killed or reaped.
+            log = open(self.paths.meta / f"{meta['run_id']}.log", "a", encoding="utf-8")  # noqa: SIM115
             log.write(f"\n--- {'settle' if settle else 'run'} started {time.strftime('%Y-%m-%d %H:%M:%S')}\n")
             log.flush()
             env = dict(os.environ, PYTHONIOENCODING="utf-8")

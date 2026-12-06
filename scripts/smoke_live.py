@@ -37,10 +37,11 @@ def crustdata(cfg):
 
 def claude(cfg):
     import anthropic
+
     from settlebot.llm import ACCOUNT_TOOL, SYSTEM
     c = anthropic.Anthropic(api_key=env("ANTHROPIC_API_KEY"))
     msg = c.messages.create(model=cfg["llm"]["model"], max_tokens=200, system=SYSTEM,
-                            tools=[ACCOUNT_TOOL], tool_choice={"type": "tool", "name": "choose_account"},
+                            tools=[ACCOUNT_TOOL], tool_choice={"type": "tool", "name": "choose_account"},  # ty: ignore[invalid-argument-type]
                             messages=[{"role": "user", "content": "Payee: Swiggy Limited\nWhat the sources say: Swiggy Limited "
                                                                   "provides a platform to order and pay for food (Food Delivery).\n"
                                                                   "Chart:\n6110: Staff meals\n6420: Cloud hosting\n9999: Suspense\n"

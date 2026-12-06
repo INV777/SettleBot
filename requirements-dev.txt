@@ -1,0 +1,4 @@
+# Checks CI runs on every push and pull request; not needed to run SettleBot.
+# Kept below the next minor version so a new release can't add rules and fail CI by surprise.
+ruff>=0.17.6,<0.18
+ty>=1.2.0,<1.3

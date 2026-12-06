@@ -36,7 +36,7 @@ def export(store: Store, run_id: str) -> dict:
     }
     for r in rows:
         path, prefix = PATHS[r["source"]]
-        key = r["query_key"][len(prefix):] if r["query_key"].startswith(prefix) else r["query_key"]
+        key = r["query_key"].removeprefix(prefix)
         out.setdefault(path, {})[key.upper()] = json.loads(r["body"])
     return out
 

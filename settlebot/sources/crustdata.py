@@ -8,7 +8,7 @@ from __future__ import annotations
 import json
 import re
 import time
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -134,7 +134,7 @@ class _CrustdataSource(Source):
             return Fetched(body=json.dumps(data, ensure_ascii=False, sort_keys=True), url=self.client.base + path,
                            record_date=None, units=credits, unit_type="credits",
                            cost_inr=0.0 if replay else self.ctx.ledger.crustdata_inr(credits),
-                           retrieved_at=self.client.recorded_at if replay else None)
+                           retrieved_at=self.client.recorded_at if replay else None)  # ty: ignore[missing-union-attribute]
         return call
 
 
@@ -191,7 +191,7 @@ class CrustdataWeb(_CrustdataSource):
         data = json.loads(ev["body"])
         retrieved = ev["retrieved_at"]
         if isinstance(data, dict) and data.get("timestamp"):
-            retrieved = datetime.fromtimestamp(int(data["timestamp"]) / 1000, tz=timezone.utc).strftime(
+            retrieved = datetime.fromtimestamp(int(data["timestamp"]) / 1000, tz=UTC).strftime(
                 "%Y-%m-%dT%H:%M:%SZ")
         # Names that match the merchant directly; the brand from identify is a second key.
         keys = [merchant] + ([ident["name"]] if ident and ident.get("name") else [])

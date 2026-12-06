@@ -17,7 +17,7 @@ from .entities import corroborates
 from .grounding import name_in_passage
 from .models import Decision, LineItem, Status, sha256
 from .pii_guard import mask
-from .runner import (RulesDecider, ambiguous, cannot_verify_no_payee, citation_for, grounded_by_name)
+from .runner import RulesDecider, ambiguous, cannot_verify_no_payee, grounded_by_name
 from .store import now_iso
 
 EXTRACT_TOOL = {
@@ -88,7 +88,7 @@ class Claude:
             try:
                 msg = self.client.messages.create(
                     model=self.model, max_tokens=self.max_tokens, system=SYSTEM,
-                    tools=[tool], tool_choice={"type": "tool", "name": tool["name"]},
+                    tools=[tool], tool_choice={"type": "tool", "name": tool["name"]},  # ty: ignore[invalid-argument-type]
                     messages=[{"role": "user", "content": prompt}])
             except (self._anthropic.RateLimitError, self._anthropic.APIConnectionError,
                     self._anthropic.InternalServerError, self._anthropic.APITimeoutError) as e:

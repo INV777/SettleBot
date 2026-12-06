@@ -5,9 +5,12 @@
 
 All names, accounts and amounts are invented. The layouts imitate common Indian bank exports.
 """
-import datetime as dt, sys
+import datetime as dt
+import sys
 from pathlib import Path
-import openpyxl, xlwt
+
+import openpyxl
+import xlwt
 from openpyxl.styles import Font
 
 OUT = Path(sys.argv[1])
@@ -67,7 +70,7 @@ wb.save(str(OUT / "statement_withdrawal_deposit.xls"))
 lines = ["Account statement;;;;;", "Txn Date;Description;Ref No;Amount (INR);Dr/Cr;Balance (INR)"]
 for (d, desc, o, i), b in zip(TX, BAL):
     amt = o if o is not None else i
-    lines.append(f"{d:02d}-Oct-2026;{desc};REF{d}{int(amt) % 97};Rs. {inr(amt)};{'Dr' if o is not None else 'Cr'};{inr(b)}")
+    lines.append(f"{d:02d}-Oct-2026;{desc};REF{d}{int(amt) % 97};Rs. {inr(amt)};{'Dr' if o is not None else 'Cr'};{inr(b)}")  # ty: ignore[invalid-argument-type]
 (OUT / "statement_drcr_semicolon.csv").write_bytes(("\r\n".join(lines) + "\r\n").encode("cp1252"))
 
 # 3. .xlsx with a summary sheet first; real Excel dates; one signed Amount column; title rows above the table

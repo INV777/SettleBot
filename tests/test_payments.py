@@ -22,7 +22,7 @@ def env(tmp_path):
     runner = Runner(store, cfg, "p1", INVOICES, {"sources": ["fake"], "no_llm": True, "out_dir": str(tmp_path / "o")})
     runner.run()
     provider = FakeProvider(tmp_path / "remote.db")
-    key = store.one("SELECT item_key FROM items WHERE run_id='p1' AND line_no=1")["item_key"]
+    key = store.one("SELECT item_key FROM items WHERE run_id='p1' AND line_no=1")["item_key"]  # ty: ignore[not-subscriptable]
     return cfg, store, runner, provider, key
 
 
@@ -55,7 +55,7 @@ def test_crash_after_order_created_adopts_it(env):
                   " updated_at) VALUES ('p1', ?, ?, 'IN_FLIGHT', 'fake', 4800000, 'x', 'x')",
                   (key, receipt_for(cfg, key)))
     row = settle(store, runner.ledger, provider, cfg, "p1", key, 4800000, {})
-    assert row["status"] == "CREATED" and orders(provider) == 1
+    assert row["status"] == "CREATED" and orders(provider) == 1  # ty: ignore[not-subscriptable]
     assert store.one("SELECT COUNT(*) AS n FROM ledger WHERE op='adopt_existing_order'")["n"] == 1
 
 

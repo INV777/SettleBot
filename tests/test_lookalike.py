@@ -7,10 +7,10 @@ def test_domain_lookalikes_are_named():
     assert compare_domains(known, "billing.vrllogistics.com") is None          # own subdomain is fine
     assert compare_domains(known, "vrllogistic.com") == "one letter dropped"
     assert compare_domains(known, "vrll0gistics.com") is not None              # 0 for o
-    assert compare_domains(known, "vrllogistics.co") .startswith("same name with a different ending")
+    assert compare_domains(known, "vrllogistics.co") .startswith("same name with a different ending")  # ty: ignore[missing-union-attribute]
     assert compare_domains(known, "vrl-logistics.com") == "hyphen added or removed"
     assert compare_domains(known, "vrllogistcis.com") == "two letters swapped"
-    assert compare_domains(known, "vrllogistics-payments.com").startswith("the real name with extra words")
+    assert compare_domains(known, "vrllogistics-payments.com").startswith("the real name with extra words")  # ty: ignore[missing-union-attribute]
     assert compare_domains(known, "tciexpress.in") is None                     # unrelated
 
 

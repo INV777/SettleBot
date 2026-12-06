@@ -47,10 +47,10 @@ def test_mismatch_says_why():
 # ---- providers ----------------------------------------------------------------------------------
 def test_check_is_off_by_default_and_only_fake_exists(tmp_path):
     cfg = load_config(ROOT / "config.yaml")
-    ctx = SourceContext(Store(tmp_path / "s.db"), None, cfg, "r")
+    ctx = SourceContext(Store(tmp_path / "s.db"), None, cfg, "r")  # ty: ignore[invalid-argument-type]
     assert build_account_names(cfg, ctx) is None
     cfg["bank_name_check"]["provider"] = "fake"
-    assert build_account_names(cfg, ctx).provider == "fake"
+    assert build_account_names(cfg, ctx).provider == "fake"  # ty: ignore[missing-union-attribute]
     cfg["bank_name_check"]["provider"] = "razorpay_fav"
     with pytest.raises(ValueError, match="human decision"):
         build_account_names(cfg, ctx)

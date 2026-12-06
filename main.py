@@ -13,17 +13,15 @@ skipped, cached source responses are reused, and nothing is posted or paid twice
 from __future__ import annotations
 
 import argparse
+import getpass
 import os
 import sys
 from pathlib import Path
 
-from settlebot.config import load_config, load_dotenv
-from settlebot.report import build_report, print_report, print_unit_economics, unit_economics, write_report
-import getpass
-import json
-
 from settlebot import approvals, billing, rechecks
+from settlebot.config import load_config, load_dotenv
 from settlebot.payments import PaymentError, build_provider
+from settlebot.report import build_report, print_report, print_unit_economics, unit_economics, write_report
 from settlebot.runner import RunError, Runner, settle_run
 from settlebot.store import Store
 
@@ -37,7 +35,7 @@ def _common(p: argparse.ArgumentParser) -> None:
 def main(argv: list[str] | None = None) -> int:
     for stream in (sys.stdout, sys.stderr):  # Windows consoles: never crash on a curly quote
         try:
-            stream.reconfigure(errors="replace")
+            stream.reconfigure(errors="replace")  # ty: ignore[missing-union-attribute]
         except (AttributeError, ValueError):
             pass
     argv = list(sys.argv[1:] if argv is None else argv)
@@ -78,7 +76,7 @@ def main(argv: list[str] | None = None) -> int:
 
     con = sub.add_parser("console", help="start the web console (http://127.0.0.1:8000)")
     con.add_argument("--host", default="127.0.0.1")
-    con.add_argument("--port", type=int, default=int(os.environ.get("PORT", 8000)))
+    con.add_argument("--port", type=int, default=int(os.environ.get("PORT", "8000")))
     con.add_argument("--data-dir", default=None, help="where console runs are kept (default: console_data/)")
     con.add_argument("--demo", action="store_true", help="public demo: replay and fixture data only")
     con.add_argument("--config", default="config.yaml")

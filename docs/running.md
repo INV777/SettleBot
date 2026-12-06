@@ -112,6 +112,16 @@ python scripts/kill_test.py --pay --rounds 20
 python scripts/smoke_live.py      # live check of Crustdata, Claude and Razorpay test mode (no side effects)
 ```
 
+Lint and type checks, as CI runs them (settings in `ruff.toml` and `ty.toml`):
+
+```bash
+python -m pip install -r requirements-dev.txt
+python -m ruff check .
+python -m ty check
+```
+
+`ruff check --fix` applies the safe fixes. Code that was already there when ty was added carries `# ty: ignore[...]` markers where ty can't follow the code's own guard; new code gets no markers, and ty fails on a marker that no longer hides anything.
+
 `--fake` runs use fixture sources and are for tests only. They never make a real decision.
 
 ## Live-fix cheat sheet
@@ -158,4 +168,5 @@ scripts/                demo.py / demo.sh, kill_test.py, smoke_live.py, export_c
 docs/screenshots/       console screenshots and the demo GIF
 architecture.mmd        system diagram
 data/vendor_master.json fictional placeholder until the client's records are in
+ruff.toml, ty.toml      lint and type-check settings (tools in requirements-dev.txt)
 ```

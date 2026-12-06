@@ -12,8 +12,15 @@ from settlebot import approvals
 from settlebot.config import load_config
 from settlebot.models import Decision, LineItem, Status
 from settlebot.payments import FakeProvider
-from settlebot.registry_ids import (ALPHABET, compact, gstin_check_char, gstin_problem, mask_pan, pan_of_gstin,
-                                    pan_problem)
+from settlebot.registry_ids import (
+    ALPHABET,
+    compact,
+    gstin_check_char,
+    gstin_problem,
+    mask_pan,
+    pan_of_gstin,
+    pan_problem,
+)
 from settlebot.report import build_report
 from settlebot.runner import Runner, settle_run
 from settlebot.store import Store

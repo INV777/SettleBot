@@ -59,10 +59,10 @@ def build_report(store: Store, run_id: str) -> dict[str, Any]:
         "elapsed_seconds": round(float(run["elapsed_seconds"]), 2),
         "total_cost_inr": round(cost, 4),
         "cost_per_line_inr": round(cost / len(rows), 4) if rows else 0.0,
-        "ledger_calls": calls["n"], "cache_hits": calls["c"] or 0,
+        "ledger_calls": calls["n"], "cache_hits": calls["c"] or 0,  # ty: ignore[not-subscriptable]
         # Replayed calls cost nothing; keep their credits so the live cost can still be estimated.
-        "replay": ({"calls": replayed["n"], "credits": round(float(replayed["credits"]), 4)}
-                   if replayed["n"] else None),
+        "replay": ({"calls": replayed["n"], "credits": round(float(replayed["credits"]), 4)}  # ty: ignore[not-subscriptable]
+                   if replayed["n"] else None),  # ty: ignore[not-subscriptable]
         "billing": billing.summary(store, run_id, charged),
         "lines": rows,
     }
@@ -148,6 +148,6 @@ def print_report(report: dict[str, Any]) -> None:
             what += f"  [paid {r['payment']['provider_id']}]"
         elif r.get("vendor_hold"):
             what += "  [payment held: vendor re-check]"
-        print(f"{r['line']:>3}  {str(r['date']):<11} {str(r['description'])[:24]:<24} "
+        print(f"{r['line']:>3}  {r['date']!s:<11} {str(r['description'])[:24]:<24} "
               f"{float(r['amount_inr']):>12,.2f}  {r['status']:<15} {what[:60]}")
     print("-" * 110)

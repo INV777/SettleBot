@@ -150,15 +150,15 @@ def test_second_run_with_same_responses_keeps_its_own_cache(tmp_path, cfg):
     store = Store(tmp_path / "state.db")
     for run_id in ("first", "second"):
         Runner(store, cfg, run_id, EXAMPLE, {"sources": ["fake"], "out_dir": str(tmp_path / "out")}).run()
-    a = store.one("SELECT COUNT(*) AS n FROM evidence WHERE run_id='first'")["n"]
-    b = store.one("SELECT COUNT(*) AS n FROM evidence WHERE run_id='second'")["n"]
+    a = store.one("SELECT COUNT(*) AS n FROM evidence WHERE run_id='first'")["n"]  # ty: ignore[not-subscriptable]
+    b = store.one("SELECT COUNT(*) AS n FROM evidence WHERE run_id='second'")["n"]  # ty: ignore[not-subscriptable]
     assert a > 0 and a == b
     # A restart of the second run finds every response in its own cache: no new source calls.
-    before = store.one("SELECT COUNT(*) AS n FROM ledger WHERE run_id='second' AND cache_hit=0")["n"]
+    before = store.one("SELECT COUNT(*) AS n FROM ledger WHERE run_id='second' AND cache_hit=0")["n"]  # ty: ignore[not-subscriptable]
     with store.tx() as c:
         c.execute("DELETE FROM steps WHERE run_id='second' AND step IN ('resolve', 'decide', 'bank_check', 'post')")
     Runner(store, cfg, "second", EXAMPLE, {"sources": ["fake"], "out_dir": str(tmp_path / "out")}).run()
-    after = store.one("SELECT COUNT(*) AS n FROM ledger WHERE run_id='second' AND cache_hit=0")["n"]
+    after = store.one("SELECT COUNT(*) AS n FROM ledger WHERE run_id='second' AND cache_hit=0")["n"]  # ty: ignore[not-subscriptable]
     assert after == before
 
 

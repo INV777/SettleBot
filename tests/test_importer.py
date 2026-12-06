@@ -109,9 +109,9 @@ def test_reading_files_never_touches_the_network(monkeypatch):
 
 
 def test_invoice_register_reads_the_vendor_gstin_column():
-    csv = ("Bill No,Supplier,Supplier GSTIN,Bill Date,Taxable Value,GST Amount,Bill Amount\n"
-           "TF-1,Tarangini Freight Private Limited,29 aaect 4821 k1z1,05/10/2026,40000,7200,47200\n"
-           "TF-2,Tarangini Freight Private Limited,,06/10/2026,1000,180,1180\n").encode()
+    csv = (b"Bill No,Supplier,Supplier GSTIN,Bill Date,Taxable Value,GST Amount,Bill Amount\n"
+           b"TF-1,Tarangini Freight Private Limited,29 aaect 4821 k1z1,05/10/2026,40000,7200,47200\n"
+           b"TF-2,Tarangini Freight Private Limited,,06/10/2026,1000,180,1180\n")
     r = analyse(read_tables(csv, "bills.csv"), "bills.csv", known_vendors={"TARANGINI FREIGHT": "V101"})
     assert r.kind == "invoice" and not r.problems
     assert r.mapping["gstin"] == 2 and r.mapping["amount"] == 6 and r.mapping["vendor_name"] == 1
@@ -120,7 +120,7 @@ def test_invoice_register_reads_the_vendor_gstin_column():
 
 
 def test_gst_amount_is_not_read_as_a_gstin():
-    csv = ("Invoice No,Vendor Code,Invoice Date,GST Amount,Invoice Amount\n"
-           "A-1,V101,05/10/2026,180,1180\n").encode()
+    csv = (b"Invoice No,Vendor Code,Invoice Date,GST Amount,Invoice Amount\n"
+           b"A-1,V101,05/10/2026,180,1180\n")
     r = analyse(read_tables(csv, "bills.csv"), "bills.csv")
     assert r.mapping.get("gstin") is None and r.mapping["amount"] == 4
