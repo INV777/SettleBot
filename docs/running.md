@@ -53,7 +53,7 @@ Runs and their database live in `console_data/` (git-ignored). Payments go to a 
 
 ## What comes out
 
-`out/<run-id>/report.json` gives one row per line, and the same table prints to the terminal.
+`out/<run-id>/report.json` gives one row per line, and the same table prints to the terminal. `out/<run-id>/charges.jsonl` has one record for each line charged: finished without a person, once ([how billing works](how-it-works.md#cost-and-limits)).
 
 | Status | Meaning | Posted? | Paid? |
 | --- | --- | --- | --- |
@@ -156,6 +156,7 @@ settlebot/
   rechecks.py           scheduled vendor re-checks and the holds they raise (provider interface, fake provider)
   approvals.py          rules, decision cards
   payments.py           Razorpay Orders (test) and reconcile-before-retry
+  billing.py            outcome billing: one charge per line finished without a person, charges.jsonl
   ledger.py, report.py, pii_guard.py, normalize.py, accounts.py
   importer.py           reads raw bank and accounts exports (Excel, CSV, text) offline, no AI
   web/                  console: app.py (FastAPI API), workers.py (one process per run), static/ (page)

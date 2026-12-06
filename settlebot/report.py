@@ -5,6 +5,7 @@ import json
 from pathlib import Path
 from typing import Any
 
+from . import billing
 from .rechecks import holds_for_item
 from .store import Store
 
@@ -20,6 +21,7 @@ def build_report(store: Store, run_id: str) -> dict[str, Any]:
         appr.setdefault(r["item_key"], []).append({"action": r["action"], "approver": r["approver"],
                                                    "decision": r["decision"], "reason": r["reason"],
                                                    "decided_at": r["decided_at"]})
+    charged = billing.charges(store, run_id)
     rows = []
     for it in store.items(run_id):
         raw = json.loads(it["raw_json"])
@@ -44,6 +46,8 @@ def build_report(store: Store, run_id: str) -> dict[str, Any]:
             # Held now by a vendor re-check made after this line was verified: not paid until a person clears it.
             "vendor_hold": (" ".join(h["reason"] for h in holds_for_item(store, it)) or None
                             if it["status"] == "VERIFIED" else None),
+            # The charge for this line, once it was finished without a person (billing.py); never more than one.
+            "charge": charged.get(it["item_key"]),
         })
     cost = store.total_cost(run_id)
     calls = store.one("SELECT COUNT(*) AS n, SUM(cache_hit) AS c FROM ledger WHERE run_id=?", (run_id,))
@@ -59,6 +63,7 @@ def build_report(store: Store, run_id: str) -> dict[str, Any]:
         # Replayed calls cost nothing; keep their credits so the live cost can still be estimated.
         "replay": ({"calls": replayed["n"], "credits": round(float(replayed["credits"]), 4)}  # ty: ignore[not-subscriptable]
                    if replayed["n"] else None),  # ty: ignore[not-subscriptable]
+        "billing": billing.summary(store, run_id, charged),
         "lines": rows,
     }
 
@@ -66,10 +71,11 @@ def build_report(store: Store, run_id: str) -> dict[str, Any]:
 def unit_economics(report: dict[str, Any], cfg: dict[str, Any]) -> dict[str, Any]:
     f = cfg.get("finance", {})
     n = len(report["lines"])
-    done = sum(1 for r in report["lines"] if r["status"] == "VERIFIED")
+    bill = report.get("billing") or {}
+    done = int(bill.get("charged_lines", 0))     # lines finished without a person, each charged once (billing.py)
     price = float(f.get("price_inr_per_line") or 0)
     cost = report["total_cost_inr"]
-    revenue = price * done                      # charged only for lines finished without a person
+    revenue = float(bill.get("charged_inr", 0))  # what was charged, at the price of the day each charge was made
     bench = f.get("benchmark_inr_per_line")
     replay = report.get("replay")
     live_est = None
@@ -84,6 +90,8 @@ def unit_economics(report: dict[str, Any], cfg: dict[str, Any]) -> dict[str, Any
         "price_inr_per_line": price, "revenue_inr": round(revenue, 2),
         "margin_pct": round(100 * (revenue - basis) / revenue, 1) if revenue else None,
         "benchmark_inr_per_line": bench, "benchmark_source_url": f.get("benchmark_source_url"),
+        "not_charged_yet": int(bill.get("not_charged_yet", 0)), "never_charged": int(bill.get("never_charged", 0)),
+        "test_charges": int(bill.get("test_lines", 0)),
     }
 
 
@@ -95,6 +103,16 @@ def print_unit_economics(ue: dict[str, Any]) -> None:
     print(f"Unit economics: {ue['finished_lines']}/{ue['lines']} lines finished | measured cost INR "
           f"{ue['measured_cost_inr']:.2f} ({ue['measured_cost_per_line_inr']:.2f}/line) | price INR "
           f"{ue['price_inr_per_line']:.2f}/finished line | revenue INR {ue['revenue_inr']:.2f} | margin {m}")
+    later = []
+    if ue.get("not_charged_yet"):
+        later.append(f"{ue['not_charged_yet']} not finished yet (an invoice is charged once it is paid)")
+    if ue.get("never_charged"):
+        later.append(f"{ue['never_charged']} needed a person, never charged")
+    if later:
+        print("Not charged: " + "; ".join(later))
+    if ue.get("test_charges"):
+        print(f"Test charges: {ue['test_charges']} of the {ue['finished_lines']} (recorded or fixture data, or a "
+              "simulated payment); counted in revenue above, never invoiced")
     if ue["benchmark_inr_per_line"] and ue["benchmark_source_url"]:
         print(f"Outsourced benchmark: INR {ue['benchmark_inr_per_line']}/line ({ue['benchmark_source_url']})")
     else:

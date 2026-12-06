@@ -27,7 +27,7 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from .. import approvals
+from .. import approvals, billing
 from ..config import env, load_config, load_dotenv
 from ..importer import analyse, read_tables
 from ..lookalike import core_name
@@ -361,6 +361,10 @@ def create_app(data_dir: str | Path | None = None, config_path: str | Path | Non
         if run is None:  # the worker has not created the run yet
             return {"meta": _public_meta(meta), "status": "STARTING", "worker": worker, "lines": [],
                     "pending": [], "totals": None, "unit_economics": None, "log": workers.log_tail(run_id)}
+        if not worker["running"]:
+            # A worker killed after finishing a line, or after a payment, never reached its own metering, and the page
+            # may offer nothing to run again. Charge what is finished; charges are once per line, so this is safe.
+            billing.meter(store, cfg, run_id)
         report = build_report(store, run_id)
         steps: dict[str, dict[str, dict]] = {}
         for r in store.q("SELECT item_key, step, status, attempts FROM steps WHERE run_id=?", (run_id,)):

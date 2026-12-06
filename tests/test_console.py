@@ -52,6 +52,7 @@ def test_bank_lines_replay_end_to_end(client):
     assert statuses(d) == {1: "VERIFIED", 2: "VERIFIED", 3: "HELD_DUPLICATE", 4: "CANNOT_VERIFY"}
     assert d["totals"]["total_cost_inr"] == 0 and d["totals"]["replay"]["credits"] > 0
     assert d["unit_economics"]["live_cost_estimate_inr"] > 0
+    assert d["unit_economics"]["finished_lines"] == 2 and d["unit_economics"]["revenue_inr"] == 24.0
 
     # Every cited passage is in the stored response the API hands back.
     cite = d["lines"][0]["citations"][0]
@@ -70,6 +71,8 @@ def test_bank_lines_replay_end_to_end(client):
     assert client.post(f"/api/runs/{run}/settle").status_code == 200
     d = wait_idle(client, run)
     assert d["totals"]["posted"] == 3 and d["totals"]["posted_twice"] == 0
+    # A person released line 3, so it is posted but never charged.
+    assert d["lines"][2]["charge"] is None and d["unit_economics"]["finished_lines"] == 2
 
 
 def test_invoice_is_paid_once_however_often_you_settle(client):
@@ -95,6 +98,16 @@ def test_invoice_is_paid_once_however_often_you_settle(client):
     assert d["lines"][0]["payment"]["status"] == "CREATED" and d["totals"]["paid_twice"] == 0
     orders = sqlite3.connect(client.data_dir / "fake_provider.db").execute("SELECT COUNT(*) FROM orders").fetchone()[0]
     assert orders == 1
+    # Charged once, when it was paid, however often the settle worker ran.
+    assert d["lines"][0]["charge"]["outcome"] == "paid" and d["unit_economics"]["finished_lines"] == 1
+    db = sqlite3.connect(client.data_dir / "console.db", isolation_level=None)
+    assert db.execute("SELECT COUNT(*) FROM charges").fetchone()[0] == 1
+    # A worker killed right after paying never reaches its own metering, and the page then offers nothing to run
+    # again. Showing the run, with no worker running, charges what is finished.
+    db.execute("DELETE FROM charges")
+    assert client.get(f"/api/runs/{run}").json()["unit_economics"]["finished_lines"] == 1
+    assert db.execute("SELECT COUNT(*) FROM charges").fetchone()[0] == 1
+    db.close()
 
 
 def test_crash_the_worker_then_resume(client):
@@ -114,6 +127,7 @@ def test_crash_the_worker_then_resume(client):
     d = wait_idle(client, run)
     assert statuses(d) == {1: "VERIFIED", 2: "VERIFIED", 3: "HELD_DUPLICATE", 4: "CANNOT_VERIFY"}
     assert d["totals"]["posted"] == 2 and d["totals"]["posted_twice"] == 0
+    assert d["unit_economics"]["finished_lines"] == 2 and d["unit_economics"]["revenue_inr"] == 24.0
     # Same calls as a clean run: a cut-off call is made again, nothing finished is repeated.
     fresh = [c for c in client.get(f"/api/runs/{run}/ledger").json() if not c["cache_hit"]]
     assert len(fresh) == 6

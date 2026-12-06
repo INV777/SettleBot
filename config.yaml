@@ -94,7 +94,8 @@ chart_of_accounts:
   - {code: "9999", name: "Suspense (needs review)", keywords: []}
 
 finance:
-  # Our price, charged only when a line is done. Benchmark must carry a source before the finals.
+  # Our price, charged once per line finished without a person (billing.py, out/<run-id>/charges.jsonl). A run is
+  # charged at the price in force when it started. Benchmark must carry a source before the finals.
   price_inr_per_line: 12.0
   # Outsourced AP in India: "Simple invoice processing might cost Rs 50-80 per invoice", and
   # 150-200 with three-way matching and GST checks (Pazy, AP outsourcing guide for India).
