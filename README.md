@@ -116,7 +116,7 @@ Architecture, data sources, crash recovery and privacy in full: [How SettleBot w
 
 - **Evaluation suite.** 52 hard cases (95 lines) an accounts clerk would recognise, scored +1 right, 0 for an honest "cannot verify" and −2 wrong. CI fails on any wrong or unsafe answer. [Results by category](evals/RESULTS.md).
 - **Kill tests.** The worker is killed at random while checking and while paying; 20 of 20 rounds end with nothing posted, paid or charged twice.
-- **CI on Linux and Windows** runs 218 tests, the evaluation suite and both kill tests on every push and pull request.
+- **CI on Linux and Windows** runs 219 tests, the evaluation suite and both kill tests on every push and pull request.
 
 ## Why a 3PL would pay for it
 

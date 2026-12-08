@@ -32,6 +32,7 @@ from ..config import env, load_config, load_dotenv
 from ..importer import analyse, read_tables
 from ..lookalike import core_name
 from ..pii_guard import mask_account
+from ..rechecks import holds_for_item
 from ..report import build_report, unit_economics
 from ..runner import STEPS, load_items
 from ..store import Store
@@ -283,8 +284,10 @@ def create_app(data_dir: str | Path | None = None, config_path: str | Path | Non
             counts: dict[str, int] = {}
             for it in store.items(m["run_id"]):
                 counts[it["status"]] = counts.get(it["status"], 0) + 1
+            worker = workers.state(m["run_id"])
             out.append({**_public_meta(m), "status": run["status"] if run else "STARTING",
-                        "counts": counts, "worker": workers.state(m["run_id"])})
+                        "counts": counts, "worker": worker,
+                        "payments_in_flight": [] if worker["running"] else _payments_to_resume(store, cfg, m["run_id"])})
         return out
 
     @app.post("/api/runs", status_code=201)
@@ -360,7 +363,8 @@ def create_app(data_dir: str | Path | None = None, config_path: str | Path | Non
         worker = workers.state(run_id)
         if run is None:  # the worker has not created the run yet
             return {"meta": _public_meta(meta), "status": "STARTING", "worker": worker, "lines": [],
-                    "pending": [], "totals": None, "unit_economics": None, "log": workers.log_tail(run_id)}
+                    "pending": [], "totals": None, "unit_economics": None, "log": workers.log_tail(run_id),
+                    "recovery": {"can_resume": not worker["running"], "cut_off_steps": [], "payments_in_flight": []}}
         if not worker["running"]:
             # A worker killed after finishing a line, or after a payment, never reached its own metering, and the page
             # may offer nothing to run again. Charge what is finished; charges are once per line, so this is safe.
@@ -380,6 +384,15 @@ def create_app(data_dir: str | Path | None = None, config_path: str | Path | Non
                           "invoice_no": raw.get("invoice_no"), "vendor_id": raw.get("vendor_id"),
                           "sender_email": raw.get("sender_email"), "gstin": raw.get("gstin"),
                           "bank_account": _masked_bank(raw.get("bank_account"))})
+        # What a crash left unfinished, read from the run's own rows so it survives a console restart. Only with no
+        # worker running: while one runs, a started step or payment is simply in progress. A payment still
+        # IN_FLIGHT was started and its outcome never recorded; resuming settles it, asking the provider first.
+        idle = not worker["running"]
+        cut_off = [{"line": no, "step": s} for no, key in keys.items() for s in STEPS
+                   if idle and steps.get(key, {}).get(s, {}).get("status") == "STARTED"]
+        in_flight = _payments_to_resume(store, cfg, run_id) if idle else []
+        recovery = {"can_resume": idle and (run["status"] == "RUNNING" or bool(in_flight)),
+                    "cut_off_steps": cut_off, "payments_in_flight": in_flight}
         pending = [{"line": p["item"]["line_no"], "action": p["action"], "amount_inr": p["amount_inr"],
                     "need": p["need"],
                     "have": [{"approver": h["approver"], "decision": h["decision"]} for h in p["have"]]}
@@ -390,7 +403,7 @@ def create_app(data_dir: str | Path | None = None, config_path: str | Path | Non
                             (run_id,))["n"]  # ty: ignore[not-subscriptable]
         return {
             "meta": _public_meta(meta), "status": run["status"], "worker": worker,
-            "lines": lines, "pending": pending, "unit_economics": ue,
+            "lines": lines, "pending": pending, "unit_economics": ue, "recovery": recovery,
             "totals": {k: report[k] for k in ("elapsed_seconds", "total_cost_inr", "ledger_calls", "cache_hits",
                                               "replay")}
             | {"steps_redone_after_crash": retried, "orders_adopted_after_crash": adopted,
@@ -409,6 +422,7 @@ def create_app(data_dir: str | Path | None = None, config_path: str | Path | Non
         if not workers.kill(run_id):
             raise HTTPException(409, "No worker is running for this run, so there is nothing to crash.")
         meta["kills"] = int(meta.get("kills", 0)) + 1
+        meta["killed_last"] = True  # the latest worker was stopped by a kill, not by an error; cleared on the next start
         workers.save_meta(meta)
         return {"killed": True, "kills": meta["kills"]}
 
@@ -420,6 +434,7 @@ def create_app(data_dir: str | Path | None = None, config_path: str | Path | Non
         if demo and workers.running_count() >= DEMO_MAX_WORKERS:
             raise HTTPException(429, "The demo is busy with other runs. Try again in a few seconds.")
         meta["resumes"] = int(meta.get("resumes", 0)) + 1
+        meta["killed_last"] = False
         workers.save_meta(meta)
         workers.start(meta, settle=bool(store.q("SELECT 1 FROM payments WHERE run_id=? LIMIT 1", (run_id,))))
         return {"resumed": True}
@@ -449,6 +464,9 @@ def create_app(data_dir: str | Path | None = None, config_path: str | Path | Non
             raise HTTPException(409, "Let the run finish before paying.")
         if demo and workers.running_count() >= DEMO_MAX_WORKERS:
             raise HTTPException(429, "The demo is busy with other runs. Try again in a few seconds.")
+        if meta.get("killed_last"):
+            meta["killed_last"] = False
+            workers.save_meta(meta)
         workers.start(meta, settle=True)
         return {"started": True, "provider": meta.get("pay_provider")}
 
@@ -487,10 +505,28 @@ def create_app(data_dir: str | Path | None = None, config_path: str | Path | Non
 def _public_meta(m: dict[str, Any]) -> dict[str, Any]:
     out = {k: m.get(k) for k in ("run_id", "label", "mode", "slow", "lines", "created_at", "kills", "resumes",
                                  "pay_provider", "source")}
+    # Runs saved before this flag existed: any kill counts, as the page assumed then.
+    out["killed_last"] = bool(m.get("killed_last", bool(m.get("kills"))))
     out["private"] = bool(m.get("owner"))
     if m.get("owner") and m.get("created_ts"):
         out["deleted_after_ts"] = float(m["created_ts"]) + DEMO_PRIVATE_TTL_SECONDS
     return out
+
+
+def _payments_to_resume(store: Store, cfg: dict[str, Any], run_id: str) -> list[int]:
+    """Lines whose payment a crash cut off and a resumed payment worker would finish: started (IN_FLIGHT), never
+    recorded, and still payable on the same terms settle_run checks (a verified invoice, approved, vendor not on
+    hold). A held vendor's payment waits for a person, so resuming it would change nothing. Call this only while no
+    worker is running for the run: with one running, a started payment is simply in progress."""
+    lines = []
+    for it in store.q("SELECT i.* FROM payments p JOIN items i ON i.run_id = p.run_id AND i.item_key = p.item_key "
+                      "WHERE p.run_id=? AND p.status='IN_FLIGHT' ORDER BY i.line_no", (run_id,)):
+        raw = json.loads(it["raw_json"])
+        amount = float(raw.get("amount_inr", raw.get("amount", 0)))
+        st, _ = approvals.state(store, cfg, run_id, it["item_key"], "PAY", amount)
+        if it["kind"] == "invoice" and it["status"] == "VERIFIED" and st == "APPROVED" and not holds_for_item(store, it):
+            lines.append(int(it["line_no"]))
+    return lines
 
 
 def _mask_long_numbers(text: str | None) -> str | None:
