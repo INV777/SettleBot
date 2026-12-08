@@ -542,7 +542,7 @@ function workerHtml(data) {
     // recorded. The resume button then restarts the payment worker, which asks the provider before paying.
     const paying = data.status !== "RUNNING" && data.status !== "STARTING" && (rec.payments_in_flight || []).length;
     const why = m.kills ? ` because you crashed it${m.kills > 1 ? ` (crash ${m.kills} of this run)` : ""}` : "";
-    return `<div class="worker is-crashed"><p>${paying ? "Paying" : "The worker"} stopped before finishing${why}. Finished steps are saved, so resuming picks up where it stopped. ${cutOffText(data)}</p>
+    return `<div class="worker is-crashed"><p>${paying ? "Paying" : "The worker"} stopped before finishing${why}. ${paying ? "" : "Finished steps are saved, so resuming picks up where it stopped. "}${cutOffText(data)}</p>
       <button class="primary" data-act="resume">${paying ? "Resume paying" : "Resume run"}</button>
       ${failed && data.log ? `<pre class="json">${esc(data.log)}</pre>` : ""}</div>`;
   }
