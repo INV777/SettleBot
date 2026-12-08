@@ -12,7 +12,7 @@ from fastapi.testclient import TestClient  # noqa: E402
 
 from settlebot import rechecks  # noqa: E402
 from settlebot.config import load_config  # noqa: E402
-from settlebot.store import Store  # noqa: E402
+from settlebot.store import Store, now_iso  # noqa: E402
 from settlebot.vendors import load_vendor_master  # noqa: E402
 from settlebot.web.app import create_app  # noqa: E402
 from settlebot.web.workers import Paths, Workers  # noqa: E402
@@ -195,6 +195,12 @@ def test_payment_cut_off_by_a_crash_can_be_resumed_and_is_paid_once(client, tmp_
     # vendor's payment in flight), so the page doesn't offer a resume that changes nothing, until a person clears it.
     store, cfg = Store(tmp_path / "data" / "console.db"), load_config(ROOT / "config.yaml")
     vendor = load_vendor_master({**cfg, "vendor_master": ROOT / cfg["vendor_master"]})["V001"]  # relative to the repo
+    # Timestamps have one-second resolution, and billing counts a hold raised in the second a payment started as
+    # raised before it (never charged). Raise this one in a later second: after the payment started, so still charged.
+    started = store.one("SELECT created_at FROM payments WHERE run_id=?", (run,))
+    assert started
+    while now_iso() <= started["created_at"]:
+        time.sleep(0.05)
     struck_off = rechecks.VendorStatus("struck_off", vendor["legal_name"], None, None)
     assert rechecks.record_answer(store, "test-check", vendor, struck_off)["hold"] == "do_not_pay"
     held = client.get(f"/api/runs/{run}").json()
