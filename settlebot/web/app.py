@@ -281,12 +281,14 @@ def create_app(data_dir: str | Path | None = None, config_path: str | Path | Non
         out = []
         for m in [m for m in workers.all_meta() if visible(m, owner)][:100]:
             run = store.get_run(m["run_id"])
+            items = store.items(m["run_id"])
             counts: dict[str, int] = {}
-            for it in store.items(m["run_id"]):
+            for it in items:
                 counts[it["status"]] = counts.get(it["status"], 0) + 1
             worker = workers.state(m["run_id"])
+            outcomes, waiting = _run_outcomes(store, cfg, m["run_id"], items, idle=not worker["running"])
             out.append({**_public_meta(m), "status": run["status"] if run else "STARTING",
-                        "counts": counts, "worker": worker,
+                        "counts": counts, "outcomes": outcomes, "waiting": waiting, "worker": worker,
                         "payments_in_flight": [] if worker["running"] else _payments_to_resume(store, cfg, m["run_id"])})
         return out
 
@@ -527,6 +529,58 @@ def _payments_to_resume(store: Store, cfg: dict[str, Any], run_id: str) -> list[
         if it["kind"] == "invoice" and it["status"] == "VERIFIED" and st == "APPROVED" and not holds_for_item(store, it):
             lines.append(int(it["line_no"]))
     return lines
+
+
+def _run_outcomes(store: Store, cfg: dict[str, Any], run_id: str, items: list[Any],
+                  idle: bool) -> tuple[dict[str, int], dict[str, int]]:
+    """For the list of runs: where each line ended up, and what in the run is waiting for a person.
+
+    Outcomes, one per line: paid, verified, released, held, payment_rejected, cannot_verify, paying and to_check. They
+    follow what settle_run does with each line: "paid" is an order the provider has; a duplicate is "released" once a
+    person's release was posted; and an invoice whose vendor a re-check has put on hold is held until a person clears
+    the hold, since no payment is sent or finished for it until then.
+    Waiting, as in the run page's "Waiting for you": decide (a payment or a release that still needs approvals), pay (an
+    approved invoice that "Pay approved invoices" would pay) and post (an approved release it would post). Pay and post
+    count only while no worker is running for the run: with one running, they are being settled or have to wait.
+    Reads only; nothing is decided here."""
+    payments = {r["item_key"]: r["status"] for r in store.q("SELECT item_key, status FROM payments WHERE run_id=?",
+                                                              (run_id,))}
+    posted = {r["item_key"] for r in store.q("SELECT item_key FROM journal WHERE run_id=?", (run_id,))}
+    verdicts = {it["line_no"]: json.loads(it["decision_json"]).get("status") for it in items if it["decision_json"]}
+    outcomes: dict[str, int] = {}
+    waiting: dict[str, int] = {}
+    for it in items:
+        key, status, wait = it["item_key"], it["status"], None
+        raw = json.loads(it["raw_json"])
+        amount = float(raw.get("amount_inr", raw.get("amount", 0)))
+        if payments.get(key) == "CREATED":
+            outcome = "paid"
+        elif it["kind"] == "invoice" and status == "VERIFIED":
+            if holds_for_item(store, it):
+                outcome = "held"
+            elif payments.get(key) == "IN_FLIGHT":
+                outcome = "paying"
+            else:
+                st, _ = approvals.state(store, cfg, run_id, key, "PAY", amount)
+                outcome = "payment_rejected" if st == "REJECTED" else "verified"
+                wait = "decide" if st == "PENDING" else "pay" if st == "APPROVED" and idle else None
+        elif status == "HELD_DUPLICATE":
+            if key in posted:
+                outcome = "released"
+            else:
+                outcome = "held"
+                st, _ = approvals.state(store, cfg, run_id, key, "RELEASE_HOLD", amount)
+                # settle_run posts an approved release only when the line it duplicates was verified.
+                original = verdicts.get(json.loads(it["decision_json"] or "{}").get("related_line"))
+                wait = ("decide" if st == "PENDING" else
+                        "post" if st == "APPROVED" and idle and original == "VERIFIED" else None)
+        else:
+            outcome = {"VERIFIED": "verified", "HELD_FRAUD": "held", "CANNOT_VERIFY": "cannot_verify"}.get(
+                status, "to_check")
+        outcomes[outcome] = outcomes.get(outcome, 0) + 1
+        if wait:
+            waiting[wait] = waiting.get(wait, 0) + 1
+    return outcomes, waiting
 
 
 def _mask_long_numbers(text: str | None) -> str | None:

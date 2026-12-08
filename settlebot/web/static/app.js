@@ -365,14 +365,22 @@ async function startRun(e) {
   }
 }
 
-function countsText(c) {
+/* Where a run's lines ended up, after checking and after people's decisions and payments: one outcome per line,
+   counted by the server (_run_outcomes in app.py). */
+const OUTCOME_WORDS = [["paid", "paid", "paid"], ["verified", "verified", "verified"], ["released", "released", "released"],
+  ["held", "held", "held"], ["payment_rejected", "payment rejected", "payments rejected"],
+  ["cannot_verify", "cannot verify", "cannot verify"], ["paying", "paying", "paying"],
+  ["to_check", "still to check", "still to check"]];
+function resultText(o) {
+  return OUTCOME_WORDS.filter(([k]) => o[k]).map(([k, one, many]) => plural(o[k], one, many)).join(", ") || "Starting";
+}
+/* The same things as the run page's "Waiting for you": decisions, and approved items "Pay approved invoices" settles. */
+function waitingText(w) {
   const parts = [];
-  const held = (c.HELD_DUPLICATE || 0) + (c.HELD_FRAUD || 0);
-  if (c.VERIFIED) parts.push(`${c.VERIFIED} verified`);
-  if (held) parts.push(`${held} held`);
-  if (c.CANNOT_VERIFY) parts.push(`${c.CANNOT_VERIFY} cannot verify`);
-  if (c.PENDING) parts.push(`${c.PENDING} still to check`);
-  return parts.join(", ") || "Starting";
+  if (w.decide) parts.push(plural(w.decide, "decision", "decisions"));
+  if (w.pay) parts.push(plural(w.pay, "invoice to pay", "invoices to pay"));
+  if (w.post) parts.push(plural(w.post, "release to post", "releases to post"));
+  return parts.length ? `Waiting for you: ${parts.join(", ")}` : "";
 }
 function workerText(r) {
   if (r.worker.running) return r.worker.kind === "settle" ? "Paying" : "Checking";
@@ -393,11 +401,14 @@ async function loadRuns() {
       box.innerHTML = runs.length ? `
         <table class="ledger runs">
           <thead><tr><th scope="col">Started</th><th scope="col">Batch</th><th scope="col">Result</th><th scope="col">Worker</th></tr></thead>
-          <tbody>${runs.map((r) => `
+          <tbody>${runs.map((r) => {
+            const waiting = waitingText(r.waiting || {});
+            return `
             <tr><td>${esc(fmtWhen(r.created_at))}</td>
               <td><a href="#/run/${esc(r.run_id)}">${esc(r.label)}</a><br><span class="small muted">${esc(MODE_NAMES[r.mode])}, ${plural(r.lines, "line", "lines")}${r.private ? ", only in this browser" : ""}</span></td>
-              <td class="small">${esc(countsText(r.counts))}</td>
-              <td class="small">${esc(workerText(r))}</td></tr>`).join("")}</tbody>
+              <td class="small">${esc(resultText(r.outcomes || {}))}${waiting ? `<br><strong class="waiting">${esc(waiting)}</strong>` : ""}</td>
+              <td class="small">${esc(workerText(r))}</td></tr>`;
+          }).join("")}</tbody>
         </table>` : `<p class="muted">No runs yet. Start one with a sample batch: it takes a few seconds.</p>`;
     }
   } catch (x) {

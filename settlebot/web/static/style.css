@@ -132,6 +132,7 @@ legend { font: 700 var(--t-lg)/1.2 var(--display); margin-bottom: 0.5rem; paddin
 .ledger .open { border: 0; background: none; padding: 0.2rem; text-align: left; font: inherit; color: inherit; }
 .ledger .open:hover { background: none; text-decoration: underline; }
 .ledger.runs tbody > tr:nth-of-type(odd) > td { background: var(--bar); }
+.ledger.runs .waiting { color: var(--amber); font-weight: 600; }
 
 .steps { display: inline-flex; gap: 3px; }
 .steps i {

@@ -14,7 +14,7 @@ from settlebot import rechecks  # noqa: E402
 from settlebot.config import load_config  # noqa: E402
 from settlebot.store import Store, now_iso  # noqa: E402
 from settlebot.vendors import load_vendor_master  # noqa: E402
-from settlebot.web.app import create_app  # noqa: E402
+from settlebot.web.app import _run_outcomes, create_app  # noqa: E402
 from settlebot.web.workers import Paths, Workers  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -218,6 +218,60 @@ def test_payment_cut_off_by_a_crash_can_be_resumed_and_is_paid_once(client, tmp_
     assert d["lines"][0]["charge"]["outcome"] == "paid" and d["unit_economics"]["finished_lines"] == 1
     listed = next(r for r in client.get("/api/runs").json() if r["run_id"] == run)
     assert listed["payments_in_flight"] == []
+
+
+def test_list_of_runs_says_what_was_paid_released_and_waiting(client, tmp_path):
+    """The list of runs used to count only the verdicts from checking: "1 verified, 4 held" after the invoice was
+    paid, and the same after a duplicate was released, with nothing to say a run had decisions waiting. It now says
+    where each line ended up, and what is waiting for a person, as the run page does."""
+    invoices = start(client, sample="invoices", mode="fixtures")
+    bank = start(client, sample="bank-lines", mode="replay")
+    rejected = start(client, sample="invoices", mode="fixtures")
+    for run in (invoices, bank, rejected):
+        wait_idle(client, run)
+
+    def listed(run):
+        r = next(r for r in client.get("/api/runs").json() if r["run_id"] == run)
+        return r["outcomes"], r["waiting"]
+
+    def decide(run, line, action, approve):
+        r = client.post(f"/api/runs/{run}/decisions",
+                        json={"line": line, "action": action, "approve": approve, "approver": "Asha"})
+        assert r.status_code == 200, r.text
+
+    # Invoices: line 1 is verified and needs a payment approval, line 3 is a duplicate a person may release.
+    assert listed(invoices) == ({"verified": 1, "held": 4, "cannot_verify": 1}, {"decide": 2})
+
+    # A re-check puts line 1's vendor on hold: its invoice is held, and no payment approval is asked for it.
+    store, cfg = Store(tmp_path / "data" / "console.db"), load_config(ROOT / "config.yaml")
+    vendor = load_vendor_master({**cfg, "vendor_master": ROOT / cfg["vendor_master"]})["V001"]
+    struck_off = rechecks.VendorStatus("struck_off", vendor["legal_name"], None, None)
+    assert rechecks.record_answer(store, "test-check", vendor, struck_off)["hold"] == "do_not_pay"
+    assert listed(invoices) == ({"held": 5, "cannot_verify": 1}, {"decide": 1})
+    assert rechecks.clear_holds(store, "V001", "Asha", "Confirmed with the vendor by phone") == 1
+
+    decide(invoices, 1, "PAY", True)
+    assert listed(invoices) == ({"verified": 1, "held": 4, "cannot_verify": 1}, {"decide": 1, "pay": 1})
+    # While a worker runs, an approved invoice is being paid (or has to wait), so it isn't waiting for anyone.
+    items = store.items(invoices)
+    assert _run_outcomes(store, cfg, invoices, items, idle=False)[1] == {"decide": 1}
+    assert client.post(f"/api/runs/{invoices}/settle").status_code == 200
+    wait_idle(client, invoices)
+    assert listed(invoices) == ({"paid": 1, "held": 4, "cannot_verify": 1}, {"decide": 1})
+    decide(invoices, 3, "RELEASE_HOLD", False)    # the duplicate stays held, and nothing is waiting any more
+    assert listed(invoices) == ({"paid": 1, "held": 4, "cannot_verify": 1}, {})
+
+    # Bank lines: releasing the duplicate (line 3) leaves it ready to post; once posted it is "released".
+    assert listed(bank) == ({"verified": 2, "held": 1, "cannot_verify": 1}, {"decide": 1})
+    decide(bank, 3, "RELEASE_HOLD", True)
+    assert listed(bank) == ({"verified": 2, "held": 1, "cannot_verify": 1}, {"post": 1})
+    assert client.post(f"/api/runs/{bank}/settle").status_code == 200
+    wait_idle(client, bank)
+    assert listed(bank) == ({"verified": 2, "released": 1, "cannot_verify": 1}, {})
+
+    # A payment a person rejected is not "verified": it will not be paid.
+    decide(rejected, 1, "PAY", False)
+    assert listed(rejected) == ({"payment_rejected": 1, "held": 4, "cannot_verify": 1}, {"decide": 1})
 
 
 def test_bad_requests_are_explained(client):
