@@ -56,7 +56,7 @@ SYNONYMS: dict[str, list[str]] = {
     "vendor_id": ["vendor id", "vendor code", "vendor no", "supplier id", "supplier code", "party code",
                   "creditor code", "vendor"],
     "vendor_name": ["vendor name", "supplier name", "supplier", "party name", "party", "creditor", "payee name",
-                    "company", "vendor"],
+                    "company", "vendor", "trade legal name", "legal name", "trade name"],
     "gstin": ["gstin", "gstin uin", "gstin of supplier", "supplier gstin", "vendor gstin", "party gstin", "gst no",
               "gst number", "gstin no", "gstin number", "gst registration no", "gst registration number"],
     "sender_email": ["sender email", "email", "e mail", "email id", "from", "sender"],
@@ -319,13 +319,41 @@ def find_header(rows: list[list[Any]]) -> int | None:
         cells = [c for c in row if _text(c)]
         if len(matched) < 2 or len(cells) < 2:
             continue
-        below = rows[i + 1:i + 8]
-        data_like = sum(1 for r in below if any(parse_date(c) for c in r) and any(parse_amount(c)[0] is not None
-                                                                                 for c in r if not parse_date(c)))
+        data_like = sum(1 for r in rows[i + 1:i + 8] if _data_like(r))
         score = len(matched) * 2 + data_like
         if score > best_score:
             best, best_score = i, score
     return best
+
+
+def _data_like(row: list[Any]) -> bool:
+    return any(parse_date(c) for c in row) and any(parse_amount(c)[0] is not None for c in row if not parse_date(c))
+
+
+def _two_header_rows(top: list[Any], bottom: list[Any]) -> bool:
+    """True when two rows are one header: group names above, such as "Invoice Details" over "Invoice number",
+    "Invoice type" and "Invoice Date" (merged cells, as in a GSTR-2B download), with a column such as "GSTIN of
+    supplier" named only on the upper row. Each row names some column the other leaves empty, and neither is data."""
+    width = max(len(top), len(bottom))
+    t = [_text(top[i]) if i < len(top) else "" for i in range(width)]
+    b = [_text(bottom[i]) if i < len(bottom) else "" for i in range(width)]
+    return (sum(map(bool, t)) >= 2 and sum(map(bool, b)) >= 2 and not _data_like(top) and not _data_like(bottom)
+            and any(x and not y for x, y in zip(t, b)) and any(y and not x for x, y in zip(t, b)))
+
+
+def header_names(rows: list[list[Any]], h: int | None) -> tuple[list[Any], int, int | None]:
+    """The column names for the header found on row h (0-based), the row the table body starts on, and the other
+    header row when the names take two rows (else None). With two rows, a column's name is the one on the lower row,
+    else the one above it."""
+    width = max((len(r) for r in rows), default=0)
+    if h is None:
+        return [""] * width, 0, None
+    for top, bottom in ((h, h + 1), (h - 1, h)):
+        if 0 <= top and bottom < len(rows) and _two_header_rows(rows[top], rows[bottom]):
+            up, low = rows[top], rows[bottom]
+            names = [(low[i] if i < len(low) and _text(low[i]) else up[i] if i < len(up) else "") for i in range(width)]
+            return names, bottom + 1, top if top != h else bottom
+    return [(rows[h][i] if i < len(rows[h]) else "") for i in range(width)], h + 1, None
 
 
 def _col_letter(i: int) -> str:
@@ -420,7 +448,7 @@ def analyse(sheets: list[Sheet], filename: str, choices: dict[str, Any] | None =
     else:
         def sheet_score(s: Sheet) -> tuple[int, int]:
             h = find_header(s.rows)
-            matched = len({f for c in s.rows[h] for f in _field_scores(c)}) if h is not None else 0
+            matched = len({f for c in header_names(s.rows, h)[0] for f in _field_scores(c)}) if h is not None else 0
             return matched, len(s.rows)
         sheet = max(sheets, key=sheet_score)
         if len(sheets) > 1:
@@ -435,8 +463,12 @@ def analyse(sheets: list[Sheet], filename: str, choices: dict[str, Any] | None =
     else:
         h = find_header(rows)
     width = max((len(r) for r in rows), default=0)
-    headers = [(rows[h][i] if h is not None and i < len(rows[h]) else "") for i in range(width)]
-    body_start = (h + 1) if h is not None else 0
+    headers, body_start, other = header_names(rows, h)
+    if h is not None and other is not None:
+        first, last = sorted((h, other))
+        notes.append(f"The column names take two rows ({first + 1} and {last + 1}): a name on row {last + 1} is "
+                     f"used, else the one above it on row {first + 1}.")
+        h = last
     body = rows[body_start:]
     columns = []
     for i in range(width):
@@ -625,6 +657,16 @@ def _convert(res: ImportResult, body: list[list[Any]], body_start: int, known_ve
     if res.money_in:
         res.notes.append(f"{_n(res.money_in, 'incoming payment was', 'incoming payments were')} left out: "
                          "SettleBot checks money going out.")
+    if kind == "invoice":
+        rows_of: dict[tuple[str, str], int] = {}
+        for ln in res.lines:
+            who = (ln.get("gstin") or ln.get("vendor_id") or ln["description"]).upper()
+            rows_of[(who, ln["invoice_no"].upper())] = rows_of.get((who, ln["invoice_no"].upper()), 0) + 1
+        repeated = sum(1 for n in rows_of.values() if n > 1)
+        if repeated:
+            res.notes.append(f"{_n(repeated, 'invoice is', 'invoices are')} on more than one row with the same "
+                             "supplier and number (a GSTR-2B can list an invoice once per tax rate). The repeats are "
+                             "held as possible duplicates for a person, so nothing is paid twice.")
     filled = sum(1 for ln in res.lines if ln.get("source", {}).get("vendor_id_from_name"))
     if filled:
         res.notes.append(f"{_n(filled, 'invoice had', 'invoices had')} no vendor ID; it was filled in from the "

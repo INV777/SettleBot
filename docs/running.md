@@ -34,7 +34,8 @@ The list of runs shows where each run's lines ended up (paid, verified, released
 
 **Any bank or accounts export, as it comes.** The console (and `settlebot/importer.py`) reads a bank statement or a list of bills straight from the bank or the accounts software: `.xlsx`, old `.xls`, the HTML pages some banks save as `.xls`, and CSV or text with any delimiter or encoding. Everything is offline rules, with no network and no AI, so reading a file costs nothing.
 
-- **Finds the table:** skips the account details above it and the totals below it, picks the right sheet, and works without column names.
+- **Finds the table:** skips the account details above it and the totals below it, picks the right sheet, reads column names that take two rows (group names such as "Invoice Details" above the columns' own names), and works without column names.
+- **Reads a GSTR-2B as it comes from the GST portal:** the B2B sheet becomes a list of bills with each supplier's GSTIN and the whole invoice value. A GSTR-2B has no bank details, so a known vendor's bills are held as do-not-pay (there are no bank details to compare with the vendor master's), and an invoice listed once per tax rate is read once per row, with the repeats held as possible duplicates.
 - **Finds the columns:** from common headings ("Withdrawal Amt.", "Narration", "Dr/Cr", "Bill No", "Supplier", "Supplier GSTIN"), and when there are none, from the numbers themselves: the column the balance moves by is the amount.
 - **Cleans the values:** Indian amounts (`1,18,500.00`, `500.00 Dr`, `(860.50)`), dates in any common format, with day-first or month-first worked out from the file.
 - **Keeps only what it should check:** money going out. Money coming in and opening, closing and total rows are left out and listed.
