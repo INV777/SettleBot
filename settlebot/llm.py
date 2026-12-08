@@ -158,7 +158,9 @@ class ClaudeDecider(RulesDecider):
             return None
         listing = "\n".join(f"[{n}] title: {mask(r.get('title') or '')}\n    snippet: {mask(r.get('snippet') or '')}"
                             for n, (_, _, r) in enumerate(results))
-        prompt = (f"Bank descriptor: {mask(item.description)}\nMerchant words: {norm['merchant']}\n"
+        # The merchant words come from the descriptor too, so they are masked like it. Code still checks Claude's
+        # answer against the unmasked merchant words.
+        prompt = (f"Bank descriptor: {mask(item.description)}\nMerchant words: {mask(norm['merchant'])}\n"
                   f"Payment processor (NOT the payee): {norm.get('processor') or 'none'}\n\n"
                   f"Search results:\n{listing}\n\nWhich result states the legal name of the merchant itself?")
         out = claude.call_tool(EXTRACT_TOOL, prompt, item_key=key, step="decide", attempt=attempt)

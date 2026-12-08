@@ -108,7 +108,7 @@ Files from a bank or accounts package are read before step 1 by `settlebot/impor
 - Approval rules are in config, for example `{action: PAY, min_amount_inr: 100000, approvers: 2}`. The same person approving twice counts once.
 - A `HELD_FRAUD` line never gets a payment action. The fix is to confirm the change with the vendor through a contact on file, never through the invoice.
 - Uploaded files are read in memory and kept only until the run starts; then only the extracted lines remain. Previews show account and card numbers with only the last 4 digits.
-- `pii_guard` masks PAN, Aadhaar, phone numbers, email, IFSC, UPI IDs and account numbers before any text goes to Claude. Account numbers in reasons and cards show only the last 4 digits.
+- `pii_guard` masks PAN, GSTIN (whole: a proprietor's GSTIN carries their PAN), Aadhaar, phone numbers, email, IFSC, UPI IDs and account numbers before any text goes to Claude: the descriptor, the merchant words taken from it, and the stored search results. Account numbers in reasons and cards show only the last 4 digits.
 
 ## Cost and limits
 

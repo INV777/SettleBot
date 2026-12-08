@@ -5,7 +5,12 @@ import re
 
 _RULES: list[tuple[str, re.Pattern, str]] = [
     ("email", re.compile(r"\b[\w.+-]+@[\w-]+\.[\w.-]+\b"), "[EMAIL]"),
-    ("pan", re.compile(r"\b[A-Z]{5}[0-9]{4}[A-Z]\b"), "[PAN]"),
+    # A GSTIN is the state code, the holder's PAN, an entity number, Z and a check character. A proprietor's GSTIN
+    # carries their personal PAN, so the whole GSTIN is masked, in any case.
+    ("gstin", re.compile(r"(?<![0-9A-Za-z])[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][0-9A-Z]{3}(?![0-9A-Za-z])", re.I), "[GSTIN]"),
+    # A PAN is masked wherever it stands between non-letters, so the PAN inside a GSTIN that the rule above
+    # doesn't take whole (run into other text, mistyped or cut short) is masked as well.
+    ("pan", re.compile(r"(?<![A-Za-z])[A-Z]{5}[0-9]{4}[A-Z](?![A-Za-z])"), "[PAN]"),
     ("aadhaar", re.compile(r"\b[2-9][0-9]{3}\s?[0-9]{4}\s?[0-9]{4}\b"), "[AADHAAR]"),
     ("ifsc", re.compile(r"\b[A-Z]{4}0[A-Z0-9]{6}\b"), "[IFSC]"),
     ("phone", re.compile(r"(?<!\d)(?:\+?91[\s-]?)?[6-9]\d{9}(?!\d)"), "[PHONE]"),

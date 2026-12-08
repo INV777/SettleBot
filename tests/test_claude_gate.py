@@ -79,6 +79,53 @@ def test_account_outside_chart_fails_closed(setup):
     assert line["status"] == "CANNOT_VERIFY" and line["payee"] == "GrabPay Malaysia Berhad"
 
 
+def test_gstin_and_the_pan_inside_it_are_masked():
+    """A proprietor's GSTIN carries their personal PAN. `mask` used to pass a GSTIN through whole: no word boundary
+    falls inside one, so the PAN rule never matched (found 2026-12-02)."""
+    from settlebot.pii_guard import mask
+    gstin, pan = "29AAEPT4821K1Z9", "AAEPT4821K"
+    for text in (f"GSTIN {gstin} of Ramesh Traders", f"GSTIN:{gstin}.", f"({gstin})", gstin.lower()):
+        out = mask(text)
+        assert "[GSTIN]" in out and pan.casefold() not in out.casefold(), out
+    # Run into other text, mistyped or cut short: not a whole GSTIN, but the PAN inside it is still masked.
+    for text in (f"GSTIN{gstin}", f"{gstin}X", gstin[:-1], f"REF/{gstin[:12]}/2026"):
+        out = mask(text)
+        assert pan not in out and "[PAN]" in out, out
+    # Text Claude needs to read is left as it is.
+    for text in ("GrabPay Malaysia Berhad", "INV-2026-0042", "Name of the Listed Entity Swiggy Limited", "FY 2025-26"):
+        assert mask(text) == text
+
+
+def test_identifiers_in_the_descriptor_never_reach_claude(tmp_path, monkeypatch):
+    """The prompt's "Merchant words" are the descriptor's own words, and were sent unmasked, so an account number,
+    PAN, phone number or GSTIN in a bank descriptor reached Claude even though the descriptor itself was masked."""
+    monkeypatch.setenv("CRUSTDATA_API_KEY", "test")
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "test")
+    search = {"success": True, "timestamp": 1795346060311, "results": [
+        {"title": "Contact us", "url": "https://www.grab.com/my/legal/",
+         "snippet": "Services in Malaysia are provided by GrabPay Malaysia Berhad. GSTIN 29AAEPT4821K1Z9."}]}
+    monkeypatch.setattr(cd.CrustdataClient, "post", lambda self, path, body: (search if "search" in path else [], 1.0))
+    prompts: list[str] = []
+
+    def claude(self, tool, prompt, **kw):
+        prompts.append(prompt)
+        return {"found": False, "reason": "scripted"}
+    monkeypatch.setattr(llm.Claude, "call_tool", claude)
+    inp = tmp_path / "in.json"
+    inp.write_text(json.dumps([{"date": "2026-10-11", "amount_inr": 900,
+                                "description": "NEFT/GRABPAY/29AAEPT4821K1Z9/501001234567/ABCDE1234F/9876543210"}]))
+    store = Store(tmp_path / "s.db")
+    Runner(store, load_config(ROOT / "config.yaml"), "c1", inp, {"out_dir": str(tmp_path / "o")}).run()
+
+    assert prompts and "Merchant words:" in prompts[0]
+    for prompt in prompts:
+        for raw in ("29AAEPT4821K1Z9", "AAEPT4821K", "501001234567", "ABCDE1234F", "9876543210"):
+            assert raw not in prompt, f"{raw} reached Claude:\n{prompt}"
+    merchant = next(ln for ln in prompts[0].splitlines() if ln.startswith("Merchant words:"))
+    assert all(tag in merchant for tag in ("[GSTIN]", "[PAN]", "[PHONE]")) and "GRABPAY" in merchant
+    assert build_report(store, "c1")["lines"][0]["status"] == "CANNOT_VERIFY"   # Claude found nothing: not verified
+
+
 def test_pii_is_masked_before_prompting():
     from settlebot.pii_guard import mask, mask_account
     s = mask("Pay ABCDE1234F at 9876543210, acct 123456789012, rahul@okhdfc, x@y.com")
