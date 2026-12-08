@@ -8,6 +8,7 @@ and the descriptor; anything that fails becomes cannot verify. No key -> rules o
 from __future__ import annotations
 
 import json
+import re
 import time
 from typing import Any
 
@@ -16,6 +17,7 @@ from .config import env
 from .entities import corroborates
 from .grounding import name_in_passage
 from .models import Decision, LineItem, Status, sha256
+from .normalize import normalize_descriptor
 from .pii_guard import mask
 from .runner import RulesDecider, ambiguous, cannot_verify_no_payee, grounded_by_name
 from .store import now_iso
@@ -57,6 +59,19 @@ SYSTEM = ("You help an accounts-payable agent. Use ONLY the text you are given. 
 
 class ClaudeUnavailable(Exception):
     pass
+
+
+_TAG = re.compile(r"\[([A-Z]+)\]")
+_KEPT_TAG = re.compile(r"MASKED-([A-Z]+)-MASKED")
+
+
+def masked_merchant_words(description: str, cfg: dict[str, Any]) -> str:
+    """The merchant words normalize_descriptor makes, for a prompt: taken from the masked descriptor, because
+    normalizing first splits an email or UPI ID at its @, after which mask() no longer sees it. Each [TAG] is carried
+    through normalizing (which drops brackets) and put back. Code still checks Claude's answer against the
+    unmasked merchant words."""
+    text = _TAG.sub(lambda m: f" MASKED-{m.group(1)}-MASKED ", mask(description))
+    return _KEPT_TAG.sub(r"[\1]", normalize_descriptor(text, cfg)["merchant"])
 
 
 class Claude:
@@ -158,9 +173,8 @@ class ClaudeDecider(RulesDecider):
             return None
         listing = "\n".join(f"[{n}] title: {mask(r.get('title') or '')}\n    snippet: {mask(r.get('snippet') or '')}"
                             for n, (_, _, r) in enumerate(results))
-        # The merchant words come from the descriptor too, so they are masked like it. Code still checks Claude's
-        # answer against the unmasked merchant words.
-        prompt = (f"Bank descriptor: {mask(item.description)}\nMerchant words: {mask(norm['merchant'])}\n"
+        prompt = (f"Bank descriptor: {mask(item.description)}\n"
+                  f"Merchant words: {masked_merchant_words(item.description, self.cfg)}\n"
                   f"Payment processor (NOT the payee): {norm.get('processor') or 'none'}\n\n"
                   f"Search results:\n{listing}\n\nWhich result states the legal name of the merchant itself?")
         out = claude.call_tool(EXTRACT_TOOL, prompt, item_key=key, step="decide", attempt=attempt)

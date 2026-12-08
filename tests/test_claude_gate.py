@@ -87,10 +87,11 @@ def test_gstin_and_the_pan_inside_it_are_masked():
     for text in (f"GSTIN {gstin} of Ramesh Traders", f"GSTIN:{gstin}.", f"({gstin})", gstin.lower()):
         out = mask(text)
         assert "[GSTIN]" in out and pan.casefold() not in out.casefold(), out
-    # Run into other text, mistyped or cut short: not a whole GSTIN, but the PAN inside it is still masked.
-    for text in (f"GSTIN{gstin}", f"{gstin}X", gstin[:-1], f"REF/{gstin[:12]}/2026"):
+    # Run into other text, mistyped or cut short: not a whole GSTIN, but the PAN inside it is still masked, in any case.
+    for text in (f"GSTIN{gstin}", f"{gstin}X", gstin[:-1], f"REF/{gstin[:12]}/2026", "neft/ramesh/29aaept4821k1z",
+                 "pan aaept4821k"):
         out = mask(text)
-        assert pan not in out and "[PAN]" in out, out
+        assert pan.casefold() not in out.casefold() and "[PAN]" in out, out
     # Text Claude needs to read is left as it is.
     for text in ("GrabPay Malaysia Berhad", "INV-2026-0042", "Name of the Listed Entity Swiggy Limited", "FY 2025-26"):
         assert mask(text) == text
@@ -124,6 +125,25 @@ def test_identifiers_in_the_descriptor_never_reach_claude(tmp_path, monkeypatch)
     merchant = next(ln for ln in prompts[0].splitlines() if ln.startswith("Merchant words:"))
     assert all(tag in merchant for tag in ("[GSTIN]", "[PAN]", "[PHONE]")) and "GRABPAY" in merchant
     assert build_report(store, "c1")["lines"][0]["status"] == "CANNOT_VERIFY"   # Claude found nothing: not verified
+
+
+def test_merchant_words_are_made_from_the_masked_descriptor():
+    """Normalizing turns the @ of an email or UPI ID into a space, after which mask() can't see it, so the merchant
+    words are made from the masked descriptor instead, with each mask kept in its place."""
+    cfg = load_config(ROOT / "config.yaml")
+    cases = {
+        "UPI/412345678901/rahul.sharma@okaxis/Payment": ("rahul.sharma", "[UPI]"),
+        "IMPS/P2A/rahul.k@gmail.com/9876543210": ("rahul.k", "[EMAIL]"),
+        "NEFT/29AAEPT4821K1Z9/RAMESH TRADERS": ("AAEPT4821K", "[GSTIN]"),
+    }
+    for desc, (raw, tag) in cases.items():
+        words = llm.masked_merchant_words(desc, cfg)
+        assert raw.casefold() not in words.casefold() and tag in words, words
+    assert llm.masked_merchant_words("NEFT/29AAEPT4821K1Z9/RAMESH TRADERS", cfg) == "NEFT [GSTIN] RAMESH TRADERS"
+    # With nothing to mask, the words are exactly the ones code checks Claude's answer against.
+    from settlebot.normalize import normalize_descriptor
+    for desc in ("RAZ*SWIGGY BLR", "GRABPAY", "POS 4521 AMAZON WEB SERVICES"):
+        assert llm.masked_merchant_words(desc, cfg) == normalize_descriptor(desc, cfg)["merchant"]
 
 
 def test_pii_is_masked_before_prompting():
