@@ -124,3 +124,40 @@ def test_gst_amount_is_not_read_as_a_gstin():
            b"A-1,V101,05/10/2026,180,1180\n")
     r = analyse(read_tables(csv, "bills.csv"), "bills.csv")
     assert r.mapping.get("gstin") is None and r.mapping["amount"] == 4
+
+
+def test_a_gstr2b_download_is_read_as_a_list_of_bills():
+    """A GSTR-2B from the GST portal, the usual source of supplier GSTINs, was read as a bank statement. Its header takes
+    two rows ("Invoice Details" over "Invoice number", "Invoice Date"…, with "GSTIN of supplier" and "Trade/Legal name"
+    merged down), so no single row had both an invoice number and a vendor heading, and "Trade/Legal name" matched no
+    vendor heading at all."""
+    known = {"VRL LOGISTICS": "V001", "TCI EXPRESS": "V002"}
+    r = read("gstr2b_october.xlsx", known=known)
+    assert r.kind == "invoice" and r.sheet == "B2B" and r.header_row == 5 and not r.problems
+    # The whole invoice value is the amount: not the taxable value, and not a tax column under "Tax Amount".
+    assert {f: c for f, c in r.mapping.items() if c is not None} == {
+        "gstin": 0, "vendor_name": 1, "invoice_no": 2, "date": 4, "amount": 5}
+    assert [c["header"] for c in r.columns[:6]] == ["GSTIN of supplier", "Trade/Legal name", "Invoice number",
+                                                    "Invoice type", "Invoice Date", "Invoice Value(₹)"]
+    assert [(ln["invoice_no"], ln["vendor_id"], ln["date"], ln["amount_inr"]) for ln in r.lines] == [
+        ("VRL/26-27/0412", "V001", "2026-10-05", 56640.0), ("TCI/7781", "V002", "2026-10-06", 14600.0),
+        ("TCI/7781", "V002", "2026-10-06", 14600.0), ("SGT-55", None, "2026-10-21", 23600.0)]
+    assert [ln["gstin"][:2] for ln in r.lines] == ["29", "06", "06", "27"] and not r.skipped
+    assert any("two rows (4 and 5)" in n for n in r.notes)
+    assert any(n.startswith("1 invoice is on more than one row") for n in r.notes)   # TCI/7781, once per tax rate
+    # A person who picks either header row gets the same reading.
+    for row in (4, 5):
+        again = read("gstr2b_october.xlsx", {"header_row": row}, known)
+        assert again.header_row == 5 and again.lines == r.lines
+
+
+def test_a_header_on_two_rows_is_read_as_one():
+    csv = (b"Date,Narration,Amount (INR),,Balance\n"
+           b",,Withdrawal,Deposit,\n"
+           b"03/10/2026,RAZ*SWIGGY BLR,1240.00,,123760.00\n"
+           b"05/10/2026,NEFT CR-EXAMPLE TRADERS,,50000.00,173760.00\n"
+           b"07/10/2026,AWS EMEA,18500.00,,155260.00\n")
+    r = analyse(read_tables(csv, "s.csv"), "s.csv")
+    assert r.kind == "bank_line" and r.header_row == 2 and r.amount_mode == "debit_column" and not r.skipped
+    assert [(ln["description"], ln["amount_inr"]) for ln in r.lines] == [("RAZ*SWIGGY BLR", 1240.0), ("AWS EMEA", 18500.0)]
+    assert r.money_in == 1                       # the deposit column is known, so the credit is left out as money in

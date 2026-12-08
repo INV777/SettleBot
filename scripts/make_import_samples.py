@@ -131,4 +131,58 @@ for b in bills:
 for row in s.iter_rows(min_row=2, min_col=6, max_col=6):
     for c in row: c.number_format = "@"
 wb.save(OUT / "invoice_register.xlsx")
+
+# 9. GSTR-2B download from the GST portal (.xlsx): Read me, ITC Available and B2B-CDNR sheets beside B2B; a two-row
+#    header ("Invoice Details" and "Tax Amount" over their columns, "GSTIN of supplier" merged down); dates as
+#    DD-MM-YYYY text; one invoice listed once per tax rate. Suppliers, PANs and invoices are invented; the GSTIN
+#    check characters are real (registry_ids), so they pass SettleBot's format check.
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from settlebot.registry_ids import gstin_check_char  # noqa: E402
+
+
+def gstin(first14):
+    return first14 + gstin_check_char(first14)
+
+
+VRL, TCI, SGT = gstin("29AAACV7310K1Z"), gstin("06AAACT5528L1Z"), gstin("27ABCFS9012M1Z")
+wb = openpyxl.Workbook(); readme = wb.active; readme.title = "Read me"
+for t in ["Goods and Services Tax - GSTR-2B", "Financial Year 2026-27, Tax period October",
+          "GSTR-2B is an auto-drafted statement of the input tax credit available to you."]:
+    readme.append([t])
+itc = wb.create_sheet("ITC Available")
+itc.append(["Goods and Services Tax - GSTR-2B"]); itc.append([])
+itc.append(["S.no.", "Heading", "GSTR-3B table", "Integrated Tax (₹)", "Central Tax (₹)", "State/UT Tax (₹)", "Cess (₹)"])
+itc.append(["I", "All other ITC - Supplies from registered persons", "4(A)(5)", 0, 6400.00, 6400.00, 0])
+itc.append(["", "B2B - Invoices", "", 0, 6400.00, 6400.00, 0])
+b2b = wb.create_sheet("B2B")
+b2b.append(["Goods and Services Tax - GSTR-2B"]); b2b.merge_cells("A1:V1")
+b2b.append(["Taxable inward supplies received from registered persons"]); b2b.merge_cells("A2:V2")
+b2b.append([])
+b2b.append(["GSTIN of supplier", "Trade/Legal name", "Invoice Details", None, None, None, "Place of supply",
+            "Supply Attract Reverse Charge", "Rate(%)", "Taxable Value (₹)", "Tax Amount", None, None, None,
+            "GSTR-1/IFF/GSTR-5 Period", "GSTR-1/IFF/GSTR-5 Filing Date", "ITC Availability", "Reason",
+            "Applicable % of Tax Rate", "Source", "IRN", "IRN Date"])
+b2b.append([None, None, "Invoice number", "Invoice type", "Invoice Date", "Invoice Value(₹)", None, None, None, None,
+            "Integrated Tax(₹)", "Central Tax(₹)", "State/UT Tax(₹)", "Cess(₹)"])
+for col in "ABGHIJOPQRSTUV":
+    b2b.merge_cells(f"{col}4:{col}5")
+b2b.merge_cells("C4:F4"); b2b.merge_cells("K4:N4")
+invoices = [  # one TCI invoice is listed once per tax rate, both rows carrying the whole invoice value
+    (VRL, "VRL LOGISTICS LIMITED", "VRL/26-27/0412", "05-10-2026", 56640.00, "Karnataka", 18, 48000.00, 0, 4320.00, 4320.00),
+    (TCI, "TCI EXPRESS LIMITED", "TCI/7781", "06-10-2026", 14600.00, "Haryana", 18, 10000.00, 1800.00, 0, 0),
+    (TCI, "TCI EXPRESS LIMITED", "TCI/7781", "06-10-2026", 14600.00, "Haryana", 12, 2500.00, 300.00, 0, 0),
+    (SGT, "SHREE GANESH TRANSPORT", "SGT-55", "21-10-2026", 23600.00, "Maharashtra", 18, 20000.00, 3600.00, 0, 0),
+]
+for g, name, no, date, value, pos, rate, taxable, igst, cgst, sgst in invoices:
+    b2b.append([g, name, no, "Regular", date, value, pos, "N", rate, taxable, igst, cgst, sgst, 0,
+                "Oct'26", "11-11-2026", "Yes", "", "", "", "", ""])
+cdnr = wb.create_sheet("B2B-CDNR")
+cdnr.append(["Goods and Services Tax - GSTR-2B"]); cdnr.append([]); cdnr.append([])
+cdnr.append(["GSTIN of supplier", "Trade/Legal name", "Credit note/Debit note details", None, None, None, None,
+             "Place of supply", "Supply Attract Reverse Charge", "Rate(%)", "Taxable Value (₹)", "Tax Amount"])
+cdnr.append([None, None, "Note number", "Note type", "Note Supply type", "Note date", "Note Value (₹)", None, None,
+             None, None, "Integrated Tax(₹)"])
+cdnr.append([VRL, "VRL LOGISTICS LIMITED", "VRL/CN/09", "Credit Note", "Regular", "18-10-2026", 2360.00, "Karnataka",
+             "N", 18, 2000.00, 0])
+wb.save(OUT / "gstr2b_october.xlsx")
 print("written:", sorted(p.name for p in OUT.iterdir()))
