@@ -377,6 +377,7 @@ function countsText(c) {
 function workerText(r) {
   if (r.worker.running) return r.worker.kind === "settle" ? "Paying" : "Checking";
   if (r.status === "RUNNING" || r.status === "STARTING") return "Stopped mid-run";
+  if (r.payments_in_flight) return "Stopped mid-payment";
   return r.status === "LIMIT_REACHED" ? "Stopped at a limit" : "Finished";
 }
 
@@ -494,32 +495,58 @@ function detailHtml(l, runId) {
     </div>`;
 }
 
-function recoveryText(m, t) {
+const times = (n) => (n === 1 ? "once" : n === 2 ? "twice" : `${n} times`);
+const doubleCheckText = (t) => !t ? "" : t.posted_twice || t.paid_twice
+  ? `Problem: ${t.posted_twice} lines posted twice, ${t.paid_twice} paid twice.`
+  : "Checked: no line was posted twice and no invoice was paid twice.";
+
+/* After a crash was resumed: what the resumed worker had to redo. While it is still running, only say what it has
+   redone so far; "nothing was cut off" can only be known once it has finished. */
+function recoveryText(m, t, running) {
   const redone = t ? t.steps_redone_after_crash : 0;
   const adopted = t ? t.orders_adopted_after_crash : 0;
-  let out = `Crashed ${m.kills === 1 ? "once" : plural(m.kills, "time", "times")} and resumed. `;
-  out += redone ? `${plural(redone, "step was", "steps were")} cut off and redone from saved state. `
-    : "No step was cut off mid-way, so nothing had to be redone. ";
+  let out = `Crashed ${times(m.kills)} and resumed. `;
+  if (redone) out += `${plural(redone, "step was", "steps were")} cut off and redone from saved state. `;
+  else if (!running) out += "No step was cut off mid-way, so no step had to be redone. ";
   if (adopted) out += `${plural(adopted, "payment order", "payment orders")} placed just before a crash ${adopted === 1 ? "was" : "were"} found at the provider and adopted, not placed again. `;
-  if (t) out += t.posted_twice || t.paid_twice ? `Problem: ${t.posted_twice} lines posted twice, ${t.paid_twice} paid twice.`
-    : "Checked: no line was posted twice and no invoice was paid twice.";
-  return out;
+  return out + doubleCheckText(t);
+}
+
+/* Stopped and not resumed yet: what the crash cut off, which is what resuming will redo. */
+function cutOffText(data) {
+  const rec = data.recovery || {};
+  const steps = rec.cut_off_steps || [], pays = rec.payments_in_flight || [];
+  let out = "";
+  if (steps.length) {
+    const which = steps.map((s) => `${(STEP_NAMES[s.step] || s.step).toLowerCase()} on line ${s.line}`).join(", ");
+    out += `${plural(steps.length, "step was", "steps were")} cut off mid-way (${which}). Resuming redoes ${steps.length === 1 ? "it" : "them"} from saved state; finished steps are not repeated. `;
+  } else if (data.status === "RUNNING") {
+    out += "It stopped between two steps, so no step was cut off: resuming carries on with the next one. ";
+  }
+  if (pays.length) {
+    out += `The payment for ${pays.length === 1 ? `line ${pays[0]} was` : `lines ${pays.join(", ")} were`} cut off after it was started and before the provider’s answer was recorded. Resuming asks the provider first and records the order if it was already placed, so nothing is paid twice. `;
+  }
+  return out + doubleCheckText(data.totals);
 }
 
 function workerHtml(data) {
-  const w = data.worker, m = data.meta, t = data.totals;
-  const crashed = !w.running && (data.status === "RUNNING" || data.status === "STARTING");
-  const recovery = m.kills ? " " + recoveryText(m, t) : "";
+  const w = data.worker, m = data.meta, t = data.totals, rec = data.recovery || {};
+  const failed = w.exit_code && w.exit_code !== 0 && !m.kills;
   if (w.running) {
     const doing = w.kind === "settle" ? "Paying approved invoices." : "Checking lines.";
-    return `<div class="worker is-running"><p><span class="pulse" aria-hidden="true"></span>${doing} The worker is a separate process; crashing it is a real kill, with no chance to clean up.${recovery}</p>
+    return `<div class="worker is-running"><p><span class="pulse" aria-hidden="true"></span>${doing} The worker is a separate process; crashing it is a real kill, with no chance to clean up.${m.kills ? " " + recoveryText(m, t, true) : ""}</p>
       <button class="danger" data-act="kill">Crash the worker</button></div>`;
   }
-  if (crashed) {
-    return `<div class="worker is-crashed"><p>The worker stopped before finishing${m.kills ? " because you crashed it" : ""}. Finished steps are saved, so resuming picks up where it stopped.${recovery}</p>
-      <button class="primary" data-act="resume">Resume run</button></div>`;
+  if (rec.can_resume) {
+    // A crash while paying leaves the run itself finished; what is left is a payment that was started and never
+    // recorded. The resume button then restarts the payment worker, which asks the provider before paying.
+    const paying = data.status !== "RUNNING" && data.status !== "STARTING" && (rec.payments_in_flight || []).length;
+    const why = m.kills ? ` because you crashed it${m.kills > 1 ? ` (crash ${m.kills} of this run)` : ""}` : "";
+    return `<div class="worker is-crashed"><p>${paying ? "Paying" : "The worker"} stopped before finishing${why}. Finished steps are saved, so resuming picks up where it stopped. ${cutOffText(data)}</p>
+      <button class="primary" data-act="resume">${paying ? "Resume paying" : "Resume run"}</button>
+      ${failed && data.log ? `<pre class="json">${esc(data.log)}</pre>` : ""}</div>`;
   }
-  const failed = w.exit_code && w.exit_code !== 0 && !m.kills;
+  const recovery = m.kills ? " " + recoveryText(m, t, false) : "";
   return `<div class="worker"><p>${data.status === "LIMIT_REACHED" ? "Stopped at a cost or time limit; the remaining lines were left unverified." : `Finished in ${t.elapsed_seconds.toFixed(1)} s.`}${recovery}</p>
     ${failed ? `<pre class="json">${esc(data.log)}</pre>` : ""}</div>`;
 }
@@ -708,7 +735,7 @@ main.addEventListener("click", async (e) => {
       toast(`Worker crashed (crash ${r.kills}). Resume it to watch what gets redone.`);
     } else if (btn.dataset.act === "resume") {
       await api(`/api/runs/${runId}/resume`, { method: "POST" });
-      toast("Run resumed.");
+      toast(/paying/i.test(btn.textContent) ? "Paying resumed. The provider is asked first." : "Run resumed.");
     } else if (btn.dataset.act === "settle") {
       await api(`/api/runs/${runId}/settle`, { method: "POST" });
       toast("Paying approved invoices.");

@@ -11,6 +11,7 @@ fastapi = pytest.importorskip("fastapi")
 from fastapi.testclient import TestClient  # noqa: E402
 
 from settlebot.web.app import create_app  # noqa: E402
+from settlebot.web.workers import Paths, Workers  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -122,15 +123,73 @@ def test_crash_the_worker_then_resume(client):
     if killed.status_code == 200:
         d = client.get(f"/api/runs/{run}").json()
         assert d["status"] == "RUNNING" and not d["worker"]["running"]
+        # The page is told what the crash cut off, which is what resuming will redo.
+        cut = [{"line": l["line"], "step": s["step"]} for l in d["lines"] for s in l["steps"] if s["status"] == "STARTED"]
+        assert d["recovery"] == {"can_resume": True, "cut_off_steps": cut, "payments_in_flight": []}
         assert client.post(f"/api/runs/{run}/kill").status_code == 409     # nothing left to kill
         assert client.post(f"/api/runs/{run}/resume").status_code == 200
     d = wait_idle(client, run)
+    assert d["recovery"] == {"can_resume": False, "cut_off_steps": [], "payments_in_flight": []}
     assert statuses(d) == {1: "VERIFIED", 2: "VERIFIED", 3: "HELD_DUPLICATE", 4: "CANNOT_VERIFY"}
     assert d["totals"]["posted"] == 2 and d["totals"]["posted_twice"] == 0
     assert d["unit_economics"]["finished_lines"] == 2 and d["unit_economics"]["revenue_inr"] == 24.0
     # Same calls as a clean run: a cut-off call is made again, nothing finished is repeated.
     fresh = [c for c in client.get(f"/api/runs/{run}/ledger").json() if not c["cache_hit"]]
     assert len(fresh) == 6
+
+
+def test_payment_cut_off_by_a_crash_can_be_resumed_and_is_paid_once(client, tmp_path):
+    """Crashing the worker mid-payment used to leave the console with nothing to press: the run itself was finished,
+    so there was no Resume button, and the started payment hid "Pay approved invoices". The run now reports the
+    payment as cut off and can be resumed, and resuming adopts the order the provider already has."""
+    run = start(client, sample="invoices", mode="fixtures")
+    wait_idle(client, run)
+    ok = client.post(f"/api/runs/{run}/decisions", json={"line": 1, "action": "PAY", "approve": True, "approver": "Asha"})
+    assert ok.json()["state"] == "APPROVED"
+    # Pay in slow motion (the console's own option), so the simulated provider holds the order open long enough to
+    # crash the worker after the provider has it and before SettleBot has recorded it: the moment a naive retry pays
+    # twice. Switched on after checking, so the test doesn't wait through a slow verification as well.
+    runs = Workers(Paths(tmp_path / "data"), ROOT / "config.yaml")   # the console's own run files
+    meta = runs.load_meta(run)
+    assert meta
+    runs.save_meta({**meta, "slow": True})
+    assert client.post(f"/api/runs/{run}/settle").status_code == 200
+
+    provider_db = tmp_path / "data" / "fake_provider.db"
+
+    def provider_orders():
+        if not provider_db.exists():
+            return 0
+        con = sqlite3.connect(provider_db, timeout=30)
+        try:
+            return con.execute("SELECT COUNT(*) FROM orders").fetchone()[0]
+        except sqlite3.OperationalError:  # the worker hasn't created the table yet
+            return 0
+        finally:
+            con.close()
+
+    end = time.time() + 30
+    while time.time() < end and provider_orders() == 0:
+        time.sleep(0.02)
+    assert provider_orders() == 1
+    assert client.post(f"/api/runs/{run}/kill").status_code == 200
+
+    d = client.get(f"/api/runs/{run}").json()
+    assert d["status"] == "DONE" and not d["worker"]["running"]
+    assert d["lines"][0]["payment"]["status"] == "IN_FLIGHT"
+    assert d["recovery"] == {"can_resume": True, "cut_off_steps": [], "payments_in_flight": [1]}
+    listed = next(r for r in client.get("/api/runs").json() if r["run_id"] == run)
+    assert listed["payments_in_flight"] == 1   # the list of runs says "Stopped mid-payment", not "Finished"
+
+    assert client.post(f"/api/runs/{run}/resume").status_code == 200
+    d = wait_idle(client, run)
+    assert d["recovery"] == {"can_resume": False, "cut_off_steps": [], "payments_in_flight": []}
+    assert d["lines"][0]["payment"]["status"] == "CREATED"
+    assert d["totals"]["orders_adopted_after_crash"] == 1 and d["totals"]["paid_twice"] == 0
+    assert provider_orders() == 1                # found at the provider and adopted, never placed again
+    assert d["lines"][0]["charge"]["outcome"] == "paid" and d["unit_economics"]["finished_lines"] == 1
+    listed = next(r for r in client.get("/api/runs").json() if r["run_id"] == run)
+    assert listed["payments_in_flight"] == 0
 
 
 def test_bad_requests_are_explained(client):
