@@ -10,6 +10,10 @@ import pytest
 fastapi = pytest.importorskip("fastapi")
 from fastapi.testclient import TestClient  # noqa: E402
 
+from settlebot import rechecks  # noqa: E402
+from settlebot.config import load_config  # noqa: E402
+from settlebot.store import Store  # noqa: E402
+from settlebot.vendors import load_vendor_master  # noqa: E402
 from settlebot.web.app import create_app  # noqa: E402
 from settlebot.web.workers import Paths, Workers  # noqa: E402
 
@@ -111,7 +115,7 @@ def test_invoice_is_paid_once_however_often_you_settle(client):
     db.close()
 
 
-def test_crash_the_worker_then_resume(client):
+def test_crash_the_worker_then_resume(client, tmp_path):
     run = start(client, sample="bank-lines", mode="replay", slow=True)
     end = time.time() + 30
     while time.time() < end:  # wait until a lookup is in flight, then kill mid-step
@@ -123,13 +127,19 @@ def test_crash_the_worker_then_resume(client):
     if killed.status_code == 200:
         d = client.get(f"/api/runs/{run}").json()
         assert d["status"] == "RUNNING" and not d["worker"]["running"]
-        # The page is told what the crash cut off, which is what resuming will redo.
-        cut = [{"line": l["line"], "step": s["step"]} for l in d["lines"] for s in l["steps"] if s["status"] == "STARTED"]
+        # The page is told what the crash cut off (read here from the steps table itself), which resuming redoes.
+        db = sqlite3.connect(tmp_path / "data" / "console.db")
+        cut = [{"line": n, "step": s} for n, s in db.execute(
+            "SELECT i.line_no, s.step FROM steps s JOIN items i ON i.run_id = s.run_id AND i.item_key = s.item_key "
+            "WHERE s.run_id=? AND s.status='STARTED' ORDER BY i.line_no", (run,))]
+        db.close()
         assert d["recovery"] == {"can_resume": True, "cut_off_steps": cut, "payments_in_flight": []}
+        assert d["meta"]["killed_last"] and d["meta"]["kills"] == 1 and d["meta"]["resumes"] == 0
         assert client.post(f"/api/runs/{run}/kill").status_code == 409     # nothing left to kill
         assert client.post(f"/api/runs/{run}/resume").status_code == 200
     d = wait_idle(client, run)
     assert d["recovery"] == {"can_resume": False, "cut_off_steps": [], "payments_in_flight": []}
+    assert not d["meta"]["killed_last"]
     assert statuses(d) == {1: "VERIFIED", 2: "VERIFIED", 3: "HELD_DUPLICATE", 4: "CANNOT_VERIFY"}
     assert d["totals"]["posted"] == 2 and d["totals"]["posted_twice"] == 0
     assert d["unit_economics"]["finished_lines"] == 2 and d["unit_economics"]["revenue_inr"] == 24.0
@@ -179,7 +189,19 @@ def test_payment_cut_off_by_a_crash_can_be_resumed_and_is_paid_once(client, tmp_
     assert d["lines"][0]["payment"]["status"] == "IN_FLIGHT"
     assert d["recovery"] == {"can_resume": True, "cut_off_steps": [], "payments_in_flight": [1]}
     listed = next(r for r in client.get("/api/runs").json() if r["run_id"] == run)
-    assert listed["payments_in_flight"] == 1   # the list of runs says "Stopped mid-payment", not "Finished"
+    assert listed["payments_in_flight"] == [1]   # the list of runs says "Stopped mid-payment", not "Finished"
+
+    # A re-check now puts the vendor on hold. A resumed worker would send nothing for it (settle_run leaves a held
+    # vendor's payment in flight), so the page doesn't offer a resume that changes nothing, until a person clears it.
+    store, cfg = Store(tmp_path / "data" / "console.db"), load_config(ROOT / "config.yaml")
+    vendor = load_vendor_master({**cfg, "vendor_master": ROOT / cfg["vendor_master"]})["V001"]  # relative to the repo
+    struck_off = rechecks.VendorStatus("struck_off", vendor["legal_name"], None, None)
+    assert rechecks.record_answer(store, "test-check", vendor, struck_off)["hold"] == "do_not_pay"
+    held = client.get(f"/api/runs/{run}").json()
+    assert held["recovery"] == {"can_resume": False, "cut_off_steps": [], "payments_in_flight": []}
+    assert next(r for r in client.get("/api/runs").json() if r["run_id"] == run)["payments_in_flight"] == []
+    assert rechecks.clear_holds(store, "V001", "Asha", "Confirmed with the vendor by phone") == 1
+    assert client.get(f"/api/runs/{run}").json()["recovery"]["payments_in_flight"] == [1]
 
     assert client.post(f"/api/runs/{run}/resume").status_code == 200
     d = wait_idle(client, run)
@@ -189,7 +211,7 @@ def test_payment_cut_off_by_a_crash_can_be_resumed_and_is_paid_once(client, tmp_
     assert provider_orders() == 1                # found at the provider and adopted, never placed again
     assert d["lines"][0]["charge"]["outcome"] == "paid" and d["unit_economics"]["finished_lines"] == 1
     listed = next(r for r in client.get("/api/runs").json() if r["run_id"] == run)
-    assert listed["payments_in_flight"] == 0
+    assert listed["payments_in_flight"] == []
 
 
 def test_bad_requests_are_explained(client):
