@@ -132,15 +132,15 @@ To check live data, put `CRUSTDATA_API_KEY` (and optionally `ANTHROPIC_API_KEY` 
 
 ```mermaid
 flowchart TD
-    IN["Bank lines or invoices<br/>(any export)"] --> DUP{"Seen<br/>before?"}
+    IN["Bank lines or invoices<br/>(any export)"] --> DUP{{"Seen<br/>before?"}}
     DUP -- yes --> PERSON["A person<br/>decides"]
     DUP -- no --> FIND["Find the legal payee<br/>(Crustdata live search)"]
-    FIND --> PROVE{"Exact quote in a<br/>stored response?"}
+    FIND --> PROVE{{"Exact quote in a<br/>stored response?"}}
     PROVE -- no --> PERSON
-    PROVE -- yes --> BANK{"Bank details match<br/>the vendor master?"}
+    PROVE -- yes --> BANK{{"Bank details match<br/>the vendor master?"}}
     BANK -- no --> PERSON
     BANK -- "yes, or a bank line" --> POST["Posted<br/>once"]
-    POST --> OK{"Approved?"}
+    POST --> OK{{"Approved?"}}
     OK -- yes --> PAY["Paid once<br/>(provider checked first)"]
     classDef stop fill:#f6e3e1,stroke:#b3261e,color:#1d2b23
     classDef done fill:#ebe8f7,stroke:#4b3ca7,color:#1d2b23
