@@ -446,10 +446,18 @@ async function poll() {
   state.timer = setTimeout(poll, live ? 600 : 4000);
 }
 
+/* A line's stamp says where it ended up (l.outcome, worked out by the server as the list of runs counts it), not
+   only the verdict from checking: a verified invoice a person refused to pay, or whose vendor a re-check has put on
+   hold, will not be paid, so it doesn't say "Verified". */
 function stampFor(l, running) {
   const p = l.payment;
   if (p && p.status === "CREATED") return { word: "Paid", note: p.provider === "fake" ? "simulated provider" : "Razorpay test", cls: "stamp--paid" };
+  if (l.outcome === "held" && l.vendor_hold) return { word: "Held", note: "vendor re-check", cls: "stamp--red" };
   if (p && p.status === "IN_FLIGHT") return { word: "Paying", note: "order being placed", cls: "" };
+  if (l.outcome === "payment_rejected") {
+    const by = l.approvals.filter((a) => a.action === "PAY" && a.decision === "REJECT").map((a) => a.approver);
+    return { word: "Rejected", note: `payment${by.length ? `, by ${by.join(", ")}` : ""}`, cls: "stamp--red" };
+  }
   switch (l.status) {
     case "VERIFIED": return { word: "Verified", note: l.posted_entry ? "posted" : "", cls: "" };
     case "HELD_DUPLICATE":
@@ -478,7 +486,7 @@ function stepsHtml(l) {
     `<i class="${s.status === "DONE" ? "done" : s.status === "STARTED" ? "started" : ""} ${s.attempts > 1 ? "redone" : ""}"></i>`).join("")}</span>`;
 }
 
-function detailHtml(l, runId) {
+function detailHtml(l, runId, running) {
   const cites = (l.citations || []).map((c, i) => `
     <figure class="cite">
       <blockquote>“${esc(c.field_or_passage)}”</blockquote>
@@ -493,7 +501,18 @@ function detailHtml(l, runId) {
   if (l.sender_email) facts.push(["Sent from", l.sender_email]);
   if (l.account) facts.push(["Account", l.account]);
   if (l.posted_entry) facts.push(["Journal entry", l.posted_entry]);
+  // What the hold means for this line: only a line it holds (outcome "held") waits for a person to clear it. A paid
+  // line was paid before the hold, and a rejected payment is not paid whatever happens to the hold.
+  if (l.vendor_hold) facts.push(["Vendor on hold", l.outcome !== "held" ? l.vendor_hold
+    : l.payment ? `${l.vendor_hold} No new payment is sent until a person clears the hold. This payment was started before the hold, so the order may already be with the provider; it is looked up there, never sent again.`
+    : `${l.vendor_hold} No payment is sent until a person clears the hold.`]);
   for (const a of l.approvals || []) facts.push([a.decision === "APPROVE" ? "Approved" : "Rejected", `${a.action === "PAY" ? "payment" : "release"} by ${a.approver}, ${fmtWhen(a.decided_at)}${a.reason ? `: ${a.reason}` : ""}`]);
+  // A release that is approved (nothing left to decide, none rejected) yet not ready to post, once checking is over:
+  // settling posts a release against the line it duplicates, and that line was not verified.
+  const release = (l.approvals || []).filter((a) => a.action === "RELEASE_HOLD");
+  if (!running && l.status === "HELD_DUPLICATE" && !l.posted_entry && !l.waiting && release.some((a) => a.decision === "APPROVE") &&
+      !release.some((a) => a.decision === "REJECT"))
+    facts.push(["Not posted", `Line ${l.related_line}, which this line repeats, has not been verified, so there is no account to post the release to.`]);
   if (l.payment) facts.push(["Payment", `${l.payment.status === "CREATED" ? "order placed" : l.payment.status.toLowerCase()} with ${l.payment.provider === "fake" ? "the simulated provider" : l.payment.provider}, order ${l.payment.provider_id || "pending"}, receipt ${l.payment.receipt}`]);
   return `
     <div class="detail-grid">
@@ -508,12 +527,12 @@ function detailHtml(l, runId) {
 
 const times = (n) => (n === 1 ? "once" : n === 2 ? "twice" : `${n} times`);
 
-/* Approved but not yet settled: invoices to pay and released duplicates to post. "Pay approved invoices" (and a
-   resumed payment worker) settles all of them. */
+/* Approved but not yet settled: invoices to pay and released duplicates to post, exactly the ones "Pay approved
+   invoices" (and a resumed payment worker) would pay or post, as the server works them out. An approved payment that
+   someone else rejected, a held vendor's invoice (nothing new is sent for it), or the release of a line that duplicates
+   one that was not verified is never paid or posted, so it is not offered. */
 function readyToSettle(data) {
-  return data.lines.filter((l) => (l.kind === "invoice" && l.status === "VERIFIED" && !l.payment &&
-      l.approvals.some((a) => a.action === "PAY" && a.decision === "APPROVE") && !data.pending.some((p) => p.line === l.line && p.action === "PAY")) ||
-    (l.status === "HELD_DUPLICATE" && !l.posted_entry && l.approvals.some((a) => a.action === "RELEASE_HOLD" && a.decision === "APPROVE")));
+  return data.lines.filter((l) => l.waiting === "pay" || l.waiting === "post");
 }
 
 /* After a crash: what the resumed worker had to redo. While it is still running, only say what it has redone so
@@ -618,7 +637,7 @@ function renderRun(data) {
           <td class="col-verdict">${stampHtml(l, data)}</td>
           <td class="col-payee">${l.payee ? `${esc(l.payee)}${l.account ? `<br><span class="small muted">${esc(l.account)}</span>` : ""}` : `<span class="muted">–</span>`}</td>
         </tr>
-        <tr class="detail" id="d${l.line}" ${open ? "" : "hidden"}><td colspan="7">${detailHtml(l, m.run_id)}</td></tr>`;
+        <tr class="detail" id="d${l.line}" ${open ? "" : "hidden"}><td colspan="7">${detailHtml(l, m.run_id, data.worker.running)}</td></tr>`;
       }).join("")}</tbody>
     </table>
 
