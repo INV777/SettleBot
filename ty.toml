@@ -11,4 +11,7 @@ python-platform = "all"   # CI also runs on Windows, so don't assume Linux-only 
 extra-paths = ["scripts"] # tests import scripts/eval.py and scripts/export_cassette.py from here
 
 [analysis]
-allowed-unresolved-imports = ["xlwt"]  # only scripts/make_import_samples.py uses it, to write one .xls sample
+allowed-unresolved-imports = [
+    "xlwt",          # only scripts/make_import_samples.py uses it, to write one .xls sample
+    "fontTools.**",  # only docs/readme/make_assets.py uses it, to draw the README graphics
+]
