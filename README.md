@@ -15,14 +15,15 @@
 
 ## ▶ The 90-second tour
 
-<!-- Player with sound: once the video is uploaded to GitHub, its https://github.com/user-attachments/assets/... URL
-     goes on its own line here, and the teaser link below points at the same URL. -->
+<a href="https://github.com/user-attachments/assets/a1d209f6-e6ce-4db6-ba85-edde84dfbb30"><img src="docs/readme/teaser.gif" width="100%" alt="Clips from the SettleBot launch video: a lookalike invoice from 'VRL Logistlcs', the four verdict stamps, the stored source that proves a payee, the lookalike held for the swapped letter, and the evaluation results. Click for the full video."></a>
 
-<a href="docs/media/settlebot-launch.mp4?raw=true"><img src="docs/readme/teaser.gif" width="100%" alt="Clips from the SettleBot launch video: a lookalike invoice from 'VRL Logistlcs', the four verdict stamps, the stored source that proves a payee, the lookalike held for the swapped letter, and the evaluation results. Click for the full video."></a>
+**The full video, with sound:**
+
+https://github.com/user-attachments/assets/a1d209f6-e6ce-4db6-ba85-edde84dfbb30
 
 <sub>**In the video:** 0:00 an invoice from a lookalike vendor · 0:17 any bank export goes in · 0:25 finding the real payee, with the source · 0:40 fraud and duplicates held · 0:52 a person approves · 1:00 the worker is killed mid-payment and nothing is paid twice · 1:17 the results.</sub>
 
-<img src="docs/readme/stats.svg" width="100%" alt="₹12 a line, charged only when no person was needed. 94 of 95 hard evaluation lines right, none unsafe. 20 of 20 crash rounds with nothing posted, paid or charged twice. 225 tests and the evaluation suite on Linux and Windows CI.">
+<img src="docs/readme/stats.svg" width="100%" alt="₹12 a line, charged only when no person was needed. 94 of 95 hard evaluation lines right, none unsafe. 20 of 20 crash rounds with nothing posted, paid or charged twice. 226 tests and the evaluation suite on Linux and Windows CI.">
 
 > [!NOTE]
 > The [live demo](https://settlebot-demo.onrender.com) runs on recorded and invented data with a simulated payment provider, so nothing real is checked, spent or paid. Trying the demo or reading a file costs ₹0: no live calls, no AI. Free hosting sleeps when idle; the first visit can take a minute.
@@ -185,7 +186,7 @@ Architecture, data sources, crash recovery and privacy in full: [How SettleBot w
 
 - **Evaluation suite.** 52 hard cases (95 lines) an accounts clerk would recognise, scored +1 right, 0 for an honest "cannot verify" and −2 wrong. CI fails on any wrong or unsafe answer. [Results by category](evals/RESULTS.md).
 - **Kill tests.** The worker is killed at random while checking and while paying; 20 of 20 rounds end with nothing posted, paid or charged twice.
-- **CI on Linux and Windows** runs 225 tests, the evaluation suite and both kill tests on every push and pull request.
+- **CI on Linux and Windows** runs 226 tests, the evaluation suite and both kill tests on every push and pull request.
 
 ## Why a 3PL would pay for it
 
@@ -214,7 +215,7 @@ That is less than a quarter of the cheapest outsourced price, and every run prin
 | [How SettleBot works](docs/how-it-works.md) | Architecture, data sources, how a line is decided, crash recovery, approvals and privacy, cost limits, evaluation |
 | [Project notes](docs/project-notes.md) | History, changes since the hackathon, what we tried, design choices, prior art |
 | [Evaluation results](evals/RESULTS.md) | Score by category, and every line not answered correctly |
-| [Launch video](docs/media/settlebot-launch.mp4?raw=true) | The 90-second tour (MP4, 5 MB) |
+| [Launch video](https://github.com/user-attachments/assets/a1d209f6-e6ce-4db6-ba85-edde84dfbb30) | The 90-second tour, playable in the browser ([MP4 copy, 5 MB](docs/media/settlebot-launch.mp4?raw=true)) |
 
 Built by team DestructiblesYC at ContextCon 05, BITS Pilani, on 22 Nov 2026 ([submitted version](https://github.com/INV777/Settlebot/releases/tag/Hackathon)). Next: matching live company records on CIN and GSTIN instead of names, and live providers for the account-holder name check and for vendor re-checks (Crustdata Watch).
 

@@ -195,7 +195,7 @@ def stats(F) -> str:
         ("₹12", "a line, charged only when", "no person was needed"),
         ("94 / 95", "hard evaluation lines right,", "none of them unsafe"),
         ("20 / 20", "crash rounds with nothing posted,", "paid or charged twice"),
-        ("225", "tests and the evaluation suite", "on Linux and Windows CI"),
+        ("226", "tests and the evaluation suite", "on Linux and Windows CI"),
     ]
     gap, cw = 16, (W - 3 * 16) / 4
     out, css = [], [".u{animation:up .7s cubic-bezier(.2,.8,.2,1) both}@keyframes up{from{opacity:0;transform:translateY(14px)}to{opacity:1;transform:none}}"]
@@ -208,7 +208,7 @@ def stats(F) -> str:
                    + text(F["display"], big, x + 28, 104, 72, colour)
                    + text(F["body"], l1, x + 28, 144, 16, MUTED)
                    + text(F["body"], l2, x + 28, 166, 16, MUTED) + "</g>")
-    return svg(W, H, "".join(out), "".join(css), "₹12 a line; 94 of 95 evaluation lines right; 20 of 20 crash rounds; 225 tests")
+    return svg(W, H, "".join(out), "".join(css), "₹12 a line; 94 of 95 evaluation lines right; 20 of 20 crash rounds; 226 tests")
 
 
 def stamps(F) -> dict[str, str]:
