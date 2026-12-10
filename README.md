@@ -15,7 +15,10 @@
 
 ## ▶ The 90-second tour
 
-<a href="docs/media/settlebot-launch.mp4"><img src="docs/readme/teaser.gif" width="100%" alt="Clips from the SettleBot launch video: a lookalike invoice from 'VRL Logistlcs', the four verdict stamps, the stored source that proves a payee, the lookalike held for the swapped letter, and the evaluation results. Click to watch the full video."></a>
+<!-- Player with sound: once the video is uploaded to GitHub, its https://github.com/user-attachments/assets/... URL
+     goes on its own line here, and the teaser link below points at the same URL. -->
+
+<a href="docs/media/settlebot-launch.mp4?raw=true"><img src="docs/readme/teaser.gif" width="100%" alt="Clips from the SettleBot launch video: a lookalike invoice from 'VRL Logistlcs', the four verdict stamps, the stored source that proves a payee, the lookalike held for the swapped letter, and the evaluation results. Click for the full video."></a>
 
 <sub>**In the video:** 0:00 an invoice from a lookalike vendor · 0:17 any bank export goes in · 0:25 finding the real payee, with the source · 0:40 fraud and duplicates held · 0:52 a person approves · 1:00 the worker is killed mid-payment and nothing is paid twice · 1:17 the results.</sub>
 
@@ -211,7 +214,7 @@ That is less than a quarter of the cheapest outsourced price, and every run prin
 | [How SettleBot works](docs/how-it-works.md) | Architecture, data sources, how a line is decided, crash recovery, approvals and privacy, cost limits, evaluation |
 | [Project notes](docs/project-notes.md) | History, changes since the hackathon, what we tried, design choices, prior art |
 | [Evaluation results](evals/RESULTS.md) | Score by category, and every line not answered correctly |
-| [Launch video](docs/media/settlebot-launch.mp4) | The 90-second tour (MP4, 5 MB) |
+| [Launch video](docs/media/settlebot-launch.mp4?raw=true) | The 90-second tour (MP4, 5 MB) |
 
 Built by team DestructiblesYC at ContextCon 05, BITS Pilani, on 22 Nov 2026 ([submitted version](https://github.com/INV777/Settlebot/releases/tag/Hackathon)). Next: matching live company records on CIN and GSTIN instead of names, and live providers for the account-holder name check and for vendor re-checks (Crustdata Watch).
 
