@@ -375,13 +375,18 @@ def create_app(data_dir: str | Path | None = None, config_path: str | Path | Non
         steps: dict[str, dict[str, dict]] = {}
         for r in store.q("SELECT item_key, step, status, attempts FROM steps WHERE run_id=?", (run_id,)):
             steps.setdefault(r["item_key"], {})[r["step"]] = {"status": r["status"], "attempts": r["attempts"]}
-        keys = {it["line_no"]: it["item_key"] for it in store.items(run_id)}
-        raws = {it["line_no"]: json.loads(it["raw_json"]) for it in store.items(run_id)}
+        items = store.items(run_id)
+        keys = {it["line_no"]: it["item_key"] for it in items}
+        raws = {it["line_no"]: json.loads(it["raw_json"]) for it in items}
+        # Where each line ended up and what it waits for, as the list of runs counts them. The page stamps each line and
+        # lists "ready" items from these, rather than working them out again from the approvals.
+        outcomes = _line_outcomes(store, cfg, run_id, items)
         lines = []
         for row in report["lines"]:
             raw = raws[row["line"]]
             st = steps.get(keys[row["line"]], {})
-            lines.append({**row,
+            outcome, waiting = outcomes[row["line"]]
+            lines.append({**row, "outcome": outcome, "waiting": waiting,
                           "steps": [{"step": s, **st.get(s, {"status": "WAITING", "attempts": 0})} for s in STEPS],
                           "invoice_no": raw.get("invoice_no"), "vendor_id": raw.get("vendor_id"),
                           "sender_email": raw.get("sender_email"), "gstin": raw.get("gstin"),
@@ -533,22 +538,37 @@ def _payments_to_resume(store: Store, cfg: dict[str, Any], run_id: str) -> list[
 
 def _run_outcomes(store: Store, cfg: dict[str, Any], run_id: str, items: list[Any],
                   idle: bool) -> tuple[dict[str, int], dict[str, int]]:
-    """For the list of runs: where each line ended up, and what in the run is waiting for a person.
+    """For the list of runs: how many lines ended up where, and what in the run is waiting for a person, counted from
+    _line_outcomes. Pay and post count only while no worker is running for the run: with one running, they are being
+    settled or have to wait."""
+    outcomes: dict[str, int] = {}
+    waiting: dict[str, int] = {}
+    for outcome, wait in _line_outcomes(store, cfg, run_id, items).values():
+        outcomes[outcome] = outcomes.get(outcome, 0) + 1
+        if wait == "decide" or (wait and idle):
+            waiting[wait] = waiting.get(wait, 0) + 1
+    return outcomes, waiting
+
+
+def _line_outcomes(store: Store, cfg: dict[str, Any], run_id: str,
+                   items: list[Any]) -> dict[int, tuple[str, str | None]]:
+    """Where each line ended up, and what it is waiting for, by line number. The list of runs counts these, and the run
+    page shows them on each line, so the two always agree.
 
     Outcomes, one per line: paid, verified, released, held, payment_rejected, cannot_verify, paying and to_check. They
     follow what settle_run does with each line: "paid" is an order the provider has; a duplicate is "released" once a
     person's release was posted; and an invoice whose vendor a re-check has put on hold is held until a person clears
     the hold, since no payment is sent or finished for it until then.
     Waiting, as in the run page's "Waiting for you": decide (a payment or a release that still needs approvals), pay (an
-    approved invoice that "Pay approved invoices" would pay) and post (an approved release it would post). Pay and post
-    count only while no worker is running for the run: with one running, they are being settled or have to wait.
+    approved invoice that "Pay approved invoices" would pay) and post (an approved release it would post), else None.
+    An approved item that settle_run would leave alone (a payment someone also rejected, a held vendor's invoice, a
+    release of a line that duplicates one that was not verified) waits for nothing it can do.
     Reads only; nothing is decided here."""
     payments = {r["item_key"]: r["status"] for r in store.q("SELECT item_key, status FROM payments WHERE run_id=?",
                                                               (run_id,))}
     posted = {r["item_key"] for r in store.q("SELECT item_key FROM journal WHERE run_id=?", (run_id,))}
     verdicts = {it["line_no"]: json.loads(it["decision_json"]).get("status") for it in items if it["decision_json"]}
-    outcomes: dict[str, int] = {}
-    waiting: dict[str, int] = {}
+    out: dict[int, tuple[str, str | None]] = {}
     for it in items:
         key, status, wait = it["item_key"], it["status"], None
         raw = json.loads(it["raw_json"])
@@ -563,7 +583,7 @@ def _run_outcomes(store: Store, cfg: dict[str, Any], run_id: str, items: list[An
             else:
                 st, _ = approvals.state(store, cfg, run_id, key, "PAY", amount)
                 outcome = "payment_rejected" if st == "REJECTED" else "verified"
-                wait = "decide" if st == "PENDING" else "pay" if st == "APPROVED" and idle else None
+                wait = "decide" if st == "PENDING" else "pay" if st == "APPROVED" else None
         elif status == "HELD_DUPLICATE":
             if key in posted:
                 outcome = "released"
@@ -573,14 +593,12 @@ def _run_outcomes(store: Store, cfg: dict[str, Any], run_id: str, items: list[An
                 # settle_run posts an approved release only when the line it duplicates was verified.
                 original = verdicts.get(json.loads(it["decision_json"] or "{}").get("related_line"))
                 wait = ("decide" if st == "PENDING" else
-                        "post" if st == "APPROVED" and idle and original == "VERIFIED" else None)
+                        "post" if st == "APPROVED" and original == "VERIFIED" else None)
         else:
             outcome = {"VERIFIED": "verified", "HELD_FRAUD": "held", "CANNOT_VERIFY": "cannot_verify"}.get(
                 status, "to_check")
-        outcomes[outcome] = outcomes.get(outcome, 0) + 1
-        if wait:
-            waiting[wait] = waiting.get(wait, 0) + 1
-    return outcomes, waiting
+        out[int(it["line_no"])] = (outcome, wait)
+    return out
 
 
 def _mask_long_numbers(text: str | None) -> str | None:

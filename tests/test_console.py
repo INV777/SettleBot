@@ -1,8 +1,10 @@
 """Web console: the API drives real worker processes (main.py run), offline, with no keys."""
 from __future__ import annotations
 
+import json
 import sqlite3
 import time
+from collections import Counter
 from pathlib import Path
 
 import pytest
@@ -272,6 +274,93 @@ def test_list_of_runs_says_what_was_paid_released_and_waiting(client, tmp_path):
     # A payment a person rejected is not "verified": it will not be paid.
     decide(rejected, 1, "PAY", False)
     assert listed(rejected) == ({"payment_rejected": 1, "held": 4, "cannot_verify": 1}, {"decide": 1})
+
+
+def test_run_page_says_where_each_line_ended_up_and_offers_only_what_settling_does(client, tmp_path):
+    """The run page used to stamp a verified invoice "Verified, posted" even after a person rejected its payment, and
+    worked out its "approved items ready" list from the approvals on its own: any approval counted, so an approved
+    payment that a second approver then rejected, an approved invoice whose vendor a re-check had put on hold, and an
+    approved release of a duplicate of a line that could not be verified were all offered over a "Pay approved
+    invoices" button that settles none of them. Each line now carries where it ended up and what it waits for, as the
+    list of runs counts them, and "pay" or "post" only when settling would actually pay or post it."""
+    sample = json.loads((ROOT / "tests" / "fixtures" / "invoices_sample.json").read_text(encoding="utf-8"))
+    store, cfg = Store(tmp_path / "data" / "console.db"), load_config(ROOT / "config.yaml")
+
+    def page(run):
+        d = client.get(f"/api/runs/{run}").json()
+        return d, {l["line"]: (l["outcome"], l["waiting"]) for l in d["lines"]}
+
+    def decide(run, line, action, approve, who="Asha"):
+        r = client.post(f"/api/runs/{run}/decisions",
+                        json={"line": line, "action": action, "approve": approve, "approver": who})
+        assert r.status_code == 200, r.text
+
+    def settle(run):
+        assert client.post(f"/api/runs/{run}/settle").status_code == 200
+        return wait_idle(client, run)
+
+    def agrees_with_list(run, d):
+        listed = next(r for r in client.get("/api/runs").json() if r["run_id"] == run)
+        assert listed["outcomes"] == dict(Counter(l["outcome"] for l in d["lines"]))
+
+    # The invoice sample, plus a second copy of line 4 (an unknown vendor, which cannot be verified): line 7 is held
+    # as its duplicate.
+    run = start(client, lines=[*sample, sample[3]], mode="fixtures", label="Invoices")
+    d = wait_idle(client, run)
+    assert statuses(d) == {1: "VERIFIED", 2: "HELD_FRAUD", 3: "HELD_DUPLICATE", 4: "CANNOT_VERIFY",
+                           5: "HELD_FRAUD", 6: "HELD_FRAUD", 7: "HELD_DUPLICATE"}
+    assert d["lines"][6]["related_line"] == 4
+    d, lines = page(run)
+    assert lines == {1: ("verified", "decide"), 2: ("held", None), 3: ("held", "decide"), 4: ("cannot_verify", None),
+                     5: ("held", None), 6: ("held", None), 7: ("held", "decide")}
+    agrees_with_list(run, d)
+
+    # Releasing line 7 can't be posted: there is no verified line 4 to post it against. It isn't offered as ready.
+    decide(run, 7, "RELEASE_HOLD", True)
+    assert page(run)[1][7] == ("held", None)
+
+    # Line 1 approved, then its vendor is put on hold by a re-check: held, and not offered for payment.
+    decide(run, 1, "PAY", True)
+    assert page(run)[1][1] == ("verified", "pay")
+    vendor = load_vendor_master({**cfg, "vendor_master": ROOT / cfg["vendor_master"]})["V001"]
+    struck_off = rechecks.VendorStatus("struck_off", vendor["legal_name"], None, None)
+    assert rechecks.record_answer(store, "test-check", vendor, struck_off)["hold"] == "do_not_pay"
+    d, lines = page(run)
+    assert lines[1] == ("held", None) and "struck off" in d["lines"][0]["vendor_hold"]
+    agrees_with_list(run, d)
+
+    # Settling now pays nothing and posts nothing: what the page offered (nothing) is what happened.
+    d = settle(run)
+    assert d["lines"][0]["payment"] is None and d["lines"][6]["posted_entry"] is None
+    assert page(run)[1][1] == ("held", None) and page(run)[1][7] == ("held", None)
+
+    # Once a person clears the hold, the approved invoice is ready again, and settling pays it.
+    assert rechecks.clear_holds(store, "V001", "Asha", "Confirmed with the vendor by phone") == 1
+    assert page(run)[1][1] == ("verified", "pay")
+    d = settle(run)
+    assert d["lines"][0]["payment"]["status"] == "CREATED" and page(run)[1][1] == ("paid", None)
+
+    # A payment a person rejects is "payment_rejected", never "verified".
+    rejected = start(client, sample="invoices", mode="fixtures")
+    wait_idle(client, rejected)
+    decide(rejected, 1, "PAY", False)
+    d, lines = page(rejected)
+    assert lines[1] == ("payment_rejected", None) and d["lines"][0]["posted_entry"]
+    agrees_with_list(rejected, d)
+
+    # From ₹1,00,000 two people must approve. One approves and the other rejects: rejected, and not offered.
+    big = start(client, lines=[{**sample[0], "amount_inr": 150000}], mode="fixtures", label="Large invoice")
+    wait_idle(client, big)
+    decide(big, 1, "PAY", True, "Asha")
+    assert page(big)[1][1] == ("verified", "decide")
+    decide(big, 1, "PAY", False, "Ravi")
+    d, lines = page(big)
+    assert lines[1] == ("payment_rejected", None) and d["pending"] == []
+    assert [a["decision"] for a in d["lines"][0]["approvals"]] == ["APPROVE", "REJECT"]
+    d = settle(big)
+    assert d["lines"][0]["payment"] is None
+    orders = sqlite3.connect(client.data_dir / "fake_provider.db").execute("SELECT COUNT(*) FROM orders").fetchone()[0]
+    assert orders == 1   # only line 1 of the first run, paid once after its hold was cleared
 
 
 def test_bad_requests_are_explained(client):
