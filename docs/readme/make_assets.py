@@ -45,7 +45,7 @@ class Face:
 
     def _pick(self, ch: str):
         for font, cmap, gs in zip(self.fonts, self.cmaps, self.glyphsets):
-            if ord(ch) in cmap:
+            if cmap is not None and ord(ch) in cmap:
                 return font, cmap[ord(ch)], gs
         raise KeyError(f"no glyph for {ch!r}")
 
@@ -115,7 +115,7 @@ def stamp(F, label: str, sub: str, colour: str, cx: float, cy: float, *, scale: 
     """A rubber stamp like the ones in the launch video: double border, condensed capitals."""
     big, small = 30 * scale, 12.5 * scale
     w = max(F["stamp"].width(label, big, 1.2 * scale), F["semi"].width(sub, small)) + 34 * scale
-    h = (sub and 64 or 46) * scale
+    h = (64 if sub else 46) * scale
     x, y = cx - w / 2, cy - h / 2
     c = f' class="{cls}"' if cls else ""
     body = [
@@ -123,7 +123,7 @@ def stamp(F, label: str, sub: str, colour: str, cx: float, cy: float, *, scale: 
         f'fill-opacity="0.06" stroke="{colour}" stroke-width="{2.4 * scale:.2f}"/>',
         f'<rect x="{x + 4.5 * scale:.1f}" y="{y + 4.5 * scale:.1f}" width="{w - 9 * scale:.1f}" '
         f'height="{h - 9 * scale:.1f}" rx="{4 * scale:.1f}" fill="none" stroke="{colour}" stroke-width="{1.1 * scale:.2f}"/>',
-        text(F["stamp"], label, cx, cy + (sub and -1 or 10.5) * scale, big, colour, tracking=1.2 * scale, anchor="middle"),
+        text(F["stamp"], label, cx, cy + (-1 if sub else 10.5) * scale, big, colour, tracking=1.2 * scale, anchor="middle"),
     ]
     if sub:
         body.append(text(F["semi"], sub, cx, cy + 20 * scale, small, colour, anchor="middle"))
