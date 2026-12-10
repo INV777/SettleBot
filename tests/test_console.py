@@ -340,13 +340,20 @@ def test_run_page_says_where_each_line_ended_up_and_offers_only_what_settling_do
     d = settle(run)
     assert d["lines"][0]["payment"]["status"] == "CREATED" and page(run)[1][1] == ("paid", None)
 
-    # A payment a person rejects is "payment_rejected", never "verified".
+    # A payment a person rejects is "payment_rejected", never "verified", and stays so if its vendor is held later:
+    # settle_run counts it as rejected, and clearing the hold would not pay it.
     rejected = start(client, sample="invoices", mode="fixtures")
     wait_idle(client, rejected)
     decide(rejected, 1, "PAY", False)
     d, lines = page(rejected)
     assert lines[1] == ("payment_rejected", None) and d["lines"][0]["posted_entry"]
     agrees_with_list(rejected, d)
+    wound_up = rechecks.VendorStatus("under_liquidation", vendor["legal_name"], None, None)   # a new problem, a new hold
+    assert rechecks.record_answer(store, "test-check-2", vendor, wound_up)["hold"] == "do_not_pay"
+    d, lines = page(rejected)
+    assert lines[1] == ("payment_rejected", None) and d["lines"][0]["vendor_hold"]
+    agrees_with_list(rejected, d)
+    assert rechecks.clear_holds(store, "V001", "Asha", "Confirmed with the vendor by phone") == 1
 
     # From ₹1,00,000 two people must approve. One approves and the other rejects: rejected, and not offered.
     big = start(client, lines=[{**sample[0], "amount_inr": 150000}], mode="fixtures", label="Large invoice")

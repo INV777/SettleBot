@@ -486,7 +486,7 @@ function stepsHtml(l) {
     `<i class="${s.status === "DONE" ? "done" : s.status === "STARTED" ? "started" : ""} ${s.attempts > 1 ? "redone" : ""}"></i>`).join("")}</span>`;
 }
 
-function detailHtml(l, runId) {
+function detailHtml(l, runId, running) {
   const cites = (l.citations || []).map((c, i) => `
     <figure class="cite">
       <blockquote>“${esc(c.field_or_passage)}”</blockquote>
@@ -501,8 +501,18 @@ function detailHtml(l, runId) {
   if (l.sender_email) facts.push(["Sent from", l.sender_email]);
   if (l.account) facts.push(["Account", l.account]);
   if (l.posted_entry) facts.push(["Journal entry", l.posted_entry]);
-  if (l.vendor_hold) facts.push(["Vendor on hold", `${l.vendor_hold} No payment is sent until a person clears the hold.`]);
+  // What the hold means for this line: only a line it holds (outcome "held") waits for a person to clear it. A paid
+  // line was paid before the hold, and a rejected payment is not paid whatever happens to the hold.
+  if (l.vendor_hold) facts.push(["Vendor on hold", l.outcome !== "held" ? l.vendor_hold
+    : l.payment ? `${l.vendor_hold} No new payment is sent until a person clears the hold. This payment was started before the hold, so the order may already be with the provider; it is looked up there, never sent again.`
+    : `${l.vendor_hold} No payment is sent until a person clears the hold.`]);
   for (const a of l.approvals || []) facts.push([a.decision === "APPROVE" ? "Approved" : "Rejected", `${a.action === "PAY" ? "payment" : "release"} by ${a.approver}, ${fmtWhen(a.decided_at)}${a.reason ? `: ${a.reason}` : ""}`]);
+  // A release that is approved (nothing left to decide, none rejected) yet not ready to post, once checking is over:
+  // settling posts a release against the line it duplicates, and that line was not verified.
+  const release = (l.approvals || []).filter((a) => a.action === "RELEASE_HOLD");
+  if (!running && l.status === "HELD_DUPLICATE" && !l.posted_entry && !l.waiting && release.some((a) => a.decision === "APPROVE") &&
+      !release.some((a) => a.decision === "REJECT"))
+    facts.push(["Not posted", `Line ${l.related_line}, which this line repeats, has not been verified, so there is no account to post the release to.`]);
   if (l.payment) facts.push(["Payment", `${l.payment.status === "CREATED" ? "order placed" : l.payment.status.toLowerCase()} with ${l.payment.provider === "fake" ? "the simulated provider" : l.payment.provider}, order ${l.payment.provider_id || "pending"}, receipt ${l.payment.receipt}`]);
   return `
     <div class="detail-grid">
@@ -518,9 +528,9 @@ function detailHtml(l, runId) {
 const times = (n) => (n === 1 ? "once" : n === 2 ? "twice" : `${n} times`);
 
 /* Approved but not yet settled: invoices to pay and released duplicates to post, exactly the ones "Pay approved
-   invoices" (and a resumed payment worker) would settle, as the server works them out. An approved payment that
-   someone else rejected, a held vendor's invoice, or the release of a line that duplicates one that was not verified
-   is never settled, so it is not offered. */
+   invoices" (and a resumed payment worker) would pay or post, as the server works them out. An approved payment that
+   someone else rejected, a held vendor's invoice (nothing new is sent for it), or the release of a line that duplicates
+   one that was not verified is never paid or posted, so it is not offered. */
 function readyToSettle(data) {
   return data.lines.filter((l) => l.waiting === "pay" || l.waiting === "post");
 }
@@ -627,7 +637,7 @@ function renderRun(data) {
           <td class="col-verdict">${stampHtml(l, data)}</td>
           <td class="col-payee">${l.payee ? `${esc(l.payee)}${l.account ? `<br><span class="small muted">${esc(l.account)}</span>` : ""}` : `<span class="muted">–</span>`}</td>
         </tr>
-        <tr class="detail" id="d${l.line}" ${open ? "" : "hidden"}><td colspan="7">${detailHtml(l, m.run_id)}</td></tr>`;
+        <tr class="detail" id="d${l.line}" ${open ? "" : "hidden"}><td colspan="7">${detailHtml(l, m.run_id, data.worker.running)}</td></tr>`;
       }).join("")}</tbody>
     </table>
 

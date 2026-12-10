@@ -557,12 +557,13 @@ def _line_outcomes(store: Store, cfg: dict[str, Any], run_id: str,
 
     Outcomes, one per line: paid, verified, released, held, payment_rejected, cannot_verify, paying and to_check. They
     follow what settle_run does with each line: "paid" is an order the provider has; a duplicate is "released" once a
-    person's release was posted; and an invoice whose vendor a re-check has put on hold is held until a person clears
-    the hold, since no payment is sent or finished for it until then.
+    person's release was posted; an invoice whose payment a person rejected is "payment_rejected", hold or no hold; and
+    any other invoice whose vendor a re-check has put on hold is held until a person clears the hold, since no payment
+    is sent or finished for it until then.
     Waiting, as in the run page's "Waiting for you": decide (a payment or a release that still needs approvals), pay (an
     approved invoice that "Pay approved invoices" would pay) and post (an approved release it would post), else None.
-    An approved item that settle_run would leave alone (a payment someone also rejected, a held vendor's invoice, a
-    release of a line that duplicates one that was not verified) waits for nothing it can do.
+    An approved item that settle_run would not pay or post (a payment someone also rejected, a held vendor's invoice,
+    for which nothing new is sent, or a release of a line that duplicates one that was not verified) waits for nothing.
     Reads only; nothing is decided here."""
     payments = {r["item_key"]: r["status"] for r in store.q("SELECT item_key, status FROM payments WHERE run_id=?",
                                                               (run_id,))}
@@ -576,13 +577,17 @@ def _line_outcomes(store: Store, cfg: dict[str, Any], run_id: str,
         if payments.get(key) == "CREATED":
             outcome = "paid"
         elif it["kind"] == "invoice" and status == "VERIFIED":
-            if holds_for_item(store, it):
+            st, _ = approvals.state(store, cfg, run_id, key, "PAY", amount)
+            if st == "REJECTED" and key not in payments:
+                # A person refused to pay it, so it is never paid, whatever a re-check finds; settle_run counts it as
+                # rejected, not held. (A payment is only ever started once approved.)
+                outcome = "payment_rejected"
+            elif holds_for_item(store, it):
                 outcome = "held"
             elif payments.get(key) == "IN_FLIGHT":
                 outcome = "paying"
             else:
-                st, _ = approvals.state(store, cfg, run_id, key, "PAY", amount)
-                outcome = "payment_rejected" if st == "REJECTED" else "verified"
+                outcome = "verified"
                 wait = "decide" if st == "PENDING" else "pay" if st == "APPROVED" else None
         elif status == "HELD_DUPLICATE":
             if key in posted:

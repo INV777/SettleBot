@@ -30,6 +30,8 @@ Runs and their database live in `console_data/` (git-ignored). Payments go to a 
 
 The list of runs shows where each run's lines ended up (paid, verified, released, held, payment rejected, cannot verify), and marks a run "Waiting for you" when it has decisions to make, approved invoices to pay or approved releases to post.
 
+On a run's page, each line's stamp says where it ended up in the same way: a payment a person rejected reads "Rejected", an invoice whose vendor a re-check has put on hold reads "Held", and "Pay approved invoices" is offered only for what it would pay or post.
+
 ## What you can give it
 
 **Any bank or accounts export, as it comes.** The console (and `settlebot/importer.py`) reads a bank statement or a list of bills straight from the bank or the accounts software: `.xlsx`, old `.xls`, the HTML pages some banks save as `.xls`, and CSV or text with any delimiter or encoding. Everything is offline rules, with no network and no AI, so reading a file costs nothing.
