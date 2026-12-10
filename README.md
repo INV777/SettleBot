@@ -37,10 +37,10 @@ Mid-size Indian logistics firms pay outside accounting firms ₹50–200 an invo
 
 | | Verdict | What it means |
 | :---: | --- | --- |
-| <img src="docs/readme/stamp-verified.svg" height="48" alt="Verified"> | **Verified** | The payee and account are backed by a cited source. Posted once; invoices are paid after approval. |
-| <img src="docs/readme/stamp-held-duplicate.svg" height="48" alt="Held: duplicate"> | **Held: duplicate** | Matches an earlier line or invoice. Posted only if a person releases it. |
-| <img src="docs/readme/stamp-held-do-not-pay.svg" height="48" alt="Held: do not pay"> | **Held: do not pay** | The bank details differ from the vendor master, the invoice imitates a known vendor, its GSTIN belongs to another company, or a re-check found the vendor struck off or being wound up. |
-| <img src="docs/readme/stamp-cannot-verify.svg" height="48" alt="Cannot verify"> | **Cannot verify** | No source settles it. SettleBot says what is missing instead of guessing. |
+| <img src="docs/readme/stamp-verified.svg" height="56" alt="Verified"> | **Verified** | The payee and account are backed by a cited source. Posted once; invoices are paid after approval. |
+| <img src="docs/readme/stamp-held-duplicate.svg" height="56" alt="Held: duplicate"> | **Held: duplicate** | Matches an earlier line or invoice. Posted only if a person releases it. |
+| <img src="docs/readme/stamp-held-do-not-pay.svg" height="56" alt="Held: do not pay"> | **Held: do not pay** | The bank details differ from the vendor master, the invoice imitates a known vendor, its GSTIN belongs to another company, or a re-check found the vendor struck off or being wound up. |
+| <img src="docs/readme/stamp-cannot-verify.svg" height="56" alt="Cannot verify"> | **Cannot verify** | No source settles it. SettleBot says what is missing instead of guessing. |
 
 ## See it
 
@@ -131,7 +131,7 @@ To check live data, put `CRUSTDATA_API_KEY` (and optionally `ANTHROPIC_API_KEY` 
 ## How it works
 
 ```mermaid
-flowchart LR
+flowchart TD
     IN["Bank lines or invoices<br/>(any export)"] --> DUP{"Seen<br/>before?"}
     DUP -- yes --> PERSON["A person<br/>decides"]
     DUP -- no --> FIND["Find the legal payee<br/>(Crustdata live search)"]
