@@ -589,8 +589,25 @@ function workerHtml(data) {
       ${failed && data.log ? `<pre class="json">${esc(data.log)}</pre>` : ""}</div>`;
   }
   const recovery = m.kills ? " " + recoveryText(m, t, false) : "";
-  return `<div class="worker"><p>${data.status === "LIMIT_REACHED" ? "Stopped at a cost or time limit; the remaining lines were left unverified." : `Finished in ${t.elapsed_seconds.toFixed(1)} s.`}${recovery}</p>
+  return `<div class="worker"><p>${data.status === "LIMIT_REACHED" ? "Stopped at a cost or time limit; the remaining lines were left unverified." : `Finished in ${durationText(t.elapsed_seconds)}.`}${recovery}</p>
     ${failed ? `<pre class="json">${esc(data.log)}</pre>` : ""}</div>`;
+}
+
+/* Recorded and fixture runs check a batch in a few hundredths of a second, which one decimal place showed as "0.0 s". */
+const durationText = (s) => (s < 0.1 ? "under 0.1 s" : `${s.toFixed(1)} s`);
+
+/* The counts at the top of a run's page: where its lines ended up (data.outcomes, counted by the same server function
+   as the list of runs), so they agree with the list and with each line's stamp. They used to count the verdicts from
+   checking, so a run read "1 verified" next to a line stamped "Rejected", and an invoice stayed "verified" once paid.
+   Only outcomes some line has are shown, in the list's order and words. */
+function tallyHtml(data) {
+  const o = data.outcomes || {}, t = data.totals;
+  return `<ul class="tally">
+      <li><b>${data.lines.length}</b>${data.lines.length === 1 ? "line" : "lines"}</li>
+      ${OUTCOME_WORDS.filter(([k]) => o[k]).map(([k, one, many]) => `<li><b>${o[k]}</b>${o[k] === 1 ? one : many}</li>`).join("")}
+      <li><b>${t.posted}</b>posted to the books</li>
+      <li><b>${money(t.total_cost_inr)}</b>spent${t.replay ? " (replay)" : ""}</li>
+    </ul>`;
 }
 
 function renderRun(data) {
@@ -598,8 +615,6 @@ function renderRun(data) {
   document.title = `${m.label} | SettleBot`;
   const modeAbout = state.info.modes[m.mode].about;
   const lines = data.lines;
-  const n = (s) => lines.filter((l) => l.status === s).length;
-  const held = n("HELD_DUPLICATE") + n("HELD_FRAUD");
   const approvedUnpaid = readyToSettle(data);
   const finished = !data.worker.running && (data.status === "DONE" || data.status === "LIMIT_REACHED");
   const lineFor = (no) => lines.find((l) => l.line === no);
@@ -612,14 +627,7 @@ function renderRun(data) {
       ${m.source.money_in_left_out ? `${plural(m.source.money_in_left_out, "incoming payment was", "incoming payments were")} left out. ` : ""}The uploaded file itself was not kept.</p>` : ""}
     ${m.private ? `<p class="mode">Only this browser can open this run. It will be deleted at ${esc(new Date(m.deleted_after_ts * 1000).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" }))}.</p>` : ""}
     ${workerHtml(data)}
-    ${t ? `<ul class="tally">
-      <li><b>${lines.length}</b>lines</li>
-      <li><b>${n("VERIFIED")}</b>verified</li>
-      <li><b>${held}</b>held</li>
-      <li><b>${n("CANNOT_VERIFY")}</b>cannot verify</li>
-      <li><b>${t.posted}</b>posted to the books</li>
-      <li><b>${money(t.total_cost_inr)}</b>spent${t.replay ? " (replay)" : ""}</li>
-    </ul>` : ""}
+    ${t ? tallyHtml(data) : ""}
     <table class="ledger">
       <caption class="small muted" style="text-align:left;caption-side:bottom;padding-top:.5rem">Select a description to see why, and the exact passage each fact comes from.${lines.some((l) => l.steps.some((s) => s.attempts > 1)) ? " A red-outlined check is a step a crash cut off; it was redone from saved state." : ""}</caption>
       <thead><tr><th scope="col">Line</th><th scope="col" class="col-date">Date</th><th scope="col">Description</th>
