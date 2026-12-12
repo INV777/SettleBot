@@ -30,7 +30,7 @@ Runs and their database live in `console_data/` (git-ignored). Payments go to a 
 
 The list of runs shows where each run's lines ended up (paid, verified, released, held, payment rejected, cannot verify), and marks a run "Waiting for you" when it has decisions to make, approved invoices to pay or approved releases to post.
 
-On a run's page, each line's stamp says where it ended up in the same way: a payment a person rejected reads "Rejected", an invoice whose vendor a re-check has put on hold reads "Held", and "Pay approved invoices" is offered only for what it would pay or post.
+On a run's page, each line's stamp says where it ended up in the same way: a payment a person rejected reads "Rejected", an invoice whose vendor a re-check has put on hold reads "Held", and "Pay approved invoices" is offered only for what it would pay or post. The counts at the top of the page are the list's own: how many lines were paid, verified, released, held, had their payment rejected, cannot be verified, are being paid or are still to check.
 
 ## What you can give it
 
