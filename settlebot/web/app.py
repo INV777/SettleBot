@@ -364,7 +364,7 @@ def create_app(data_dir: str | Path | None = None, config_path: str | Path | Non
         run = store.get_run(run_id)
         worker = workers.state(run_id)
         if run is None:  # the worker has not created the run yet
-            return {"meta": _public_meta(meta), "status": "STARTING", "worker": worker, "lines": [],
+            return {"meta": _public_meta(meta), "status": "STARTING", "worker": worker, "lines": [], "outcomes": {},
                     "pending": [], "totals": None, "unit_economics": None, "log": workers.log_tail(run_id),
                     "recovery": {"can_resume": not worker["running"], "cut_off_steps": [], "payments_in_flight": []}}
         if not worker["running"]:
@@ -395,6 +395,7 @@ def create_app(data_dir: str | Path | None = None, config_path: str | Path | Non
         # worker running: while one runs, a started step or payment is simply in progress. A payment still
         # IN_FLIGHT was started and its outcome never recorded; resuming settles it, asking the provider first.
         idle = not worker["running"]
+        counts, _ = _count_outcomes(outcomes, idle)  # the counts at the top of the page, as the list of runs has them
         cut_off = [{"line": no, "step": s} for no, key in keys.items() for s in STEPS
                    if idle and steps.get(key, {}).get(s, {}).get("status") == "STARTED"]
         in_flight = _payments_to_resume(store, cfg, run_id) if idle else []
@@ -410,7 +411,7 @@ def create_app(data_dir: str | Path | None = None, config_path: str | Path | Non
                             (run_id,))["n"]  # ty: ignore[not-subscriptable]
         return {
             "meta": _public_meta(meta), "status": run["status"], "worker": worker,
-            "lines": lines, "pending": pending, "unit_economics": ue, "recovery": recovery,
+            "lines": lines, "outcomes": counts, "pending": pending, "unit_economics": ue, "recovery": recovery,
             "totals": {k: report[k] for k in ("elapsed_seconds", "total_cost_inr", "ledger_calls", "cache_hits",
                                               "replay")}
             | {"steps_redone_after_crash": retried, "orders_adopted_after_crash": adopted,
@@ -541,9 +542,16 @@ def _run_outcomes(store: Store, cfg: dict[str, Any], run_id: str, items: list[An
     """For the list of runs: how many lines ended up where, and what in the run is waiting for a person, counted from
     _line_outcomes. Pay and post count only while no worker is running for the run: with one running, they are being
     settled or have to wait."""
+    return _count_outcomes(_line_outcomes(store, cfg, run_id, items), idle)
+
+
+def _count_outcomes(lines: dict[int, tuple[str, str | None]],
+                    idle: bool) -> tuple[dict[str, int], dict[str, int]]:
+    """Counts _line_outcomes' answers. The list of runs and the counts at the top of a run's page both come from here,
+    so the two always say the same."""
     outcomes: dict[str, int] = {}
     waiting: dict[str, int] = {}
-    for outcome, wait in _line_outcomes(store, cfg, run_id, items).values():
+    for outcome, wait in lines.values():
         outcomes[outcome] = outcomes.get(outcome, 0) + 1
         if wait == "decide" or (wait and idle):
             waiting[wait] = waiting.get(wait, 0) + 1

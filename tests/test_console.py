@@ -234,6 +234,7 @@ def test_list_of_runs_says_what_was_paid_released_and_waiting(client, tmp_path):
 
     def listed(run):
         r = next(r for r in client.get("/api/runs").json() if r["run_id"] == run)
+        assert client.get(f"/api/runs/{run}").json()["outcomes"] == r["outcomes"]   # the run page counts the same
         return r["outcomes"], r["waiting"]
 
     def decide(run, line, action, approve):
@@ -301,7 +302,7 @@ def test_run_page_says_where_each_line_ended_up_and_offers_only_what_settling_do
 
     def agrees_with_list(run, d):
         listed = next(r for r in client.get("/api/runs").json() if r["run_id"] == run)
-        assert listed["outcomes"] == dict(Counter(l["outcome"] for l in d["lines"]))
+        assert listed["outcomes"] == dict(Counter(l["outcome"] for l in d["lines"])) == d["outcomes"]
 
     # The invoice sample, plus a second copy of line 4 (an unknown vendor, which cannot be verified): line 7 is held
     # as its duplicate.
@@ -368,6 +369,39 @@ def test_run_page_says_where_each_line_ended_up_and_offers_only_what_settling_do
     assert d["lines"][0]["payment"] is None
     orders = sqlite3.connect(client.data_dir / "fake_provider.db").execute("SELECT COUNT(*) FROM orders").fetchone()[0]
     assert orders == 1   # only line 1 of the first run, paid once after its hold was cleared
+
+
+def test_counts_at_the_top_of_a_run_page_say_where_lines_ended_up(client):
+    """The counts at the top of a run's page used to count the verdicts from checking, while each line's stamp and the
+    list of runs say where the line ended up: after a person refused an invoice's payment the page read "1 verified"
+    next to a line stamped "Rejected", and a released duplicate still counted as held. The page now gets its counts
+    from the same server function as the list of runs, one outcome per line."""
+    def counts(run):
+        d = client.get(f"/api/runs/{run}").json()
+        listed = next(r for r in client.get("/api/runs").json() if r["run_id"] == run)
+        assert d["outcomes"] == listed["outcomes"] == dict(Counter(l["outcome"] for l in d["lines"]))
+        assert sum(d["outcomes"].values()) == len(d["lines"])   # every line counted once
+        return d["outcomes"]
+
+    def decide(run, line, action, approve):
+        r = client.post(f"/api/runs/{run}/decisions",
+                        json={"line": line, "action": action, "approve": approve, "approver": "Asha"})
+        assert r.status_code == 200, r.text
+
+    invoices = start(client, sample="invoices", mode="fixtures")
+    bank = start(client, sample="bank-lines", mode="replay")
+    for run in (invoices, bank):
+        wait_idle(client, run)
+
+    assert counts(invoices) == {"verified": 1, "held": 4, "cannot_verify": 1}
+    decide(invoices, 1, "PAY", False)    # line 1 was verified; a person refuses to pay it, so it is never paid
+    assert counts(invoices) == {"payment_rejected": 1, "held": 4, "cannot_verify": 1}
+
+    assert counts(bank) == {"verified": 2, "held": 1, "cannot_verify": 1}
+    decide(bank, 3, "RELEASE_HOLD", True)
+    assert client.post(f"/api/runs/{bank}/settle").status_code == 200
+    wait_idle(client, bank)
+    assert counts(bank) == {"verified": 2, "released": 1, "cannot_verify": 1}   # posted, so no longer held
 
 
 def test_bad_requests_are_explained(client):
