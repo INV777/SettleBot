@@ -17,7 +17,7 @@ from .normalize import fingerprint, invoice_number_key, normalize_descriptor
 from .pii_guard import mask_account
 from .rechecks import hold_invoice, holds_for_item, open_holds
 from .sources import SourceContext, build_sources
-from .sources.base import PermanentError
+from .sources.base import PermanentError, source_label, source_record
 from .store import Store, now_iso
 from .vendors import check_invoice, load_vendor_master
 
@@ -145,7 +145,7 @@ class Runner:
             try:
                 h, p = src.lookup(query, item_key=key, step="resolve", attempt=attempt)
             except PermanentError as e:
-                h, p = [], [f"{src.name}: {e}"]
+                h, p = [], [f"{source_label(src.name)}: {e}"]
             hits.extend(h)
             problems.extend(p)
             if any(self._grounded(x.to_dict(), query["merchant"]) for x in h):
@@ -298,6 +298,22 @@ def citation_for(h: dict) -> Citation:
                     evidence_id=h["evidence_id"], field=h.get("field"))
 
 
+def says(h: dict) -> str:
+    """How an explanation brings in a hit's passage, with the source in plain words: "A Crustdata web search result
+    states". The source's internal name and the field path stay in the citation, which the console shows as Evidence."""
+    rec = source_record(h["source"])
+    verb = "is titled" if (h.get("field") or "").endswith(".title") else "states"
+    return f"{rec[:1].upper()}{rec[1:]} {verb}"
+
+
+def shorten(passage: str, limit: int = 160) -> str:
+    """A passage cut for an explanation ends at a whole word and says it was cut, so it never reads as the whole
+    quote. The citation keeps the passage in full."""
+    if len(passage) <= limit:
+        return passage
+    return passage[:limit].rsplit(" ", 1)[0].rstrip(" ,;:") + "…"
+
+
 def cannot_verify_no_payee(item: LineItem, norm: dict, res: dict) -> Decision:
     missing = [f"No source names a payee for descriptor '{item.description}' "
                f"(searched merchant '{norm['merchant']}')."]
@@ -352,13 +368,12 @@ class RulesDecider:
                             explanation=f"Payee identified as {h['legal_name']}, but no account rule applies. "
                                         "Held for a person.")
         code, name, kw = acct
-        where = h.get("field") or "passage"
         if kw.startswith("invoice coding"):
             kw_text = kw
         else:
             kw_text = f"'{kw}' matches the chart of accounts"
         expl = (f"Descriptor '{item.description}' points to merchant '{norm['merchant']}'. "
-                f"{h['source']} ({where}) states \"{h['passage'][:160]}\", naming the payee {h['legal_name']}. "
+                f"{says(h)} \"{shorten(h['passage'])}\", naming the payee {h['legal_name']}. "
                 f"Posted to {name} because {kw_text}.")
         return Decision(status=Status.VERIFIED, payee=h["legal_name"], account_code=code, account_name=name,
                         explanation=expl, citations=cites)

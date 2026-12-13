@@ -186,3 +186,45 @@ def test_known_name_under_new_vendor_id_says_so(tmp_path, cfg):
     from settlebot.lookalike import core_name
     assert core_name("Tarangini Freight Private Limited") == core_name("Tarangini Freight") == "TARANGINI FREIGHT"
     assert core_name("Mekhala Roadlines LLP") == "MEKHALA ROADLINES"
+
+
+def test_explanations_name_sources_in_plain_words(tmp_path, cfg):
+    """An explanation used to read 'fake (registry.legal_name) states ...', and a note 'fake: no record for ...'."""
+    lines = {r["line"]: r for r in build_report(run_fake(tmp_path, cfg), "t1")["lines"]}
+    assert ('A test fixture record states "Legal name: Swiggy Limited", naming the payee Swiggy Limited.'
+            in lines[1]["explanation"])
+    assert "Test fixture: no record for 'SHARMA TRD'" in lines[4]["missing"]
+    for line in lines.values():
+        text = " ".join([line["explanation"] or ""] + line["missing"])
+        assert "fake" not in text and "registry.legal_name" not in text
+    # The citation keeps the source's own name and the exact field, for the evidence viewer and report.json.
+    c = lines[1]["citations"][0]
+    assert (c["source"], c["field"]) == ("fake", "registry.legal_name")
+
+
+def test_every_source_has_a_plain_name():
+    from settlebot import bank_names, rechecks  # noqa: F401  (they define the bank-holder and re-check sources)
+    from settlebot.sources import crustdata, fake  # noqa: F401
+    from settlebot.sources.base import LABELS, Source
+
+    def subclasses(cls):
+        for sub in cls.__subclasses__():
+            yield sub
+            yield from subclasses(sub)
+    names = {c.name for c in subclasses(Source) if c.__module__.startswith("settlebot.")} - {"base"}
+    assert names >= {"fake", "crustdata_web", "crustdata_identify", "fake_account_names", "fake_vendor_status"}
+    assert names <= set(LABELS), f"no plain name for {sorted(names - set(LABELS))}"
+    for name, (label, record) in LABELS.items():
+        assert label != name and record.startswith(("a ", "an ", "Claude"))
+
+
+def test_quoted_passage_is_cut_at_a_word_and_says_so():
+    from settlebot.runner import says, shorten
+    long = "Name of the Listed Entity Swiggy Limited 3. Year of incorporation 2013 " + "Registered office " * 12
+    cut = shorten(long)
+    assert len(long) > 160 and cut.endswith("…") and len(cut) <= 161
+    assert long.startswith(cut[:-1]) and long[len(cut) - 1] == " "    # a whole word, never half of one
+    assert shorten("Legal name: Swiggy Limited") == "Legal name: Swiggy Limited"
+    assert says({"source": "crustdata_web", "field": "results[2].snippet"}) == "A Crustdata web search result states"
+    assert says({"source": "crustdata_web", "field": "results[0].title"}) == "A Crustdata web search result is titled"
+    assert says({"source": "fake", "field": None}) == "A test fixture record states"

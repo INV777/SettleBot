@@ -35,6 +35,7 @@ from ..pii_guard import mask_account
 from ..rechecks import holds_for_item
 from ..report import build_report, unit_economics
 from ..runner import STEPS, load_items
+from ..sources.base import LABELS
 from ..store import Store
 from ..vendors import load_vendor_master
 from .workers import MODES, ROOT, Paths, Workers
@@ -230,6 +231,7 @@ def create_app(data_dir: str | Path | None = None, config_path: str | Path | Non
             "price_inr_per_line": cfg.get("finance", {}).get("price_inr_per_line"),
             "payments": "Razorpay test mode" if (not demo and _can_pay_live()) else "simulated provider",
             "steps": STEPS,
+            "source_labels": {name: label for name, (label, _) in LABELS.items()},  # what the page calls each source
             "sample_files": [{"name": n, "title": t} for n, t in SAMPLE_FILES.items()],
             "upload_max_mb": (DEMO_MAX_FILE_BYTES if demo else LOCAL_MAX_FILE_BYTES) // 1_000_000,
             "private_hours": DEMO_PRIVATE_TTL_SECONDS // 3600 if demo else None,

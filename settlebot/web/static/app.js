@@ -13,10 +13,8 @@ const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
 const STEP_NAMES = { normalize: "Read descriptor", dedupe: "Duplicate check", resolve: "Look up payee", decide: "Decide",
   bank_check: "Bank details check", post: "Post to books" };
 const MODE_NAMES = { replay: "Recorded responses", fixtures: "Test fixtures", live: "Live" };
-const SOURCE_NAMES = { fake: "Test fixture", crustdata_web: "Crustdata web search",
-  crustdata_identify: "Crustdata company identify", claude: "Claude",
-  fake_account_names: "Test fixture (bank account holder)" };
-const sourceName = (s) => SOURCE_NAMES[s] || s;
+/* Plain names for sources come from the server (/api/info), the same ones a line's explanation uses. */
+const sourceName = (s) => (state.info && state.info.source_labels && state.info.source_labels[s]) || s;
 const PROVIDER_NAMES = { crustdata: "Crustdata", "crustdata-replay": "Crustdata (replay)", anthropic: "Claude",
   fake: "Test fixture", razorpay: "Razorpay (test mode)" };
 const providerName = (p, step) => (p === "fake" && step === "pay" ? "Simulated payments" : PROVIDER_NAMES[p] || p);
