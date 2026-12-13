@@ -67,3 +67,37 @@ def test_restart_reuses_cached_responses(tmp_path, replay):
     Runner(store, cfg, "r1", EXAMPLE, {"out_dir": str(tmp_path / "out")}).run()
     assert len(replay) == n_calls  # every repeated lookup came from the evidence cache
     assert store.one("SELECT COUNT(*) AS n FROM journal")["n"] == 2  # ty: ignore[not-subscriptable]
+
+
+def test_recorded_explanations_name_sources_in_plain_words(tmp_path, replay):
+    """An explanation used to read 'crustdata_web (results[2].snippet) states ...'."""
+    cfg = load_config(ROOT / "config.yaml")
+    store = Store(tmp_path / "state.db")
+    Runner(store, cfg, "r1", EXAMPLE, {"out_dir": str(tmp_path / "out")}).run()
+    lines = {r["line"]: r for r in build_report(store, "r1")["lines"]}
+    assert ('A Crustdata web search result states "Name of the Listed Entity Swiggy Limited'
+            in lines[1]["explanation"])
+    assert lines[4]["missing"][1] == "Crustdata company identify: no confident company match for 'SHARMA TRD'"
+    assert lines[4]["missing"][2].startswith("Crustdata web search for '\"SHARMA TRD\" company legal name': ")
+    for line in lines.values():
+        text = " ".join([line["explanation"] or ""] + line["missing"])
+        assert "crustdata_" not in text and "results[" not in text and "crustdata identify" not in text
+    c = lines[1]["citations"][0]
+    assert (c["source"], c["field"]) == ("crustdata_web", "results[2].snippet")
+
+
+def test_a_source_that_fails_is_named_once_in_plain_words(tmp_path, monkeypatch):
+    """The note read 'crustdata_web: crustdata_web: gave up after 3 tries: ...'."""
+    def down(self, path, body):
+        raise cd.TransientError(f"{path}: HTTP 503")
+    monkeypatch.setattr(cd.CrustdataClient, "post", down)
+    monkeypatch.setenv("CRUSTDATA_API_KEY", "test-key-not-real")
+    cfg = load_config(ROOT / "config.yaml")
+    cfg["sources"].update(retries=1, backoff_seconds=0)
+    store = Store(tmp_path / "state.db")
+    Runner(store, cfg, "r1", EXAMPLE, {"out_dir": str(tmp_path / "out")}).run()
+    line = build_report(store, "r1")["lines"][0]
+    assert line["status"] == "CANNOT_VERIFY"
+    assert "Crustdata company identify: gave up after 2 tries: /company/identify: HTTP 503" in line["missing"]
+    assert "Crustdata web search: gave up after 2 tries: /web/search/live: HTTP 503" in line["missing"]
+    assert not any("crustdata_" in m for m in line["missing"])

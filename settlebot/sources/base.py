@@ -10,6 +10,28 @@ from ..ledger import Ledger
 from ..models import sha256
 from ..store import Store, now_iso
 
+# What people read for each source's internal `name`: its label (the console's Evidence, the "What's missing" notes)
+# and what one of its answers is called inside a sentence (a line's explanation). Every source has an entry, which a
+# test checks, so nobody reads "crustdata_web" or "fake". The exact field path stays in each citation.
+LABELS: dict[str, tuple[str, str]] = {
+    "crustdata_web": ("Crustdata web search", "a Crustdata web search result"),
+    "crustdata_identify": ("Crustdata company identify", "a Crustdata company match"),
+    "fake": ("Test fixture", "a test fixture record"),
+    "fake_account_names": ("Test fixture (bank account holder)", "a test fixture bank record"),
+    "fake_vendor_status": ("Test fixture (vendor status)", "a test fixture status record"),
+    "claude": ("Claude", "Claude's answer"),
+}
+
+
+def source_label(name: str) -> str:
+    """'crustdata_web' -> 'Crustdata web search'. An unknown name is shown as it is rather than hidden."""
+    return LABELS.get(name, (name, name))[0]
+
+
+def source_record(name: str) -> str:
+    """'crustdata_web' -> 'a Crustdata web search result', for use inside a sentence."""
+    return LABELS.get(name, (name, f"a {name} record"))[1]
+
 
 class TransientError(Exception):
     """A failure worth retrying (timeout, 429, 5xx)."""
@@ -111,4 +133,6 @@ class Source:
             }
             store.save_evidence(row)
             return row
-        raise PermanentError(f"{self.name}: gave up after {retries + 1} tries: {last_err}")
+        # No internal source name here: the runner's notes name the source in plain words, and the bank-holder and
+        # re-check messages say which check could not be done.
+        raise PermanentError(f"gave up after {retries + 1} tries: {last_err}")

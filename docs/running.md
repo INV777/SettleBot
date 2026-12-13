@@ -32,6 +32,8 @@ The list of runs shows where each run's lines ended up (paid, verified, released
 
 On a run's page, each line's stamp says where it ended up in the same way: a payment a person rejected reads "Rejected", an invoice whose vendor a re-check has put on hold reads "Held", and "Pay approved invoices" is offered only for what it would pay or post. The counts at the top of the page are the list's own: how many lines were paid, verified, released, held, had their payment rejected, cannot be verified, are being paid or are still to check.
 
+Open a line to read why it ended up there. The explanation names each source in plain words ("A Crustdata web search result states …"), and so does "What's missing"; the exact field the quote came from, such as `results[2].snippet`, is under Evidence, with the stored response one click away.
+
 ## What you can give it
 
 **Any bank or accounts export, as it comes.** The console (and `settlebot/importer.py`) reads a bank statement or a list of bills straight from the bank or the accounts software: `.xlsx`, old `.xls`, the HTML pages some banks save as `.xls`, and CSV or text with any delimiter or encoding. Everything is offline rules, with no network and no AI, so reading a file costs nothing.

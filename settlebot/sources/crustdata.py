@@ -16,7 +16,7 @@ import requests
 
 from ..config import env
 from ..entities import canonical, defined_term_names, token_names
-from .base import Fetched, PermanentError, Source, SourceHit, TransientError
+from .base import Fetched, PermanentError, Source, SourceHit, TransientError, source_label
 
 DEFAULT_CREDITS = {"/company/identify": 0.2, "/web/search/live": 1.0}
 _MONTHS = {m: i for i, m in enumerate(["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct",
@@ -156,7 +156,7 @@ class CrustdataIdentify(_CrustdataSource):
                 if score >= 0.9 and info.get("name") and (best is None or score > best[0]):
                     best = (score, i, info)
         if best is None:
-            return [], [f"crustdata identify: no confident company match for '{merchant}'"]
+            return [], [f"{source_label(self.name)}: no confident company match for '{merchant}'"]
         score, i, info = best
         query["identify"] = {"name": info.get("name"), "domain": info.get("primary_domain"), "confidence": score,
                              "evidence_id": ev["evidence_id"], "field": f"[0].matches[{i}].company_data.basic_info.name"}
@@ -184,7 +184,7 @@ class CrustdataWeb(_CrustdataSource):
             hits = self._extract(ev, merchant, ident)
             if hits:
                 return hits, problems
-            problems.append(f"crustdata web search '{q}': no result names a legal entity for '{merchant}'")
+            problems.append(f"{source_label(self.name)} for '{q}': no result names a legal entity for '{merchant}'")
         return [], problems
 
     def _extract(self, ev: dict, merchant: str, ident: dict | None) -> list[SourceHit]:

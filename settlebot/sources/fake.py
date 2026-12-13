@@ -6,7 +6,7 @@ import time
 from pathlib import Path
 from typing import Any
 
-from .base import Fetched, Source, SourceHit
+from .base import Fetched, Source, SourceHit, source_label
 
 DEFAULT_FIXTURE = Path(__file__).resolve().parents[2] / "tests" / "fixtures" / "fake_sources.json"
 
@@ -37,7 +37,7 @@ class FakeSource(Source):
 
         ev = self.fetch(f"merchant={merchant}", call, item_key=item_key, step=step, attempt=attempt, op="lookup")
         if not rec:
-            return [], [f"fake: no record for '{merchant}'"]
+            return [], [f"{source_label(self.name)}: no record for '{merchant}'"]
         hit = SourceHit(
             source=self.name, url=ev["url"], legal_name=rec["legal_name"], passage=rec["passage"],
             field=rec.get("field"), record_date=ev["record_date"], retrieved_at=ev["retrieved_at"],

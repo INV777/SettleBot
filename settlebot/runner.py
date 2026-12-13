@@ -3,6 +3,7 @@ with its output, so a restart with the same --run-id skips everything already do
 from __future__ import annotations
 
 import json
+import re
 import time
 from pathlib import Path
 from typing import Any
@@ -17,7 +18,7 @@ from .normalize import fingerprint, invoice_number_key, normalize_descriptor
 from .pii_guard import mask_account
 from .rechecks import hold_invoice, holds_for_item, open_holds
 from .sources import SourceContext, build_sources
-from .sources.base import PermanentError
+from .sources.base import PermanentError, source_label, source_record
 from .store import Store, now_iso
 from .vendors import check_invoice, load_vendor_master
 
@@ -145,7 +146,7 @@ class Runner:
             try:
                 h, p = src.lookup(query, item_key=key, step="resolve", attempt=attempt)
             except PermanentError as e:
-                h, p = [], [f"{src.name}: {e}"]
+                h, p = [], [f"{source_label(src.name)}: {e}"]
             hits.extend(h)
             problems.extend(p)
             if any(self._grounded(x.to_dict(), query["merchant"]) for x in h):
@@ -298,6 +299,28 @@ def citation_for(h: dict) -> Citation:
                     evidence_id=h["evidence_id"], field=h.get("field"))
 
 
+def says(h: dict) -> str:
+    """How an explanation brings in a hit's passage, with the source in plain words: "A Crustdata web search result
+    states". The source's internal name and the field path stay in the citation, which the console shows as Evidence."""
+    rec = source_record(h["source"])
+    # "is titled" only when the passage is the whole page title: Claude may quote just part of one.
+    title = ((h.get("extra") or {}).get("title") or "").strip()
+    whole_title = (h.get("field") or "").endswith(".title") and h["passage"].strip() == title
+    return f"{rec[:1].upper()}{rec[1:]} {'is titled' if whole_title else 'states'}"
+
+
+def shorten(passage: str, limit: int = 160) -> str:
+    """A passage cut for an explanation says it was cut ("…"), so it never reads as the whole quote, and ends at a
+    whole word when there is one to end at. The citation keeps the passage in full."""
+    if len(passage) <= limit:
+        return passage
+    cut = passage[:limit]
+    if not passage[limit].isspace():       # the cut fell inside a word: drop that part-word
+        cut = re.sub(r"\S*$", "", cut)
+    cut = cut.rstrip().rstrip(",;:").rstrip()
+    return (cut or passage[:limit]) + "…"  # one long word, or nothing but spaces before it: a plain cut
+
+
 def cannot_verify_no_payee(item: LineItem, norm: dict, res: dict) -> Decision:
     missing = [f"No source names a payee for descriptor '{item.description}' "
                f"(searched merchant '{norm['merchant']}')."]
@@ -352,13 +375,12 @@ class RulesDecider:
                             explanation=f"Payee identified as {h['legal_name']}, but no account rule applies. "
                                         "Held for a person.")
         code, name, kw = acct
-        where = h.get("field") or "passage"
         if kw.startswith("invoice coding"):
             kw_text = kw
         else:
             kw_text = f"'{kw}' matches the chart of accounts"
         expl = (f"Descriptor '{item.description}' points to merchant '{norm['merchant']}'. "
-                f"{h['source']} ({where}) states \"{h['passage'][:160]}\", naming the payee {h['legal_name']}. "
+                f"{says(h)} \"{shorten(h['passage'])}\", naming the payee {h['legal_name']}. "
                 f"Posted to {name} because {kw_text}.")
         return Decision(status=Status.VERIFIED, payee=h["legal_name"], account_code=code, account_name=name,
                         explanation=expl, citations=cites)

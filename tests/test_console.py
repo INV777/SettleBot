@@ -66,6 +66,9 @@ def test_bank_lines_replay_end_to_end(client):
     ev = client.get(f"/api/runs/{run}/evidence/{cite['evidence_id']}").json()
     assert cite["field_or_passage"][:40] in ev["body"]
     assert client.get(f"/api/runs/{run}/evidence/nope").status_code == 404
+    # The page names the source in plain words: in the explanation, and (from /api/info) above the stored response.
+    assert "A Crustdata web search result states" in d["lines"][0]["explanation"]
+    assert client.get("/api/info").json()["source_labels"][ev["source"]] == "Crustdata web search"
 
     calls = client.get(f"/api/runs/{run}/ledger").json()
     assert calls and {c["provider"] for c in calls} == {"crustdata-replay"}
