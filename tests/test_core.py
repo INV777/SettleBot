@@ -225,6 +225,16 @@ def test_quoted_passage_is_cut_at_a_word_and_says_so():
     assert len(long) > 160 and cut.endswith("…") and len(cut) <= 161
     assert long.startswith(cut[:-1]) and long[len(cut) - 1] == " "    # a whole word, never half of one
     assert shorten("Legal name: Swiggy Limited") == "Legal name: Swiggy Limited"
-    assert says({"source": "crustdata_web", "field": "results[2].snippet"}) == "A Crustdata web search result states"
-    assert says({"source": "crustdata_web", "field": "results[0].title"}) == "A Crustdata web search result is titled"
-    assert says({"source": "fake", "field": None}) == "A test fixture record states"
+    exact = "word " * 31 + "Agent and more"                   # the cut falls right after a whole word: kept
+    assert shorten(exact) == "word " * 31 + "Agent…"
+    for odd in ("x" * 200, " " + "y" * 200, ": " + "z" * 200):  # no word to end at: a plain cut, never empty
+        assert shorten(odd) == odd[:160] + "…"
+    snippet = {"source": "crustdata_web", "field": "results[2].snippet", "passage": "Swiggy Limited is ..."}
+    assert says(snippet) == "A Crustdata web search result states"
+    title = {"source": "crustdata_web", "field": "results[0].title", "passage": "Swiggy Limited",
+             "extra": {"title": "Swiggy Limited"}}
+    assert says(title) == "A Crustdata web search result is titled"
+    # Claude may quote part of a title; that is not what the page is titled.
+    part = {**title, "passage": "GrabPay Malaysia Berhad", "extra": {"title": "Grab: GrabPay Malaysia Berhad app"}}
+    assert says(part) == "A Crustdata web search result states"
+    assert says({"source": "fake", "field": None, "passage": "Legal name: Swiggy Limited"}) == "A test fixture record states"

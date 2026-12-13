@@ -133,5 +133,6 @@ class Source:
             }
             store.save_evidence(row)
             return row
-        # No source name here: whoever reports the error says which source it was, in plain words.
+        # No internal source name here: the runner's notes name the source in plain words, and the bank-holder and
+        # re-check messages say which check could not be done.
         raise PermanentError(f"gave up after {retries + 1} tries: {last_err}")

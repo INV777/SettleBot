@@ -3,6 +3,7 @@ with its output, so a restart with the same --run-id skips everything already do
 from __future__ import annotations
 
 import json
+import re
 import time
 from pathlib import Path
 from typing import Any
@@ -302,16 +303,22 @@ def says(h: dict) -> str:
     """How an explanation brings in a hit's passage, with the source in plain words: "A Crustdata web search result
     states". The source's internal name and the field path stay in the citation, which the console shows as Evidence."""
     rec = source_record(h["source"])
-    verb = "is titled" if (h.get("field") or "").endswith(".title") else "states"
-    return f"{rec[:1].upper()}{rec[1:]} {verb}"
+    # "is titled" only when the passage is the whole page title: Claude may quote just part of one.
+    title = ((h.get("extra") or {}).get("title") or "").strip()
+    whole_title = (h.get("field") or "").endswith(".title") and h["passage"].strip() == title
+    return f"{rec[:1].upper()}{rec[1:]} {'is titled' if whole_title else 'states'}"
 
 
 def shorten(passage: str, limit: int = 160) -> str:
-    """A passage cut for an explanation ends at a whole word and says it was cut, so it never reads as the whole
-    quote. The citation keeps the passage in full."""
+    """A passage cut for an explanation says it was cut ("…"), so it never reads as the whole quote, and ends at a
+    whole word when there is one to end at. The citation keeps the passage in full."""
     if len(passage) <= limit:
         return passage
-    return passage[:limit].rsplit(" ", 1)[0].rstrip(" ,;:") + "…"
+    cut = passage[:limit]
+    if not passage[limit].isspace():       # the cut fell inside a word: drop that part-word
+        cut = re.sub(r"\S*$", "", cut)
+    cut = cut.rstrip().rstrip(",;:").rstrip()
+    return (cut or passage[:limit]) + "…"  # one long word, or nothing but spaces before it: a plain cut
 
 
 def cannot_verify_no_payee(item: LineItem, norm: dict, res: dict) -> Decision:

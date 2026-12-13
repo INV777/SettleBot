@@ -142,7 +142,7 @@ def test_provider_failure_goes_to_a_person(tmp_path, monkeypatch):
     from settlebot.bank_names import FakeAccountNames
 
     def broken(self, *a, **k):
-        raise PermanentError("fake_account_names: gave up after 3 tries")
+        raise PermanentError("gave up after 3 tries: HTTP 503")
     monkeypatch.setattr(FakeAccountNames, "holder", broken)
     _, _, lines = run(tmp_path, [invoice("A1", 1000)], accounts(tmp_path))
     assert lines[1]["status"] == "CANNOT_VERIFY" and "could not say who holds" in lines[1]["missing"][0]
