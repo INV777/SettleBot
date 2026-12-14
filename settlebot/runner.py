@@ -135,7 +135,7 @@ class Runner:
             return {"hits": [], "problems": [], "skipped": "duplicate"}, []
         query = {"merchant": done["normalize"]["merchant"], "descriptor": item.description,
                  "city": done["normalize"]["city"], "processor": done["normalize"]["processor"]}
-        hits, problems = [], []
+        hits, problems, tried = [], [], []
         for src in self.sources:
             try:
                 self.guard.check(time.monotonic())
@@ -143,6 +143,7 @@ class Runner:
                 self.limit_hit = True
                 return {"hits": [h.to_dict() for h in hits], "problems": problems, "limit": str(e),
                         "evidence_ids": query.get("_evidence", [])}, []
+            tried.append(src.name)
             try:
                 h, p = src.lookup(query, item_key=key, step="resolve", attempt=attempt)
             except PermanentError as e:
@@ -151,8 +152,12 @@ class Runner:
             problems.extend(p)
             if any(self._grounded(x.to_dict(), query["merchant"]) for x in h):
                 break  # first source that names the payee with a verifiable passage wins
+        # A replay with nothing recorded for any source tried: the payee was never really looked up (see
+        # _CrustdataSource._not_recorded), and the line's explanation says so instead of implying a search found nothing.
+        missed = query.get("_not_recorded", [])
         return {"hits": [h.to_dict() for h in hits], "problems": problems,
-                "evidence_ids": query.get("_evidence", [])}, []
+                "evidence_ids": query.get("_evidence", []),
+                "not_recorded": bool(tried) and all(name in missed for name in tried)}, []
 
     def step_decide(self, item: LineItem, key: str, done: dict, attempt: int):
         dup = done["dedupe"]["duplicate_of_line"]
@@ -322,9 +327,15 @@ def shorten(passage: str, limit: int = 160) -> str:
 
 
 def cannot_verify_no_payee(item: LineItem, norm: dict, res: dict) -> Decision:
-    missing = [f"No source names a payee for descriptor '{item.description}' "
-               f"(searched merchant '{norm['merchant']}')."]
+    searched = "merchant" if res.get("not_recorded") else "searched merchant"
+    missing = [f"No source names a payee for descriptor '{item.description}' ({searched} '{norm['merchant']}')."]
     missing += res.get("problems", [])
+    if res.get("not_recorded"):
+        # Recorded responses only: nothing was recorded for this payee, so nothing was searched. Saying "no source
+        # identifies the payee" alone reads as if Crustdata had been asked and found nothing.
+        return Decision(status=Status.CANNOT_VERIFY, missing=missing,
+                        explanation=f"Not looked up: the recorded responses have no answer for '{norm['merchant']}', "
+                                    "and they never search anew. A live run would look it up. Held for a person.")
     return Decision(status=Status.CANNOT_VERIFY, missing=missing,
                     explanation="No source identifies the payee. Held for a person.")
 

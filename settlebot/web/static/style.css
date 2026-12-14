@@ -302,6 +302,8 @@ input[type="file"] { display: block; margin-top: 0.5rem; font-size: var(--t-sm);
 .skipped li { padding: 0.3rem 0; border-bottom: 1px solid var(--rule); }
 .skipped .line-no { display: inline-block; min-width: 4.5rem; color: var(--ink-soft); }
 .import-demo { margin: 1.25rem 0 0.75rem; }
+.import-replay { border-left: 4px solid var(--amber); background: var(--white); padding: 0.6rem 1rem; margin: 1.25rem 0 0.75rem; max-width: var(--measure); }
+.import-replay button { display: block; margin-top: 0.6rem; }
 
 @media (max-width: 52rem) {
   .import-grid { grid-template-columns: 1fr; gap: 1.25rem; }

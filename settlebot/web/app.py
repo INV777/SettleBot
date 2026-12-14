@@ -31,11 +31,13 @@ from .. import approvals, billing
 from ..config import env, load_config, load_dotenv
 from ..importer import analyse, read_tables
 from ..lookalike import core_name
+from ..normalize import normalize_descriptor
 from ..pii_guard import mask_account
 from ..rechecks import holds_for_item
 from ..report import build_report, unit_economics
 from ..runner import STEPS, load_items
 from ..sources.base import LABELS
+from ..sources.crustdata import DEFAULT_CASSETTE, ReplayClient
 from ..store import Store
 from ..vendors import load_vendor_master
 from .workers import MODES, ROOT, Paths, Workers
@@ -127,6 +129,7 @@ def create_app(data_dir: str | Path | None = None, config_path: str | Path | Non
 
     store = cast(Store, _StorePerThread())  # it hands every attribute on to this thread's Store
     known_vendors = {core_name(v["legal_name"]): vid for vid, v in load_vendor_master(cfg).items()}
+    recorded = ReplayClient(DEFAULT_CASSETTE)  # what the "Recorded responses" mode can answer, for upload previews
 
     def owner_dep(x_settlebot_owner: str | None = Header(default=None)) -> str | None:
         """Who is asking, as far as the demo's privacy goes: a random token kept in that browser."""
@@ -216,6 +219,24 @@ def create_app(data_dir: str | Path | None = None, config_path: str | Path | Non
             c["sample"] = _mask_long_numbers(c["sample"])
         for r in d["skipped"]:
             r["text"] = _mask_long_numbers(r.get("text"))
+        # Lines whose payee the recorded responses have no answer for. Run with "Recorded responses", they are not
+        # looked up and can't be verified; the page says so before the run, while the data choice can still change.
+        # Up to 3 examples, one per payee: numbers are left out of the comparison, so UPI or NEFT lines to one payee,
+        # each with its own reference number, give one example, not three.
+        lines_left, examples, more = 0, {}, False
+        for ln in res.lines:
+            desc = str(ln.get("description") or "")
+            merchant = normalize_descriptor(desc, cfg)["merchant"]
+            if not recorded.covers(merchant):
+                lines_left += 1
+                payee = re.sub(r"\d+", "", merchant)
+                if payee in examples:
+                    continue
+                if len(examples) < 3:
+                    examples[payee] = _mask_long_numbers(desc)
+                else:
+                    more = True
+        d["not_recorded"] = {"lines": lines_left, "examples": list(examples.values()), "other_payees": more}
         return {"import_id": meta["import_id"], **d}
 
     # ---- info -----------------------------------------------------------------

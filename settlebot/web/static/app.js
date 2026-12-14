@@ -139,7 +139,10 @@ async function showHome() {
     if (r) r.checked = true;
     else if (!form.querySelector('input[name="mode"]:checked')) form.querySelector('input[name="mode"]:not(:disabled)').checked = true;
   };
-  form.addEventListener("change", (e) => { if (e.target.name === "batch") { pickMode(); startLabel(); } });
+  form.addEventListener("change", (e) => {
+    if (e.target.name === "batch") { pickMode(); startLabel(); }
+    if (e.target.name === "batch" || e.target.name === "mode") replayNote();
+  });
   $("#file").addEventListener("change", () => {
     form.querySelector('input[value="upload"]').checked = true;
     pickMode();
@@ -148,6 +151,16 @@ async function showHome() {
     else clearImport();
   });
   $("#import").addEventListener("change", changeImport);
+  $("#import").addEventListener("click", (e) => {  // "Use test fixtures" in the recorded-responses note
+    const b = e.target.closest("button[data-use-mode]");
+    const r = b && form.querySelector(`input[name="mode"][value="${b.dataset.useMode}"]:not(:disabled)`);
+    if (!r) return;
+    r.checked = true;
+    replayNote();  // the note, and the button that had focus, go away: focus moves on to starting the run
+    toast(`Data: ${MODE_NAMES[r.value]}.`);
+    const start = $("#import button.primary");
+    if (start) start.focus();
+  });
   pickMode();
   form.addEventListener("submit", startRun);
   state.imp = null;
@@ -316,10 +329,38 @@ function renderImport(error) {
     <div class="scroll">${previewTable(imp)}</div>
     ${skipped.length ? `<details class="skipped"><summary>Rows left out (${skippedTotal})${skippedTotal > skipped.length ? `, first ${skipped.length} shown` : ""}</summary>
       <ul>${skipped.map((r) => `<li><span class="line-no">Row ${r.row}</span> ${esc(r.reason)}${r.text ? `: <span class="muted">${esc(r.text)}</span>` : ""}</li>`).join("")}</ul></details>` : ""}
+    <p class="import-replay" id="replay-note" hidden></p>
     ${state.info.demo ? `<p class="small muted import-demo">In this demo nothing is looked up live, because live lookups cost money.
       Lines that aren’t in the recorded responses will come back as “cannot verify”: that is SettleBot refusing to guess.
       Runs from your file can be opened only in this browser and are deleted after ${(state.info.private_hours || 1) === 1 ? "an hour" : `${state.info.private_hours} hours`}.</p>` : ""}
     <p><button class="primary" type="submit" form="start" ${imp.problems.length || !imp.line_count ? "disabled" : ""}>${imp.problems.length || !imp.line_count ? "Start run" : `Start run with ${plural(imp.line_count, "line", "lines")}`}</button></p>`;
+  replayNote();
+}
+
+/* With "Recorded responses" chosen, say before the run which lines it can't check: nothing was recorded for their
+   payees (imp.not_recorded, worked out by the server), so they would not be looked up and can't be verified. The
+   console's own sample list of bills is one: its vendors are in the test fixtures, not the recordings. */
+function replayNote() {
+  const el = $("#replay-note"), imp = state.imp;
+  if (!el || !imp) return;
+  const mode = document.querySelector('input[name="mode"]:checked');
+  const upload = document.querySelector('input[name="batch"][value="upload"]:checked');
+  const gap = imp.not_recorded || {};
+  const show = Boolean(upload && mode && mode.value === "replay" && gap.lines && imp.line_count && !imp.problems.length);
+  el.hidden = !show;
+  if (!show) { el.innerHTML = ""; return; }
+  const [one, many] = imp.kind === "invoice" ? ["bill", "bills"] : ["line", "lines"];
+  const names = gap.examples.map((p) => `“${esc(p)}”`);
+  if (gap.other_payees) names.push("other payees in this file");
+  const who = names.length > 1 ? `${names.slice(0, -1).join(", ")} or ${names[names.length - 1]}` : names[0];
+  const head = gap.lines === imp.line_count
+    ? (imp.line_count === 1 ? `This ${one} can’t be looked up in the recorded responses.` : `None of these ${plural(imp.line_count, one, many)} can be looked up in the recorded responses.`)
+    : `${gap.lines} of these ${plural(imp.line_count, one, many)} can’t be looked up in the recorded responses.`;
+  const fixtures = imp.kind === "invoice" ? ` Test fixtures check bills against SettleBot’s invented vendors instead (the sample list of bills is made for them).
+    <button type="button" data-use-mode="fixtures">Use test fixtures</button>` : "";
+  const live = state.info.modes.live && state.info.modes.live.available ? " Live looks each payee up." : "";
+  el.innerHTML = `<strong>${head}</strong> Nothing was recorded for ${who}, so ${gap.lines === 1 ? "it" : "they"} can’t be verified that way.
+    The recordings cover only the sample bank lines’ payees.${fixtures}${live}`;
 }
 
 async function startRun(e) {
@@ -495,7 +536,9 @@ function detailHtml(l, runId, running) {
   if (l.invoice_no) facts.push(["Invoice", l.invoice_no]);
   if (l.vendor_id) facts.push(["Vendor", l.vendor_id]);
   if (l.gstin) facts.push(["GSTIN", l.gstin]);
-  if (l.bank_account) facts.push(["Pay to", `${l.bank_account.name || ""}, account ${l.bank_account.account}, IFSC ${l.bank_account.ifsc}`]);
+  // A list of bills often has no account name column: then "Pay to" starts with the account, not with ", account".
+  if (l.bank_account) facts.push(["Pay to", [l.bank_account.name, l.bank_account.account && `account ${l.bank_account.account}`,
+    l.bank_account.ifsc && `IFSC ${l.bank_account.ifsc}`].filter(Boolean).join(", ")]);
   if (l.sender_email) facts.push(["Sent from", l.sender_email]);
   if (l.account) facts.push(["Account", l.account]);
   if (l.posted_entry) facts.push(["Journal entry", l.posted_entry]);

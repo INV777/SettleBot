@@ -101,3 +101,56 @@ def test_a_source_that_fails_is_named_once_in_plain_words(tmp_path, monkeypatch)
     assert "Crustdata company identify: gave up after 2 tries: /company/identify: HTTP 503" in line["missing"]
     assert "Crustdata web search: gave up after 2 tries: /web/search/live: HTTP 503" in line["missing"]
     assert not any("crustdata_" in m for m in line["missing"])
+
+
+def test_a_payee_nothing_was_recorded_for_is_not_looked_up_and_says_so(tmp_path):
+    """In the console's default data mode (recorded responses), a payee the recordings don't hold used to read as if
+    Crustdata had been asked and found nothing: "Crustdata company identify: no confident company match for 'VRL
+    LOGISTICS LIMITED'". Nothing was asked: the replay served an empty answer. It now says it was not looked up, and a
+    payee whose recorded answer really was empty (SHARMA TRD) keeps Crustdata's own answer."""
+    batch = tmp_path / "batch.json"
+    batch.write_text(json.dumps([*json.loads(EXAMPLE.read_text(encoding="utf-8")),
+                                 {"date": "2026-10-10", "description": "ACME TRADERS", "amount_inr": 5000},
+                                 {"date": "2026-10-11", "description": "SWIGGYX FOODS PVT", "amount_inr": 900}]),
+                     encoding="utf-8")
+    cfg = load_config(ROOT / "config.yaml")
+    store = Store(tmp_path / "state.db")
+    options = {"replay": True, "no_llm": True, "out_dir": str(tmp_path / "out")}
+    Runner(store, cfg, "r1", batch, options).run()
+
+    def lines():
+        return {r["line"]: r for r in build_report(store, "r1")["lines"]}
+
+    got = lines()
+    assert got[1]["status"] == "VERIFIED" and got[1]["payee"] == "Swiggy Limited"   # recorded: unchanged
+    assert got[4]["explanation"] == "No source identifies the payee. Held for a person."
+    assert got[4]["missing"][1] == "Crustdata company identify: no confident company match for 'SHARMA TRD'"
+    acme = got[5]
+    assert acme["status"] == "CANNOT_VERIFY" and acme["payee"] is None                # still fails closed
+    assert acme["explanation"].startswith("Not looked up: the recorded responses have no answer for 'ACME TRADERS'")
+    assert acme["missing"] == [
+        "No source names a payee for descriptor 'ACME TRADERS' (merchant 'ACME TRADERS').",
+        "Crustdata company identify: 'ACME TRADERS' is not in the recorded responses, so it was not looked up",
+        "Crustdata web search for '\"ACME TRADERS\" company legal name': not in the recorded responses, so it was "
+        "not searched"]
+
+    # A name that only contains a recorded one is not that payee: SWIGGYX used to get Swiggy's recorded answer and
+    # came out VERIFIED as Swiggy Limited. Recordings match whole words only.
+    assert got[6]["status"] == "CANNOT_VERIFY" and got[6]["payee"] is None
+    assert got[6]["explanation"].startswith("Not looked up: the recorded responses have no answer for 'SWIGGYX FOODS")
+
+    # A crash after the lookups: the redone step reuses the stored answers and says the same.
+    store.conn.execute("DELETE FROM steps WHERE step IN ('resolve','decide','post')")
+    store.conn.execute("DELETE FROM journal")
+    Runner(store, cfg, "r1", batch, options).run()
+    assert lines()[5]["explanation"] == acme["explanation"] and lines()[5]["missing"] == acme["missing"]
+
+
+def test_replay_knows_which_payees_it_can_check():
+    replay = cd.ReplayClient(cd.DEFAULT_CASSETTE)
+    assert all(replay.covers(m) for m in ("SWIGGY", "AWS EMEA", "SHARMA TRD"))
+    assert replay.covers("SWIGGY FOODS") and replay.covers("AWS EMEA SARL")          # the same names, as whole words
+    assert not replay.covers("VRL LOGISTICS LIMITED") and not replay.covers("CAF COFFEE DAY")
+    assert not replay.covers("SWIGGYX FOODS PVT") and not replay.covers("SHARMA TRDG CO")
+    assert replay.answer("/company/identify", {"names": ["ACME"]}) is None
+    assert replay.post("/company/identify", {"names": ["ACME"]})[0] == []   # still an empty answer: fails closed

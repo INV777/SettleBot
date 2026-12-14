@@ -21,7 +21,8 @@ ROOT = Path(__file__).resolve().parents[2]
 MAIN = ROOT / "main.py"
 
 MODES = {
-    "replay": "Recorded Crustdata responses from 22 Nov 2026. No keys, nothing spent.",
+    "replay": "Crustdata responses recorded on 22 Nov 2026 for the sample bank lines' payees (Swiggy, AWS EMEA and a "
+              "Paytm payee); other payees are not looked up. No keys, nothing spent.",
     "fixtures": "Invented test data. Shows every kind of hold; never a real check.",
     "live": "Live Crustdata (and Claude, if a key is set). Spends credits.",
 }
