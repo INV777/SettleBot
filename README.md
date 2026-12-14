@@ -19,7 +19,7 @@ https://github.com/user-attachments/assets/a1d209f6-e6ce-4db6-ba85-edde84dfbb30
 
 <sub>**In the video:** 0:00 an invoice from a lookalike vendor · 0:17 any bank export goes in · 0:25 finding the real payee, with the source · 0:40 fraud and duplicates held · 0:52 a person approves · 1:00 the worker is killed mid-payment and nothing is paid twice · 1:17 the results.</sub>
 
-<img src="docs/readme/stats.svg" width="100%" alt="₹12 a line, charged only when no person was needed. 94 of 95 hard evaluation lines right, none unsafe. 20 of 20 crash rounds with nothing posted, paid or charged twice. 232 tests and the evaluation suite on Linux and Windows CI.">
+<img src="docs/readme/stats.svg" width="100%" alt="₹12 a line, charged only when no person was needed. 94 of 95 hard evaluation lines right, none unsafe. 20 of 20 crash rounds with nothing posted, paid or charged twice. 235 tests and the evaluation suite on Linux and Windows CI.">
 
 > [!NOTE]
 > The [live demo](https://settlebot-demo.onrender.com) runs on recorded and invented data with a simulated payment provider, so nothing real is checked, spent or paid. Trying the demo or reading a file costs ₹0: no live calls, no AI. Free hosting sleeps when idle; the first visit can take a minute.
@@ -122,7 +122,7 @@ python main.py console            # then open http://127.0.0.1:8000
 1. Start a run on **Bank lines from the problem statement** with recorded responses.
 2. Press **Crash the worker** halfway, then **Resume**: nothing is posted or paid twice.
 3. Open a line to see the passage behind each fact.
-4. Or choose **Your own file** and upload a statement as your bank exports it.
+4. Or choose **Your own file** and upload a statement as your bank exports it. The recorded responses hold only the sample's payees, so the preview says which lines they can't check; the sample list of bills runs on **Test fixtures**.
 
 To check live data, put `CRUSTDATA_API_KEY` (and optionally `ANTHROPIC_API_KEY` and Razorpay **test** keys) in a `.env` file. [Running SettleBot](docs/running.md) covers the command line, the screening demo, the tests and hosting your own demo:
 
@@ -182,7 +182,7 @@ Architecture, data sources, crash recovery and privacy in full: [How SettleBot w
 
 - **Evaluation suite.** 52 hard cases (95 lines) an accounts clerk would recognise, scored +1 right, 0 for an honest "cannot verify" and −2 wrong. CI fails on any wrong or unsafe answer. [Results by category](evals/RESULTS.md).
 - **Kill tests.** The worker is killed at random while checking and while paying; 20 of 20 rounds end with nothing posted, paid or charged twice.
-- **CI on Linux and Windows** runs 232 tests, the evaluation suite and both kill tests on every push and pull request.
+- **CI on Linux and Windows** runs 235 tests, the evaluation suite and both kill tests on every push and pull request.
 
 ## Why a 3PL would pay for it
 
