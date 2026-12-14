@@ -31,11 +31,13 @@ from .. import approvals, billing
 from ..config import env, load_config, load_dotenv
 from ..importer import analyse, read_tables
 from ..lookalike import core_name
+from ..normalize import normalize_descriptor
 from ..pii_guard import mask_account
 from ..rechecks import holds_for_item
 from ..report import build_report, unit_economics
 from ..runner import STEPS, load_items
 from ..sources.base import LABELS
+from ..sources.crustdata import DEFAULT_CASSETTE, ReplayClient
 from ..store import Store
 from ..vendors import load_vendor_master
 from .workers import MODES, ROOT, Paths, Workers
@@ -127,6 +129,7 @@ def create_app(data_dir: str | Path | None = None, config_path: str | Path | Non
 
     store = cast(Store, _StorePerThread())  # it hands every attribute on to this thread's Store
     known_vendors = {core_name(v["legal_name"]): vid for vid, v in load_vendor_master(cfg).items()}
+    recorded = ReplayClient(DEFAULT_CASSETTE)  # what the "Recorded responses" mode can answer, for upload previews
 
     def owner_dep(x_settlebot_owner: str | None = Header(default=None)) -> str | None:
         """Who is asking, as far as the demo's privacy goes: a random token kept in that browser."""
@@ -216,6 +219,12 @@ def create_app(data_dir: str | Path | None = None, config_path: str | Path | Non
             c["sample"] = _mask_long_numbers(c["sample"])
         for r in d["skipped"]:
             r["text"] = _mask_long_numbers(r.get("text"))
+        # Lines whose payee the recorded responses have no answer for. Run with "Recorded responses", they are not
+        # looked up and can't be verified; the page says so before the run, while the data choice can still change.
+        gaps = [ln for ln in res.lines
+                if not recorded.covers(normalize_descriptor(str(ln.get("description") or ""), cfg)["merchant"])]
+        payees = list(dict.fromkeys(_mask_long_numbers(str(ln.get("description") or "")) for ln in gaps))
+        d["not_recorded"] = {"lines": len(gaps), "payees": payees[:3], "more_payees": max(0, len(payees) - 3)}
         return {"import_id": meta["import_id"], **d}
 
     # ---- info -----------------------------------------------------------------

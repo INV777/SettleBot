@@ -86,12 +86,18 @@ def _match_text(path: str, body: dict[str, Any]) -> str:
     return str(body.get("query", "")).upper()
 
 
+def _web_query(merchant: str) -> str:
+    """The first web search for a merchant (CrustdataWeb.lookup), also used to tell whether a replay has it."""
+    return f'"{merchant}" company legal name'
+
+
 class ReplayClient:
     """Serves real Crustdata responses recorded earlier, instead of calling the API.
 
     Cassette format: {"_recorded_at": "...", "<path>": {"<KEY>": <response>, ...}}. A request matches
     the longest KEY found in its company name or search query (upper case). Unmatched requests get
-    an empty answer, exactly as the live API does for an unknown company, so the line fails closed.
+    an empty answer, so the line fails closed; the sources then say the request was not in the recordings
+    rather than passing the empty answer off as Crustdata's (answer() tells them apart).
     Replays cost nothing and are never presented as a new live check."""
 
     base = "https://api.crustdata.com"
@@ -102,15 +108,26 @@ class ReplayClient:
         self.recorded_at = self.data.get("_recorded_at")
         self.slow = slow
 
-    def post(self, path: str, body: dict[str, Any]) -> tuple[Any, float]:
-        if self.slow:
-            time.sleep(self.slow)
+    def answer(self, path: str, body: dict[str, Any]) -> Any | None:
+        """The recorded response for this request, or None when nothing was recorded for it."""
         text = _match_text(path, body)
         recorded = self.data.get(path, {})
         keys = sorted((k for k in recorded if not k.startswith("_") and k in text), key=len, reverse=True)
-        if keys:
-            return recorded[keys[0]], DEFAULT_CREDITS.get(path, 0.0)
-        return ({"results": []} if "search" in path else []), DEFAULT_CREDITS.get(path, 0.0)
+        return recorded[keys[0]] if keys else None
+
+    def covers(self, merchant: str) -> bool:
+        """Whether the recordings answer a merchant's first lookups (company identify, then web search), so a
+        replay can check it at all. The console's upload preview uses this to warn before a run."""
+        return (self.answer("/company/identify", {"names": [merchant]}) is not None
+                or self.answer("/web/search/live", {"query": _web_query(merchant)}) is not None)
+
+    def post(self, path: str, body: dict[str, Any]) -> tuple[Any, float]:
+        if self.slow:
+            time.sleep(self.slow)
+        data = self.answer(path, body)
+        if data is None:
+            data = {"results": []} if "search" in path else []
+        return data, DEFAULT_CREDITS.get(path, 0.0)
 
 
 class _CrustdataSource(Source):
@@ -125,6 +142,15 @@ class _CrustdataSource(Source):
             self.provider = "crustdata-replay"
         else:
             self.client = CrustdataClient(ctx.cfg)
+
+    def _not_recorded(self, path: str, body: dict[str, Any], query: dict[str, Any]) -> bool:
+        """Replay only: nothing was recorded for this request, so the empty answer it got is not Crustdata's. Notes it
+        on the query (the runner's explanation says so), and the caller's note says "not looked up", never that
+        Crustdata found nothing. Worked out from the request alone, so a resume that reuses the stored answer agrees."""
+        if not isinstance(self.client, ReplayClient) or self.client.answer(path, body) is not None:
+            return False
+        query.setdefault("_not_recorded", []).append(self.name)
+        return True
 
     def _call(self, path: str, body: dict[str, Any]):
         replay = isinstance(self.client, ReplayClient)
@@ -156,6 +182,9 @@ class CrustdataIdentify(_CrustdataSource):
                 if score >= 0.9 and info.get("name") and (best is None or score > best[0]):
                     best = (score, i, info)
         if best is None:
+            if self._not_recorded("/company/identify", body, query):
+                return [], [f"{source_label(self.name)}: '{merchant}' is not in the recorded responses, "
+                            "so it was not looked up"]
             return [], [f"{source_label(self.name)}: no confident company match for '{merchant}'"]
         score, i, info = best
         query["identify"] = {"name": info.get("name"), "domain": info.get("primary_domain"), "confidence": score,
@@ -173,7 +202,7 @@ class CrustdataWeb(_CrustdataSource):
 
     def lookup(self, query, *, item_key, step, attempt):
         merchant = query["merchant"]
-        queries = [f'"{merchant}" company legal name']
+        queries = [_web_query(merchant)]
         ident = query.get("identify")
         if ident and ident.get("name") and canonical(ident["name"]) != canonical(merchant):
             queries.append(f'"{ident["name"]}" legal entity name')
@@ -184,7 +213,12 @@ class CrustdataWeb(_CrustdataSource):
             hits = self._extract(ev, merchant, ident)
             if hits:
                 return hits, problems
-            problems.append(f"{source_label(self.name)} for '{q}': no result names a legal entity for '{merchant}'")
+            if self._not_recorded("/web/search/live", {"query": q}, query):
+                problems.append(f"{source_label(self.name)} for '{q}': not in the recorded responses, so it was "
+                                "not searched")
+            else:
+                problems.append(f"{source_label(self.name)} for '{q}': no result names a legal entity for "
+                                f"'{merchant}'")
         return [], problems
 
     def _extract(self, ev: dict, merchant: str, ident: dict | None) -> list[SourceHit]:

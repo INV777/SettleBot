@@ -97,6 +97,35 @@ def test_invoice_list_without_ids_and_account_numbers_masked(local):
     assert "50100123450001" not in shown and "XXXXXXXXXX0001" in shown  # last digits only
 
 
+def test_preview_says_which_lines_recorded_responses_cannot_check(local):
+    """The console's own sample list of bills, started with the default data choice (recorded responses), came back as
+    3 "cannot verify" and 1 held, with notes saying Crustdata had found no match for VRL Logistics Limited: the
+    recordings hold only the sample bank lines' payees, so nothing was looked up. The preview now says which lines
+    the recordings can't check, so the page can warn before the run, and the run says "not looked up"."""
+    bills = upload(local, "invoice_register.xlsx").json()
+    assert bills["not_recorded"] == {"lines": 4, "payees": ["VRL Logistics Limited", "TCI Express Limited"],
+                                     "more_payees": 0}
+    statement = upload(local, "statement_withdrawal_deposit.xls").json()   # Swiggy, AWS and Paytm are recorded
+    assert statement["line_count"] == 5
+    assert statement["not_recorded"] == {"lines": 1, "payees": ["POS CAFÉ COFFEE DAY PUNE"], "more_payees": 0}
+
+    # Up to 3 payees are named, and a long number in one shows only its last 4 digits, as in the column samples.
+    rows = ["2026-10-01,NEFT 123456789012 ACME TRADERS,5000", "2026-10-02,RAZ*SWIGGY BLR,1240",
+            "2026-10-03,BHARAT ROADWAYS,700", "2026-10-04,KAVERI TYRES,800", "2026-10-05,NILGIRI DAIRY,900"]
+    own = upload(local, "own.csv", data=("Date,Narration,Withdrawal\n" + "\n".join(rows) + "\n").encode()).json()
+    assert own["not_recorded"] == {"lines": 4, "payees": ["NEFT XXXXXXXX9012 ACME TRADERS", "BHARAT ROADWAYS",
+                                                          "KAVERI TYRES"], "more_payees": 1}
+
+    # What the preview said is what the run does.
+    run = local.post("/api/runs", json={"import_id": bills["import_id"], "mode": "replay"}).json()["run_id"]
+    d = wait_idle(local, run)
+    assert {l["line"]: l["status"] for l in d["lines"]} == {1: "CANNOT_VERIFY", 2: "CANNOT_VERIFY",
+                                                            3: "HELD_DUPLICATE", 4: "CANNOT_VERIFY"}
+    for line in (d["lines"][0], d["lines"][1], d["lines"][3]):
+        assert line["explanation"].startswith("Not looked up: the recorded responses have no answer for")
+        assert not any("no confident company match" in m or "no result names" in m for m in line["missing"])
+
+
 def test_files_that_cannot_be_read(local):
     assert upload(local, "x.pdf", data=b"%PDF-1.7 ...").status_code == 400
     assert "Excel or CSV" in upload(local, "x.pdf", data=b"%PDF-1.7 ...").json()["detail"]
