@@ -335,7 +335,7 @@ def cannot_verify_no_payee(item: LineItem, norm: dict, res: dict) -> Decision:
         # identifies the payee" alone reads as if Crustdata had been asked and found nothing.
         return Decision(status=Status.CANNOT_VERIFY, missing=missing,
                         explanation=f"Not looked up: the recorded responses have no answer for '{norm['merchant']}', "
-                                    "and a replay makes no new searches. A live run would look it up. Held for a person.")
+                                    "and they never search anew. A live run would look it up. Held for a person.")
     return Decision(status=Status.CANNOT_VERIFY, missing=missing,
                     explanation="No source identifies the payee. Held for a person.")
 

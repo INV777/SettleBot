@@ -95,7 +95,8 @@ class ReplayClient:
     """Serves real Crustdata responses recorded earlier, instead of calling the API.
 
     Cassette format: {"_recorded_at": "...", "<path>": {"<KEY>": <response>, ...}}. A request matches
-    the longest KEY found in its company name or search query (upper case). Unmatched requests get
+    the longest KEY found as whole words in its company name or search query (upper case): SWIGGY matches
+    "SWIGGY" and "SWIGGY FOODS", never "SWIGGYX", whose answer nobody recorded. Unmatched requests get
     an empty answer, so the line fails closed; the sources then say the request was not in the recordings
     rather than passing the empty answer off as Crustdata's (answer() tells them apart).
     Replays cost nothing and are never presented as a new live check."""
@@ -112,7 +113,8 @@ class ReplayClient:
         """The recorded response for this request, or None when nothing was recorded for it."""
         text = _match_text(path, body)
         recorded = self.data.get(path, {})
-        keys = sorted((k for k in recorded if not k.startswith("_") and k in text), key=len, reverse=True)
+        keys = sorted((k for k in recorded if not k.startswith("_")
+                       and re.search(rf"(?<![A-Z0-9]){re.escape(k)}(?![A-Z0-9])", text)), key=len, reverse=True)
         return recorded[keys[0]] if keys else None
 
     def covers(self, merchant: str) -> bool:

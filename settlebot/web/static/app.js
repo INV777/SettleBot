@@ -154,7 +154,12 @@ async function showHome() {
   $("#import").addEventListener("click", (e) => {  // "Use test fixtures" in the recorded-responses note
     const b = e.target.closest("button[data-use-mode]");
     const r = b && form.querySelector(`input[name="mode"][value="${b.dataset.useMode}"]:not(:disabled)`);
-    if (r) { r.checked = true; replayNote(); toast(`Data: ${MODE_NAMES[r.value]}.`); }
+    if (!r) return;
+    r.checked = true;
+    replayNote();  // the note, and the button that had focus, go away: focus moves on to starting the run
+    toast(`Data: ${MODE_NAMES[r.value]}.`);
+    const start = $("#import button.primary");
+    if (start) start.focus();
   });
   pickMode();
   form.addEventListener("submit", startRun);
@@ -324,7 +329,7 @@ function renderImport(error) {
     <div class="scroll">${previewTable(imp)}</div>
     ${skipped.length ? `<details class="skipped"><summary>Rows left out (${skippedTotal})${skippedTotal > skipped.length ? `, first ${skipped.length} shown` : ""}</summary>
       <ul>${skipped.map((r) => `<li><span class="line-no">Row ${r.row}</span> ${esc(r.reason)}${r.text ? `: <span class="muted">${esc(r.text)}</span>` : ""}</li>`).join("")}</ul></details>` : ""}
-    <p class="import-replay" id="replay-note" role="status" hidden></p>
+    <p class="import-replay" id="replay-note" hidden></p>
     ${state.info.demo ? `<p class="small muted import-demo">In this demo nothing is looked up live, because live lookups cost money.
       Lines that aren’t in the recorded responses will come back as “cannot verify”: that is SettleBot refusing to guess.
       Runs from your file can be opened only in this browser and are deleted after ${(state.info.private_hours || 1) === 1 ? "an hour" : `${state.info.private_hours} hours`}.</p>` : ""}
@@ -345,16 +350,16 @@ function replayNote() {
   el.hidden = !show;
   if (!show) { el.innerHTML = ""; return; }
   const [one, many] = imp.kind === "invoice" ? ["bill", "bills"] : ["line", "lines"];
-  const names = gap.payees.map((p) => `“${esc(p)}”`);
-  if (gap.more_payees) names.push(plural(gap.more_payees, "other payee", "other payees"));
+  const names = gap.examples.map((p) => `“${esc(p)}”`);
+  if (gap.other_payees) names.push("other payees in this file");
   const who = names.length > 1 ? `${names.slice(0, -1).join(", ")} or ${names[names.length - 1]}` : names[0];
   const head = gap.lines === imp.line_count
-    ? (imp.line_count === 1 ? `This ${one} can’t be verified with recorded responses.` : `None of these ${plural(imp.line_count, one, many)} can be verified with recorded responses.`)
-    : `${gap.lines} of these ${plural(imp.line_count, one, many)} can’t be verified with recorded responses.`;
+    ? (imp.line_count === 1 ? `This ${one} can’t be looked up in the recorded responses.` : `None of these ${plural(imp.line_count, one, many)} can be looked up in the recorded responses.`)
+    : `${gap.lines} of these ${plural(imp.line_count, one, many)} can’t be looked up in the recorded responses.`;
   const fixtures = imp.kind === "invoice" ? ` Test fixtures check bills against SettleBot’s invented vendors instead (the sample list of bills is made for them).
-    <button type="button" class="link" data-use-mode="fixtures">Use test fixtures</button>` : "";
+    <button type="button" data-use-mode="fixtures">Use test fixtures</button>` : "";
   const live = state.info.modes.live && state.info.modes.live.available ? " Live looks each payee up." : "";
-  el.innerHTML = `<strong>${head}</strong> Nothing was recorded for ${who}, so ${gap.lines === 1 ? "it" : "they"} would not be looked up.
+  el.innerHTML = `<strong>${head}</strong> Nothing was recorded for ${who}, so ${gap.lines === 1 ? "it" : "they"} can’t be verified that way.
     The recordings cover only the sample bank lines’ payees.${fixtures}${live}`;
 }
 

@@ -22,11 +22,11 @@ python main.py console --demo              # public demo: replay and fixtures on
 
 | Data mode | What it uses | Keys |
 | --- | --- | --- |
-| Recorded responses | Real Crustdata answers recorded on 22 Nov 2026 (`tests/fixtures/crustdata_recorded.json`) for the sample bank lines' payees: Swiggy, AWS EMEA and a Paytm payee. Any other payee is not looked up; its line can't be verified and says "Not looked up" | None |
+| Recorded responses | Real Crustdata answers recorded on 22 Nov 2026 (`tests/fixtures/crustdata_recorded.json`) for the sample bank lines' payees: Swiggy, AWS EMEA and a Paytm payee. Any other payee is not looked up, so its line can't be verified | None |
 | Test fixtures | Invented records that trigger every kind of hold; never a real check | None |
 | Live | Crustdata, plus Claude if `ANTHROPIC_API_KEY` is set; payments in Razorpay test mode if test keys are set | `.env` |
 
-When you upload a file with Recorded responses chosen, the preview says which lines the recordings can't check (the console's sample list of bills is all of them: its vendors are in the test fixtures), before anything runs.
+When you upload a file with Recorded responses chosen, the preview says which lines the recordings can't check, before anything runs. For the console's sample list of bills that is every line: its vendors are in the test fixtures, and the preview offers to switch to them. A line whose payee was not looked up says so: its explanation starts "Not looked up".
 
 Runs and their database live in `console_data/` (git-ignored). Payments go to a simulated provider unless the run is live and Razorpay test keys are set.
 

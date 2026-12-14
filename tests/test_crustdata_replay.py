@@ -110,7 +110,8 @@ def test_a_payee_nothing_was_recorded_for_is_not_looked_up_and_says_so(tmp_path)
     payee whose recorded answer really was empty (SHARMA TRD) keeps Crustdata's own answer."""
     batch = tmp_path / "batch.json"
     batch.write_text(json.dumps([*json.loads(EXAMPLE.read_text(encoding="utf-8")),
-                                 {"date": "2026-10-10", "description": "ACME TRADERS", "amount_inr": 5000}]),
+                                 {"date": "2026-10-10", "description": "ACME TRADERS", "amount_inr": 5000},
+                                 {"date": "2026-10-11", "description": "SWIGGYX FOODS PVT", "amount_inr": 900}]),
                      encoding="utf-8")
     cfg = load_config(ROOT / "config.yaml")
     store = Store(tmp_path / "state.db")
@@ -133,6 +134,11 @@ def test_a_payee_nothing_was_recorded_for_is_not_looked_up_and_says_so(tmp_path)
         "Crustdata web search for '\"ACME TRADERS\" company legal name': not in the recorded responses, so it was "
         "not searched"]
 
+    # A name that only contains a recorded one is not that payee: SWIGGYX used to get Swiggy's recorded answer and
+    # came out VERIFIED as Swiggy Limited. Recordings match whole words only.
+    assert got[6]["status"] == "CANNOT_VERIFY" and got[6]["payee"] is None
+    assert got[6]["explanation"].startswith("Not looked up: the recorded responses have no answer for 'SWIGGYX FOODS")
+
     # A crash after the lookups: the redone step reuses the stored answers and says the same.
     store.conn.execute("DELETE FROM steps WHERE step IN ('resolve','decide','post')")
     store.conn.execute("DELETE FROM journal")
@@ -143,6 +149,8 @@ def test_a_payee_nothing_was_recorded_for_is_not_looked_up_and_says_so(tmp_path)
 def test_replay_knows_which_payees_it_can_check():
     replay = cd.ReplayClient(cd.DEFAULT_CASSETTE)
     assert all(replay.covers(m) for m in ("SWIGGY", "AWS EMEA", "SHARMA TRD"))
+    assert replay.covers("SWIGGY FOODS") and replay.covers("AWS EMEA SARL")          # the same names, as whole words
     assert not replay.covers("VRL LOGISTICS LIMITED") and not replay.covers("CAF COFFEE DAY")
+    assert not replay.covers("SWIGGYX FOODS PVT") and not replay.covers("SHARMA TRDG CO")
     assert replay.answer("/company/identify", {"names": ["ACME"]}) is None
     assert replay.post("/company/identify", {"names": ["ACME"]})[0] == []   # still an empty answer: fails closed

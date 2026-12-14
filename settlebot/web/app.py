@@ -221,10 +221,22 @@ def create_app(data_dir: str | Path | None = None, config_path: str | Path | Non
             r["text"] = _mask_long_numbers(r.get("text"))
         # Lines whose payee the recorded responses have no answer for. Run with "Recorded responses", they are not
         # looked up and can't be verified; the page says so before the run, while the data choice can still change.
-        gaps = [ln for ln in res.lines
-                if not recorded.covers(normalize_descriptor(str(ln.get("description") or ""), cfg)["merchant"])]
-        payees = list(dict.fromkeys(_mask_long_numbers(str(ln.get("description") or "")) for ln in gaps))
-        d["not_recorded"] = {"lines": len(gaps), "payees": payees[:3], "more_payees": max(0, len(payees) - 3)}
+        # Up to 3 examples, one per payee: numbers are left out of the comparison, so UPI or NEFT lines to one payee,
+        # each with its own reference number, give one example, not three.
+        lines_left, examples, more = 0, {}, False
+        for ln in res.lines:
+            desc = str(ln.get("description") or "")
+            merchant = normalize_descriptor(desc, cfg)["merchant"]
+            if not recorded.covers(merchant):
+                lines_left += 1
+                payee = re.sub(r"\d+", "", merchant)
+                if payee in examples:
+                    continue
+                if len(examples) < 3:
+                    examples[payee] = _mask_long_numbers(desc)
+                else:
+                    more = True
+        d["not_recorded"] = {"lines": lines_left, "examples": list(examples.values()), "other_payees": more}
         return {"import_id": meta["import_id"], **d}
 
     # ---- info -----------------------------------------------------------------

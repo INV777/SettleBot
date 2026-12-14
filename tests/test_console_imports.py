@@ -103,18 +103,23 @@ def test_preview_says_which_lines_recorded_responses_cannot_check(local):
     recordings hold only the sample bank lines' payees, so nothing was looked up. The preview now says which lines
     the recordings can't check, so the page can warn before the run, and the run says "not looked up"."""
     bills = upload(local, "invoice_register.xlsx").json()
-    assert bills["not_recorded"] == {"lines": 4, "payees": ["VRL Logistics Limited", "TCI Express Limited"],
-                                     "more_payees": 0}
+    assert bills["not_recorded"] == {"lines": 4, "examples": ["VRL Logistics Limited", "TCI Express Limited"],
+                                     "other_payees": False}
     statement = upload(local, "statement_withdrawal_deposit.xls").json()   # Swiggy, AWS and Paytm are recorded
     assert statement["line_count"] == 5
-    assert statement["not_recorded"] == {"lines": 1, "payees": ["POS CAFÉ COFFEE DAY PUNE"], "more_payees": 0}
+    assert statement["not_recorded"] == {"lines": 1, "examples": ["POS CAFÉ COFFEE DAY PUNE"], "other_payees": False}
 
-    # Up to 3 payees are named, and a long number in one shows only its last 4 digits, as in the column samples.
-    rows = ["2026-10-01,NEFT 123456789012 ACME TRADERS,5000", "2026-10-02,RAZ*SWIGGY BLR,1240",
-            "2026-10-03,BHARAT ROADWAYS,700", "2026-10-04,KAVERI TYRES,800", "2026-10-05,NILGIRI DAIRY,900"]
+    # Up to 3 examples, one per payee even when each line has its own reference number, and a long number shows only
+    # its last 4 digits, as in the column samples.
+    rows = ["2026-10-01,UPI 123456789012 KAVERI TYRES,5000", "2026-10-02,RAZ*SWIGGY BLR,1240",
+            "2026-10-03,UPI 123456789013 KAVERI TYRES,700", "2026-10-04,BHARAT ROADWAYS,800",
+            "2026-10-05,UPI 123456789014 KAVERI TYRES,600", "2026-10-06,NILGIRI DAIRY,900"]
     own = upload(local, "own.csv", data=("Date,Narration,Withdrawal\n" + "\n".join(rows) + "\n").encode()).json()
-    assert own["not_recorded"] == {"lines": 4, "payees": ["NEFT XXXXXXXX9012 ACME TRADERS", "BHARAT ROADWAYS",
-                                                          "KAVERI TYRES"], "more_payees": 1}
+    assert own["not_recorded"] == {"lines": 5, "examples": ["UPI XXXXXXXX9012 KAVERI TYRES", "BHARAT ROADWAYS",
+                                                            "NILGIRI DAIRY"], "other_payees": False}
+    rows.append("2026-10-07,ANNAPURNA STORES,300")
+    own = upload(local, "own.csv", data=("Date,Narration,Withdrawal\n" + "\n".join(rows) + "\n").encode()).json()
+    assert own["not_recorded"]["lines"] == 6 and own["not_recorded"]["other_payees"] is True
 
     # What the preview said is what the run does.
     run = local.post("/api/runs", json={"import_id": bills["import_id"], "mode": "replay"}).json()["run_id"]

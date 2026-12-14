@@ -122,7 +122,7 @@ python main.py console            # then open http://127.0.0.1:8000
 1. Start a run on **Bank lines from the problem statement** with recorded responses.
 2. Press **Crash the worker** halfway, then **Resume**: nothing is posted or paid twice.
 3. Open a line to see the passage behind each fact.
-4. Or choose **Your own file** and upload a statement as your bank exports it. The recorded responses hold only the sample's payees, so the preview says which lines they can't check; the sample list of bills runs on **Test fixtures**.
+4. Or choose **Your own file** and upload a statement as your bank exports it. The recorded responses hold only the sample's payees, so the preview says which lines they can't check; for the sample list of bills, choose **Test fixtures**.
 
 To check live data, put `CRUSTDATA_API_KEY` (and optionally `ANTHROPIC_API_KEY` and Razorpay **test** keys) in a `.env` file. [Running SettleBot](docs/running.md) covers the command line, the screening demo, the tests and hosting your own demo:
 
