@@ -519,6 +519,18 @@ function stampHtml(l, data) {
   return `<span class="stamp ${s.cls} ${isNew ? "is-new" : ""}">${esc(s.word)}${s.note ? `<small>${esc(s.note)}</small>` : ""}</span>`;
 }
 
+/* The payee column. A released duplicate has no payee of its own (checking stops at the duplicate), yet it is in the
+   books under the payee and account of the line it repeats, so it shows those and says whose they are. */
+function payeeHtml(l) {
+  if (l.payee) return `${esc(l.payee)}${l.account ? `<br><span class="small muted">${esc(l.account)}</span>` : ""}`;
+  const p = l.posted_to;
+  if (p && (p.payee || p.account)) {
+    const note = [p.account, l.related_line && `same as line ${l.related_line}`].filter(Boolean).join(", ");
+    return `${p.payee ? `${esc(p.payee)}<br>` : ""}<span class="small muted">${esc(note)}</span>`;
+  }
+  return `<span class="muted">–</span>`;
+}
+
 function stepsHtml(l) {
   const label = l.steps.map((s) => `${STEP_NAMES[s.step]}: ${s.status === "DONE" ? "done" : s.status === "STARTED" ? "in progress" : "waiting"}${s.attempts > 1 ? `, redone after a crash` : ""}`).join("; ");
   return `<span class="steps" role="img" aria-label="${esc(label)}" title="${esc(label)}">${l.steps.map((s) =>
@@ -541,6 +553,9 @@ function detailHtml(l, runId, running) {
     l.bank_account.ifsc && `IFSC ${l.bank_account.ifsc}`].filter(Boolean).join(", ")]);
   if (l.sender_email) facts.push(["Sent from", l.sender_email]);
   if (l.account) facts.push(["Account", l.account]);
+  // A released duplicate: posted under the line it repeats, not under anything looked up for this line.
+  else if (l.posted_to) facts.push(["Posted to", [l.posted_to.payee, l.posted_to.account].filter(Boolean).join(", ") +
+    (l.related_line ? `: the payee and account of line ${l.related_line}, which this line repeats` : "")]);
   if (l.posted_entry) facts.push(["Journal entry", l.posted_entry]);
   // What the hold means for this line: only a line it holds (outcome "held") waits for a person to clear it. A paid
   // line was paid before the hold, and a rejected payment is not paid whatever happens to the hold.
@@ -553,7 +568,7 @@ function detailHtml(l, runId, running) {
   const release = (l.approvals || []).filter((a) => a.action === "RELEASE_HOLD");
   if (!running && l.status === "HELD_DUPLICATE" && !l.posted_entry && !l.waiting && release.some((a) => a.decision === "APPROVE") &&
       !release.some((a) => a.decision === "REJECT"))
-    facts.push(["Not posted", `Line ${l.related_line}, which this line repeats, has not been verified, so there is no account to post the release to.`]);
+    facts.push(["Not posted", `Line ${l.related_line}, which this line repeats, has not been verified. A release is posted only under the payee and account of a verified line.`]);
   if (l.payment) facts.push(["Payment", `${l.payment.status === "CREATED" ? "order placed" : l.payment.status.toLowerCase()} with ${l.payment.provider === "fake" ? "the simulated provider" : l.payment.provider}, order ${l.payment.provider_id || "pending"}, receipt ${l.payment.receipt}`]);
   return `
     <div class="detail-grid">
@@ -684,7 +699,7 @@ function renderRun(data) {
           <td class="num">${money(l.amount_inr)}</td>
           <td class="col-steps">${stepsHtml(l)}</td>
           <td class="col-verdict">${stampHtml(l, data)}</td>
-          <td class="col-payee">${l.payee ? `${esc(l.payee)}${l.account ? `<br><span class="small muted">${esc(l.account)}</span>` : ""}` : `<span class="muted">–</span>`}</td>
+          <td class="col-payee">${payeeHtml(l)}</td>
         </tr>
         <tr class="detail" id="d${l.line}" ${open ? "" : "hidden"}><td colspan="7">${detailHtml(l, m.run_id, data.worker.running)}</td></tr>`;
       }).join("")}</tbody>
@@ -695,7 +710,13 @@ function renderRun(data) {
       ${data.pending.length ? `<ul class="queue">${data.pending.map((p) => {
         const l = lineFor(p.line);
         const yes = p.have.filter((h) => h.decision === "APPROVE").map((h) => h.approver);
-        const what = p.action === "PAY" ? `Pay ${money(p.amount_inr)} to ${l.payee || l.description}` : `Release line ${p.line} (${money(p.amount_inr)}) and post it, although it looks like a duplicate of line ${l.related_line}`;
+        // Settling posts a release under the payee and account of the line it repeats, and only when that line was
+        // verified. The server works out which (posts_to); say it before anyone approves.
+        const t = p.posts_to;
+        const to = t ? ` to ${[t.account, t.payee && `payee ${t.payee}`].filter(Boolean).join(", ")}` : "";
+        const what = p.action === "PAY" ? `Pay ${money(p.amount_inr)} to ${l.payee || l.description}`
+          : t ? `Release line ${p.line} (${money(p.amount_inr)}) and post it${to}, although it looks like a duplicate of line ${l.related_line}`
+          : `Release line ${p.line} (${money(p.amount_inr)}), although it looks like a duplicate of line ${l.related_line}. It won’t be posted: line ${l.related_line} has not been verified, so there is no payee or account to post it under`;
         return `<li>
           <div><p><b>Line ${p.line}.</b> ${esc(what)}.</p>
             <p class="small muted">Needs ${plural(p.need, "approval", "different approvers")}${yes.length ? `; approved so far by ${esc(yes.join(", "))}` : ""}.</p></div>

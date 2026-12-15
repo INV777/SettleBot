@@ -73,8 +73,11 @@ def test_bank_lines_replay_end_to_end(client):
     calls = client.get(f"/api/runs/{run}/ledger").json()
     assert calls and {c["provider"] for c in calls} == {"crustdata-replay"}
 
-    # Release the duplicate: it is posted once, by a settle worker.
-    assert d["pending"] == [{"line": 3, "action": "RELEASE_HOLD", "amount_inr": 18500.0, "need": 1, "have": []}]
+    # Release the duplicate: it is posted once, by a settle worker. Before anyone approves, the page is told where:
+    # under the payee and account of line 2, which it repeats.
+    aws = {"payee": "Amazon Web Services EMEA SARL", "account": "6420 Cloud hosting"}
+    assert d["pending"] == [{"line": 3, "action": "RELEASE_HOLD", "amount_inr": 18500.0, "need": 1, "have": [],
+                             "posts_to": aws}]
     r = client.post(f"/api/runs/{run}/decisions",
                     json={"line": 3, "action": "RELEASE_HOLD", "approve": True, "approver": "Asha"})
     assert r.json()["state"] == "APPROVED"
@@ -83,6 +86,10 @@ def test_bank_lines_replay_end_to_end(client):
     assert d["totals"]["posted"] == 3 and d["totals"]["posted_twice"] == 0
     # A person released line 3, so it is posted but never charged.
     assert d["lines"][2]["charge"] is None and d["unit_economics"]["finished_lines"] == 2
+    # It is in the books where the page said it would be, line 2's payee and account, and the page gets them to show
+    # on its row.
+    assert d["lines"][2]["posted_to"] == aws == {"payee": d["lines"][1]["payee"], "account": d["lines"][1]["account"]}
+    assert d["lines"][2]["payee"] is None and d["lines"][3]["posted_to"] is None   # line 4 was never posted
 
 
 def test_invoice_is_paid_once_however_often_you_settle(client):
@@ -318,6 +325,11 @@ def test_run_page_says_where_each_line_ended_up_and_offers_only_what_settling_do
     assert lines == {1: ("verified", "decide"), 2: ("held", None), 3: ("held", "decide"), 4: ("cannot_verify", None),
                      5: ("held", None), 6: ("held", None), 7: ("held", "decide")}
     agrees_with_list(run, d)
+    # Before anyone decides, each release says where settling would post it: line 3 under line 1's payee and account;
+    # line 7 nowhere, since line 4 was not verified.
+    vrl = {"payee": "VRL Logistics Limited", "account": "5110 Freight and carriage"}
+    assert {p["line"]: p["posts_to"] for p in d["pending"] if p["action"] == "RELEASE_HOLD"} == {3: vrl, 7: None}
+    assert all("posts_to" not in p for p in d["pending"] if p["action"] == "PAY")
 
     # Releasing line 7 can't be posted: there is no verified line 4 to post it against. It isn't offered as ready.
     decide(run, 7, "RELEASE_HOLD", True)
@@ -358,6 +370,11 @@ def test_run_page_says_where_each_line_ended_up_and_offers_only_what_settling_do
     assert lines[1] == ("payment_rejected", None) and d["lines"][0]["vendor_hold"]
     agrees_with_list(rejected, d)
     assert rechecks.clear_holds(store, "V001", "Asha", "Confirmed with the vendor by phone") == 1
+    # Line 1 is still verified and posted, so a release of its duplicate (line 3) is posted under its payee and account,
+    # as settle_run does: what the page says before approval is where the release ends up.
+    assert next(p["posts_to"] for p in page(rejected)[0]["pending"] if p["line"] == 3) == vrl
+    decide(rejected, 3, "RELEASE_HOLD", True)
+    assert settle(rejected)["lines"][2]["posted_to"] == vrl
 
     # From ₹1,00,000 two people must approve. One approves and the other rejects: rejected, and not offered.
     big = start(client, lines=[{**sample[0], "amount_inr": 150000}], mode="fixtures", label="Large invoice")

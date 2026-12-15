@@ -10,6 +10,14 @@ from .rechecks import holds_for_item
 from .store import Store
 
 
+def _posted_to(entry: dict[str, Any] | None) -> dict[str, Any] | None:
+    """The payee and account of a line's journal entry, written as a report row writes its own account."""
+    if not entry:
+        return None
+    return {"payee": entry["payee"],
+            "account": " ".join(str(x) for x in (entry["account_code"], entry["account_name"]) if x) or None}
+
+
 def build_report(store: Store, run_id: str) -> dict[str, Any]:
     run = store.get_run(run_id)
     if run is None:
@@ -40,6 +48,10 @@ def build_report(store: Store, run_id: str) -> dict[str, Any]:
             "related_line": dec.get("related_line"),
             "citations": dec.get("citations", []),
             "posted_entry": posted.get(it["item_key"], {}).get("entry_id"),
+            # Where the line is in the books. A verified line is posted under its own payee and account; a released
+            # duplicate under those of the line it repeats (runner.settle_run), so its payee and account above stay
+            # empty: checking never names one for a duplicate.
+            "posted_to": _posted_to(posted.get(it["item_key"])),
             "approvals": appr.get(it["item_key"], []),
             "payment": ({k: paid[it["item_key"]][k] for k in ("status", "provider", "provider_id", "receipt")}
                         if it["item_key"] in paid else None),
@@ -139,7 +151,8 @@ def print_report(report: dict[str, Any]) -> None:
         if r["account"]:
             what += f"  ->  {r['account']}"
         if r["status"] == "HELD_DUPLICATE":
-            what = f"possible duplicate of line {r['related_line']}"
+            what = (f"released, posted to line {r['related_line']}'s payee and account" if r.get("posted_to")
+                    else f"possible duplicate of line {r['related_line']}")
         elif r["status"] == "HELD_FRAUD":
             what = "blocked: " + (r["explanation"] or "")
         elif r["status"] == "CANNOT_VERIFY":
