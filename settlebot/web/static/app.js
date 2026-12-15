@@ -568,7 +568,7 @@ function detailHtml(l, runId, running) {
   const release = (l.approvals || []).filter((a) => a.action === "RELEASE_HOLD");
   if (!running && l.status === "HELD_DUPLICATE" && !l.posted_entry && !l.waiting && release.some((a) => a.decision === "APPROVE") &&
       !release.some((a) => a.decision === "REJECT"))
-    facts.push(["Not posted", `Line ${l.related_line}, which this line repeats, has not been verified, so there is no account to post the release to.`]);
+    facts.push(["Not posted", `Line ${l.related_line}, which this line repeats, has not been verified. A release is posted only under the payee and account of a verified line.`]);
   if (l.payment) facts.push(["Payment", `${l.payment.status === "CREATED" ? "order placed" : l.payment.status.toLowerCase()} with ${l.payment.provider === "fake" ? "the simulated provider" : l.payment.provider}, order ${l.payment.provider_id || "pending"}, receipt ${l.payment.receipt}`]);
   return `
     <div class="detail-grid">
@@ -710,10 +710,13 @@ function renderRun(data) {
       ${data.pending.length ? `<ul class="queue">${data.pending.map((p) => {
         const l = lineFor(p.line);
         const yes = p.have.filter((h) => h.decision === "APPROVE").map((h) => h.approver);
-        // Settling posts a release under the payee and account of the verified line it repeats; say which before asking.
-        const orig = p.action === "RELEASE_HOLD" ? lineFor(l.related_line) : null;
-        const to = orig && orig.status === "VERIFIED" && orig.payee ? ` to ${orig.account ? `${orig.account}, payee ` : ""}${orig.payee}` : "";
-        const what = p.action === "PAY" ? `Pay ${money(p.amount_inr)} to ${l.payee || l.description}` : `Release line ${p.line} (${money(p.amount_inr)}) and post it${to}, although it looks like a duplicate of line ${l.related_line}`;
+        // Settling posts a release under the payee and account of the line it repeats, and only when that line was
+        // verified. The server works out which (posts_to); say it before anyone approves.
+        const t = p.posts_to;
+        const to = t ? ` to ${[t.account, t.payee && `payee ${t.payee}`].filter(Boolean).join(", ")}` : "";
+        const what = p.action === "PAY" ? `Pay ${money(p.amount_inr)} to ${l.payee || l.description}`
+          : t ? `Release line ${p.line} (${money(p.amount_inr)}) and post it${to}, although it looks like a duplicate of line ${l.related_line}`
+          : `Release line ${p.line} (${money(p.amount_inr)}), although it looks like a duplicate of line ${l.related_line}. It won’t be posted: line ${l.related_line} has not been verified, so there is no payee or account to post it under`;
         return `<li>
           <div><p><b>Line ${p.line}.</b> ${esc(what)}.</p>
             <p class="small muted">Needs ${plural(p.need, "approval", "different approvers")}${yes.length ? `; approved so far by ${esc(yes.join(", "))}` : ""}.</p></div>
