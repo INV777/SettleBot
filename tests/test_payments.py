@@ -90,7 +90,7 @@ def test_a_released_duplicate_says_where_it_was_posted(env, capsys):
     line posted to the books, and the terminal still read "possible duplicate of line 1" after the release. Each
     report row now says where the line is in the books."""
     cfg, store, runner, provider, key = env
-    dup = store.one("SELECT item_key FROM items WHERE run_id='p1' AND line_no=3")["item_key"]  # ty: ignore[not-subscriptable]
+    dup = store.one("SELECT item_key FROM items WHERE run_id='p1' AND line_no=3")["item_key"]
     rows = {r["line"]: r for r in build_report(store, "p1")["lines"]}
     assert rows[3]["status"] == "HELD_DUPLICATE" and rows[3]["related_line"] == 1
     assert rows[3]["posted_to"] is None                                  # held: not in the books yet
@@ -105,8 +105,8 @@ def test_a_released_duplicate_says_where_it_was_posted(env, capsys):
     assert rows[3]["payee"] is None and rows[3]["account"] is None       # the verdict from checking is unchanged
     assert rows[3]["posted_to"] == {"payee": "VRL Logistics Limited", "account": "5110 Freight and carriage"}
     journal = store.one("SELECT payee, account_code, account_name FROM journal WHERE item_key=?", (dup,))
-    assert rows[3]["posted_to"] == {"payee": journal["payee"],  # ty: ignore[not-subscriptable]
-                                    "account": f"{journal['account_code']} {journal['account_name']}"}  # ty: ignore[not-subscriptable]
+    assert rows[3]["posted_to"] == {"payee": journal["payee"],
+                                    "account": f"{journal['account_code']} {journal['account_name']}"}
 
     print_report(report)
     printed = next(x for x in capsys.readouterr().out.splitlines() if x.lstrip().startswith("3 "))

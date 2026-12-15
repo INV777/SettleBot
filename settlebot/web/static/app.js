@@ -525,7 +525,7 @@ function payeeHtml(l) {
   if (l.payee) return `${esc(l.payee)}${l.account ? `<br><span class="small muted">${esc(l.account)}</span>` : ""}`;
   const p = l.posted_to;
   if (p && (p.payee || p.account)) {
-    const note = [p.account, l.related_line && `same as line ${l.related_line}`].filter(Boolean).join(", ");
+    const note = [p.account, l.related_line && `same as line ${l.related_line}`].filter(Boolean).join(", ");
     return `${p.payee ? `${esc(p.payee)}<br>` : ""}<span class="small muted">${esc(note)}</span>`;
   }
   return `<span class="muted">–</span>`;

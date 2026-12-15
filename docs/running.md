@@ -34,6 +34,8 @@ The list of runs shows where each run's lines ended up (paid, verified, released
 
 On a run's page, each line's stamp says where it ended up in the same way: a payment a person rejected reads "Rejected", an invoice whose vendor a re-check has put on hold reads "Held", and "Pay approved invoices" is offered only for what it would pay or post. The counts at the top of the page are the list's own: how many lines were paid, verified, released, held, had their payment rejected, cannot be verified, are being paid or are still to check.
 
+A duplicate that a person releases is posted under the payee and account of the line it repeats, since it is never looked up itself. The request to release it names them, and once it is posted its row shows them, marked "same as line 2" (or whichever line it repeats). `report.json` has the same in each line's `posted_to`, and the terminal says "released, posted to line 2's payee and account".
+
 Open a line to read why it ended up there. The explanation names each source in plain words ("A Crustdata web search result states …"), and so does "What's missing"; the exact field the quote came from, such as `results[2].snippet`, is under Evidence, with the stored response one click away.
 
 ## What you can give it
