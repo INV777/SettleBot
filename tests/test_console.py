@@ -83,6 +83,10 @@ def test_bank_lines_replay_end_to_end(client):
     assert d["totals"]["posted"] == 3 and d["totals"]["posted_twice"] == 0
     # A person released line 3, so it is posted but never charged.
     assert d["lines"][2]["charge"] is None and d["unit_economics"]["finished_lines"] == 2
+    # It is in the books under line 2's payee and account, and the page gets them to show on its row.
+    aws = {"payee": "Amazon Web Services EMEA SARL", "account": "6420 Cloud hosting"}
+    assert d["lines"][2]["posted_to"] == aws == {"payee": d["lines"][1]["payee"], "account": d["lines"][1]["account"]}
+    assert d["lines"][2]["payee"] is None and d["lines"][3]["posted_to"] is None   # line 4 was never posted
 
 
 def test_invoice_is_paid_once_however_often_you_settle(client):
