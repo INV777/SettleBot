@@ -1,6 +1,7 @@
 """Approvals and exactly-once settlement, against the fake provider (tests only)."""
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 import pytest
@@ -14,6 +15,7 @@ from settlebot.store import Store
 
 ROOT = Path(__file__).resolve().parents[1]
 INVOICES = ROOT / "tests" / "fixtures" / "invoices_sample.json"
+BANK_LINES = ROOT / "tests" / "fixtures" / "pdf_example_bank_lines.json"   # 1, 2 verified; 3 duplicate of 2; 4 unknown
 
 
 @pytest.fixture
@@ -111,6 +113,68 @@ def test_a_released_duplicate_says_where_it_was_posted(env, capsys):
     print_report(report)
     printed = next(x for x in capsys.readouterr().out.splitlines() if x.lstrip().startswith("3 "))
     assert "released, posted to line 1's payee and account" in printed and "possible duplicate" not in printed
+
+
+def test_the_terminal_release_card_says_where_the_release_posts(env, tmp_path):
+    """The terminal's approval card for a release showed "Payee: -", an empty Account and, on an invoice, "Pay to:
+    account ...", though settling posts a release under the payee and account of the line it repeats, only when that
+    line was verified, and never pays it. The card now says which before anyone answers, and settling does just that."""
+    cfg, store, _, provider, _ = env
+    # The invoice sample plus a second copy of line 4 (an unknown vendor, never verified): line 3 repeats line 1, which
+    # is verified, and line 7 repeats line 4.
+    batch = tmp_path / "invoices_plus.json"
+    sample = json.loads(INVOICES.read_text(encoding="utf-8"))
+    batch.write_text(json.dumps([*sample, sample[3]]), encoding="utf-8")
+    runner = Runner(store, cfg, "p2", batch, {"sources": ["fake"], "no_llm": True, "out_dir": str(tmp_path / "o2")})
+    runner.run()
+
+    cards = {}
+
+    def ask(card):  # a person at the terminal: releases both duplicates, refuses the payment
+        action, _, line = card.splitlines()[1].split()[:3]
+        cards[action, int(line)] = card.splitlines()
+        return action == "RELEASE_HOLD", None
+
+    counts = settle_run(runner, provider, ask=ask, approver="asha")
+    assert set(cards) == {("PAY", 1), ("RELEASE_HOLD", 3), ("RELEASE_HOLD", 7)}
+    assert "Pay to     : account XXXXXXXXXX0001, IFSC HDFC0000123" in cards["PAY", 1]       # unchanged
+
+    release = cards["RELEASE_HOLD", 3]
+    assert "Payee      : VRL Logistics Limited (same as line 1)" in release
+    assert "Account    : 5110 Freight and carriage (same as line 1)" in release
+    assert "If released: posted under line 1's payee and account, not paid (settling never pays a duplicate)" in release
+    assert "On invoice : account XXXXXXXXXX0001, IFSC HDFC0000123" in release
+    unpostable = cards["RELEASE_HOLD", 7]
+    assert "Payee      : -" in unpostable and "Account    : -" in unpostable
+    assert ("If released: not posted or paid. Line 4, which this line repeats, has not been verified, so there is no "
+            "payee or account to post it under") in unpostable
+    assert not any(x.startswith("Pay to") for x in release + unpostable)
+
+    # Settling did what the cards said: line 3 is in the books under line 1's payee and account, line 7 nowhere, and
+    # nothing was paid (line 1's payment was refused, and a release never pays).
+    assert counts["released"] == 1 and counts["paid"] == 0 and orders(provider) == 0
+    journal = {r["line_no"]: r for r in store.q("SELECT line_no, payee, account_code, account_name FROM journal"
+                                                 " WHERE run_id='p2'")}
+    assert 7 not in journal
+    assert (f"Payee      : {journal[3]['payee']} (same as line 1)" in release
+            and f"Account    : {journal[3]['account_code']} {journal[3]['account_name']} (same as line 1)" in release)
+    rows = {r["line"]: r for r in build_report(store, "p2")["lines"]}
+    assert rows[3]["posted_to"] == {"payee": "VRL Logistics Limited", "account": "5110 Freight and carriage"}
+    assert rows[7]["posted_to"] is None
+
+
+def test_the_release_card_for_a_bank_line(tmp_path):
+    """A bank line's release card names the payee and account it is posted under, with nothing about paying: a bank
+    line is money that has already gone out."""
+    cfg, store = load_config(ROOT / "config.yaml"), Store(tmp_path / "s.db")
+    Runner(store, cfg, "b1", BANK_LINES, {"replay": True, "no_llm": True, "out_dir": str(tmp_path / "o")}).run()
+    (p,) = [p for p in approvals.pending_actions(store, cfg, "b1") if p["action"] == "RELEASE_HOLD"]
+    assert p["posts_to"] == {"payee": "Amazon Web Services EMEA SARL", "account": "6420 Cloud hosting"}
+    card = approvals.decision_card(p).splitlines()
+    assert card[3:6] == ["Payee      : Amazon Web Services EMEA SARL (same as line 2)",
+                         "Account    : 6420 Cloud hosting (same as line 2)",
+                         "If released: posted under line 2's payee and account"]
+    assert all("paid" not in x for x in card if not x.startswith("Why"))
 
 
 def test_unanswered_prompt_leaves_actions_pending(env):
