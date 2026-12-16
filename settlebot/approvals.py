@@ -40,9 +40,23 @@ def state(store: Store, cfg: dict[str, Any], run_id: str, item_key: str, action:
     return ("APPROVED" if len(distinct) >= need else "PENDING"), rows
 
 
+def release_target(store: Store, run_id: str, item: Any) -> dict[str, Any] | None:
+    """Where settling would post a release of this held duplicate, so a person is told before approving it: under the
+    payee and account of the line it repeats when that line was verified, as runner.settle_run posts it, else nowhere
+    (None). A release is never paid. Reads only; settle_run makes its own check when it posts."""
+    dec = json.loads(item["decision_json"] or "{}")
+    orig = store.one("SELECT decision_json FROM items WHERE run_id=? AND line_no=?", (run_id, dec.get("related_line")))
+    od = json.loads(orig["decision_json"]) if orig and orig["decision_json"] else {}
+    if od.get("status") != "VERIFIED":
+        return None
+    return {"payee": od.get("payee"),
+            "account": " ".join(str(x) for x in (od.get("account_code"), od.get("account_name")) if x) or None}
+
+
 def pending_actions(store: Store, cfg: dict[str, Any], run_id: str) -> list[dict]:
     """Every action waiting for a person: PAY for verified invoices, RELEASE_HOLD for duplicates. An invoice
-    whose vendor a re-check has put on hold gets no PAY action until a person clears the hold."""
+    whose vendor a re-check has put on hold gets no PAY action until a person clears the hold. A release carries
+    `posts_to` (release_target), which the console and the terminal's decision card show before anyone decides."""
     out = []
     for it in store.items(run_id):
         raw = json.loads(it["raw_json"])
@@ -58,8 +72,11 @@ def pending_actions(store: Store, cfg: dict[str, Any], run_id: str) -> list[dict
             continue
         st, rows = state(store, cfg, run_id, it["item_key"], action, amount)
         if st == "PENDING":
-            out.append({"item": it, "raw": raw, "action": action, "amount_inr": amount,
-                        "need": required_approvers(cfg, action, amount), "have": rows})
+            p = {"item": it, "raw": raw, "action": action, "amount_inr": amount,
+                 "need": required_approvers(cfg, action, amount), "have": rows}
+            if action == "RELEASE_HOLD":
+                p["posts_to"] = release_target(store, run_id, it)
+            out.append(p)
     return out
 
 
@@ -70,12 +87,15 @@ def decision_card(p: dict) -> str:
         "=" * 72,
         f"{p['action']}  line {it['line_no']}  INR {p['amount_inr']:,.2f}  ({it['kind']}, {raw.get('date')})",
         f"Descriptor : {raw.get('description')}",
-        f"Payee      : {dec.get('payee') or '-'}",
-        f"Account    : {(dec.get('account_code') or '') + ' ' + (dec.get('account_name') or '')}".rstrip(),
     ]
-    if raw.get("bank_account"):
-        b = raw["bank_account"]
-        lines.append(f"Pay to     : account {mask_account(b.get('account_number'))}, IFSC {b.get('ifsc')}")
+    if p["action"] == "RELEASE_HOLD":
+        lines += _release_lines(p, raw, dec.get("related_line"))
+    else:
+        lines.append(f"Payee      : {dec.get('payee') or '-'}")
+        lines.append(f"Account    : {(dec.get('account_code') or '') + ' ' + (dec.get('account_name') or '')}".rstrip())
+        if raw.get("bank_account"):
+            b = raw["bank_account"]
+            lines.append(f"Pay to     : account {mask_account(b.get('account_number'))}, IFSC {b.get('ifsc')}")
     lines.append(f"Why        : {dec.get('explanation', '')}")
     for c in dec.get("citations", [])[:2]:
         lines.append(f"Source     : {c.get('source_url')}  [{c.get('field') or 'passage'}]  "
@@ -83,3 +103,26 @@ def decision_card(p: dict) -> str:
     lines.append(f"Approvals  : {len([h for h in p['have'] if h['decision'] == 'APPROVE'])} of {p['need']}")
     lines.append("=" * 72)
     return "\n".join(lines)
+
+
+def _release_lines(p: dict, raw: dict, repeats: Any) -> list[str]:
+    """A duplicate has no payee or account of its own (checking stops at the duplicate). Releasing it posts it under
+    those of the line it repeats, only when that line was verified, and never pays it, so the card says which before
+    anyone approves. `posts_to` comes from pending_actions; a card without it fails rather than guess."""
+    to, invoice = p["posts_to"], p["item"]["kind"] == "invoice"
+    if to:
+        out = [f"Payee      : {to['payee'] or '-'} (same as line {repeats})",
+               f"Account    : {to['account'] or '-'} (same as line {repeats})"]
+    else:
+        out = ["Payee      : -", "Account    : -"]
+    if raw.get("bank_account"):  # what the line gives, not where anything goes: a release pays nothing
+        b = raw["bank_account"]
+        out.append(f"{'On invoice' if invoice else 'On line':<11}: account {mask_account(b.get('account_number'))},"
+                   f" IFSC {b.get('ifsc')}")
+    if to:
+        out.append(f"If released: posted under line {repeats}'s payee and account"
+                   + (", not paid (settling never pays a duplicate)" if invoice else ""))
+    else:
+        out.append(f"If released: not posted{' or paid' if invoice else ''}. Line {repeats}, which this line repeats, "
+                   "has not been verified, so there is no payee or account to post it under")
+    return out
