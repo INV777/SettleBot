@@ -424,11 +424,12 @@ def create_app(data_dir: str | Path | None = None, config_path: str | Path | Non
         in_flight = _payments_to_resume(store, cfg, run_id) if idle else []
         recovery = {"can_resume": idle and (run["status"] == "RUNNING" or bool(in_flight)),
                     "cut_off_steps": cut_off, "payments_in_flight": in_flight}
-        targets = _release_targets(items)  # a release says where it would be posted, or that it can't be
+        # A release says where it would be posted, or that it can't be (approvals.release_target, which the terminal's
+        # decision card shows too).
         pending = [{"line": p["item"]["line_no"], "action": p["action"], "amount_inr": p["amount_inr"],
                     "need": p["need"],
                     "have": [{"approver": h["approver"], "decision": h["decision"]} for h in p["have"]]}
-                   | ({"posts_to": targets.get(p["item"]["line_no"])} if p["action"] == "RELEASE_HOLD" else {})
+                   | ({"posts_to": p["posts_to"]} if p["action"] == "RELEASE_HOLD" else {})
                    for p in approvals.pending_actions(store, cfg, run_id)]
         ue = unit_economics(report, cfg)
         retried = store.one("SELECT COALESCE(SUM(attempts - 1), 0) AS n FROM steps WHERE run_id=?", (run_id,))["n"]  # ty: ignore[not-subscriptable]
@@ -601,7 +602,6 @@ def _line_outcomes(store: Store, cfg: dict[str, Any], run_id: str,
     payments = {r["item_key"]: r["status"] for r in store.q("SELECT item_key, status FROM payments WHERE run_id=?",
                                                               (run_id,))}
     posted = {r["item_key"] for r in store.q("SELECT item_key FROM journal WHERE run_id=?", (run_id,))}
-    verdicts = {it["line_no"]: json.loads(it["decision_json"]).get("status") for it in items if it["decision_json"]}
     out: dict[int, tuple[str, str | None]] = {}
     for it in items:
         key, status, wait = it["item_key"], it["status"], None
@@ -628,29 +628,14 @@ def _line_outcomes(store: Store, cfg: dict[str, Any], run_id: str,
             else:
                 outcome = "held"
                 st, _ = approvals.state(store, cfg, run_id, key, "RELEASE_HOLD", amount)
-                # settle_run posts an approved release only when the line it duplicates was verified.
-                original = verdicts.get(json.loads(it["decision_json"] or "{}").get("related_line"))
-                wait = ("decide" if st == "PENDING" else
-                        "post" if st == "APPROVED" and original == "VERIFIED" else None)
+                # settle_run posts an approved release only when the line it duplicates was verified (release_target,
+                # which also says where on the release request and the terminal's card).
+                postable = approvals.release_target(store, run_id, it) is not None
+                wait = ("decide" if st == "PENDING" else "post" if st == "APPROVED" and postable else None)
         else:
             outcome = {"VERIFIED": "verified", "HELD_FRAUD": "held", "CANNOT_VERIFY": "cannot_verify"}.get(
                 status, "to_check")
         out[int(it["line_no"])] = (outcome, wait)
-    return out
-
-
-def _release_targets(items: list[Any]) -> dict[int, dict[str, Any] | None]:
-    """Where settling would post each held duplicate's release, by line number, so the page can say so before anyone
-    approves: under the payee and account of the line it repeats when that line was verified, as runner.settle_run
-    posts it, else nowhere (None). Reads only; nothing is decided here."""
-    decisions = {it["line_no"]: json.loads(it["decision_json"]) for it in items if it["decision_json"]}
-    out: dict[int, dict[str, Any] | None] = {}
-    for it in items:
-        if it["status"] != "HELD_DUPLICATE":
-            continue
-        od = decisions.get(decisions.get(it["line_no"], {}).get("related_line")) or {}
-        account = " ".join(str(x) for x in (od.get("account_code"), od.get("account_name")) if x) or None
-        out[int(it["line_no"])] = {"payee": od.get("payee"), "account": account} if od.get("status") == "VERIFIED" else None
     return out
 
 
