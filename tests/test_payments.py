@@ -137,13 +137,17 @@ def test_the_terminal_release_card_says_where_the_release_posts(env, tmp_path):
 
     counts = settle_run(runner, provider, ask=ask, approver="asha")
     assert set(cards) == {("PAY", 1), ("RELEASE_HOLD", 3), ("RELEASE_HOLD", 7)}
-    assert "Pay to     : account XXXXXXXXXX0001, IFSC HDFC0000123" in cards["PAY", 1]       # unchanged
+    assert cards["PAY", 1][2:6] == ["Descriptor : VRL Logistics",                            # unchanged
+                                    "Payee      : VRL Logistics Limited",
+                                    "Account    : 5110 Freight and carriage",
+                                    "Pay to     : account XXXXXXXXXX0001, IFSC HDFC0000123"]
 
     release = cards["RELEASE_HOLD", 3]
     assert "Payee      : VRL Logistics Limited (same as line 1)" in release
     assert "Account    : 5110 Freight and carriage (same as line 1)" in release
     assert "If released: posted under line 1's payee and account, not paid (settling never pays a duplicate)" in release
-    assert "On invoice : account XXXXXXXXXX0001, IFSC HDFC0000123" in release
+    # The invoice's own bank details are shown as what it gives: a duplicate's are never checked, and nothing is paid.
+    assert "On invoice : account XXXXXXXXXX0001, IFSC HDFC0000123 (not checked: a duplicate is never looked up)" in release
     unpostable = cards["RELEASE_HOLD", 7]
     assert "Payee      : -" in unpostable and "Account    : -" in unpostable
     assert ("If released: not posted or paid. Line 4, which this line repeats, has not been verified, so there is no "

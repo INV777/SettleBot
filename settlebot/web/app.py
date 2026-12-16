@@ -602,7 +602,6 @@ def _line_outcomes(store: Store, cfg: dict[str, Any], run_id: str,
     payments = {r["item_key"]: r["status"] for r in store.q("SELECT item_key, status FROM payments WHERE run_id=?",
                                                               (run_id,))}
     posted = {r["item_key"] for r in store.q("SELECT item_key FROM journal WHERE run_id=?", (run_id,))}
-    verdicts = {it["line_no"]: json.loads(it["decision_json"]).get("status") for it in items if it["decision_json"]}
     out: dict[int, tuple[str, str | None]] = {}
     for it in items:
         key, status, wait = it["item_key"], it["status"], None
@@ -629,10 +628,10 @@ def _line_outcomes(store: Store, cfg: dict[str, Any], run_id: str,
             else:
                 outcome = "held"
                 st, _ = approvals.state(store, cfg, run_id, key, "RELEASE_HOLD", amount)
-                # settle_run posts an approved release only when the line it duplicates was verified.
-                original = verdicts.get(json.loads(it["decision_json"] or "{}").get("related_line"))
-                wait = ("decide" if st == "PENDING" else
-                        "post" if st == "APPROVED" and original == "VERIFIED" else None)
+                # settle_run posts an approved release only when the line it duplicates was verified (release_target,
+                # which also says where on the release request and the terminal's card).
+                postable = approvals.release_target(store, run_id, it) is not None
+                wait = ("decide" if st == "PENDING" else "post" if st == "APPROVED" and postable else None)
         else:
             outcome = {"VERIFIED": "verified", "HELD_FRAUD": "held", "CANNOT_VERIFY": "cannot_verify"}.get(
                 status, "to_check")

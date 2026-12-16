@@ -118,7 +118,7 @@ def _release_lines(p: dict, raw: dict, repeats: Any) -> list[str]:
     if raw.get("bank_account"):  # what the line gives, not where anything goes: a release pays nothing
         b = raw["bank_account"]
         out.append(f"{'On invoice' if invoice else 'On line':<11}: account {mask_account(b.get('account_number'))},"
-                   f" IFSC {b.get('ifsc')}")
+                   f" IFSC {b.get('ifsc')} (not checked: a duplicate is never looked up)")
     if to:
         out.append(f"If released: posted under line {repeats}'s payee and account"
                    + (", not paid (settling never pays a duplicate)" if invoice else ""))

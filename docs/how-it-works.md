@@ -104,7 +104,7 @@ Files from a bank or accounts package are read before step 1 by `settlebot/impor
 
 ## Approvals and privacy
 
-- Nothing irreversible happens without a person. Each pending action shows a **decision card** with the payee, masked bank details, the plain-English reason and the sources. A card for releasing a duplicate shows the payee and account the release would be posted under (those of the line it repeats, and only when that line was verified, as settling posts it) and says that a release is never paid. Decisions are stored with approver, time and reason, and survive restarts.
+- Nothing irreversible happens without a person. Each pending action shows a **decision card** with the payee, masked bank details, the plain-English reason and the sources. A card for releasing a duplicate shows the payee and account the release would be posted under (those of the line it repeats, and only when that line was verified, as settling posts it); on an invoice it says that a release is never paid, and that the invoice's own bank details were not checked. Decisions are stored with approver, time and reason, and survive restarts.
 - Approval rules are in config, for example `{action: PAY, min_amount_inr: 100000, approvers: 2}`. The same person approving twice counts once.
 - A `HELD_FRAUD` line never gets a payment action. The fix is to confirm the change with the vendor through a contact on file, never through the invoice.
 - Uploaded files are read in memory and kept only until the run starts; then only the extracted lines remain. Previews show account and card numbers with only the last 4 digits.
