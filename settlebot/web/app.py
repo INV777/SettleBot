@@ -34,8 +34,9 @@ from ..lookalike import core_name
 from ..normalize import normalize_descriptor
 from ..pii_guard import mask_account
 from ..rechecks import holds_for_item
+from ..ledger import CALL_LABELS
 from ..report import build_report, unit_economics
-from ..runner import STEPS, load_items
+from ..runner import STEP_LABELS, STEPS, load_items
 from ..sources.base import LABELS
 from ..sources.crustdata import DEFAULT_CASSETTE, ReplayClient
 from ..store import Store
@@ -253,6 +254,8 @@ def create_app(data_dir: str | Path | None = None, config_path: str | Path | Non
             "payments": "Razorpay test mode" if (not demo and _can_pay_live()) else "simulated provider",
             "steps": STEPS,
             "source_labels": {name: label for name, (label, _) in LABELS.items()},  # what the page calls each source
+            "step_labels": STEP_LABELS,   # ... each step (the checks, the crash panel, the list of calls)
+            "call_labels": CALL_LABELS,   # ... each call in the list of calls
             "sample_files": [{"name": n, "title": t} for n, t in SAMPLE_FILES.items()],
             "upload_max_mb": (DEMO_MAX_FILE_BYTES if demo else LOCAL_MAX_FILE_BYTES) // 1_000_000,
             "private_hours": DEMO_PRIVATE_TTL_SECONDS // 3600 if demo else None,

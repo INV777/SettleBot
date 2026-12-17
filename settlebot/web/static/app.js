@@ -10,16 +10,18 @@ const inr = new Intl.NumberFormat("en-IN", { minimumFractionDigits: 2, maximumFr
 const money = (n) => (n == null ? "–" : "₹" + inr.format(n));
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
-const STEP_NAMES = { normalize: "Read descriptor", dedupe: "Duplicate check", resolve: "Look up payee", decide: "Decide",
-  bank_check: "Bank details check", post: "Post to books" };
 const MODE_NAMES = { replay: "Recorded responses", fixtures: "Test fixtures", live: "Live" };
 /* Plain names for sources come from the server (/api/info), the same ones a line's explanation uses. */
 const sourceName = (s) => (state.info && state.info.source_labels && state.info.source_labels[s]) || s;
+/* So do the names of steps (the checks, the crash panel, the list of calls) and of the calls the cost ledger records. */
+const stepName = (s) => (state.info && state.info.step_labels && state.info.step_labels[s]) || s;
+const callName = (o) => (state.info && state.info.call_labels && state.info.call_labels[o]) || o;
 const PROVIDER_NAMES = { crustdata: "Crustdata", "crustdata-replay": "Crustdata (replay)", anthropic: "Claude",
   fake: "Test fixture", razorpay: "Razorpay (test mode)" };
 const providerName = (p, step) => (p === "fake" && step === "pay" ? "Simulated payments" : PROVIDER_NAMES[p] || p);
-const opName = (o) => { const t = String(o || "").replace(/_/g, " "); return t.charAt(0).toUpperCase() + t.slice(1); };
-const unitsText = (n, unit) => !n ? "" : unit === "credits" && n === 1 ? "1 credit" : `${n} ${unit || ""}`;
+/* "0.2 credits", "1 credit", "1 call" (the account holder check counts calls), "1,840 tokens". */
+const unitsText = (n, unit) => !n ? "" : n === 1 && unit && unit.endsWith("s") ? `1 ${unit.slice(0, -1)}`
+  : `${n.toLocaleString("en-IN")} ${unit || ""}`.trim();
 
 function fmtDate(d) {
   if (!d) return "";
@@ -532,7 +534,7 @@ function payeeHtml(l) {
 }
 
 function stepsHtml(l) {
-  const label = l.steps.map((s) => `${STEP_NAMES[s.step]}: ${s.status === "DONE" ? "done" : s.status === "STARTED" ? "in progress" : "waiting"}${s.attempts > 1 ? `, redone after a crash` : ""}`).join("; ");
+  const label = l.steps.map((s) => `${stepName(s.step)}: ${s.status === "DONE" ? "done" : s.status === "STARTED" ? "in progress" : "waiting"}${s.attempts > 1 ? `, redone after a crash` : ""}`).join("; ");
   return `<span class="steps" role="img" aria-label="${esc(label)}" title="${esc(label)}">${l.steps.map((s) =>
     `<i class="${s.status === "DONE" ? "done" : s.status === "STARTED" ? "started" : ""} ${s.attempts > 1 ? "redone" : ""}"></i>`).join("")}</span>`;
 }
@@ -611,7 +613,7 @@ function cutOffText(data) {
   const steps = rec.cut_off_steps || [], pays = rec.payments_in_flight || [];
   let out = "";
   if (steps.length) {
-    const which = steps.map((s) => `${(STEP_NAMES[s.step] || s.step).toLowerCase()} on line ${s.line}`).join(", ");
+    const which = steps.map((s) => `${stepName(s.step).toLowerCase()} on line ${s.line}`).join(", ");
     out += `${plural(steps.length, "step was", "steps were")} cut off mid-way (${which}). Resuming redoes ${steps.length === 1 ? "it" : "them"} from saved state; finished steps are not repeated. `;
   } else if (data.status === "RUNNING") {
     out += "It stopped between two steps, so no step was cut off: resuming carries on with the next one. ";
@@ -739,13 +741,25 @@ function renderRun(data) {
         <div><dt>Outsourced AP, per invoice</dt><dd>${ue.benchmark_inr_per_line ? money(ue.benchmark_inr_per_line) : "–"}</dd></div>
         <div><dt>Margin${ue.replay ? " at live cost" : ""}</dt><dd>${ue.margin_pct == null ? "–" : ue.margin_pct + "%"}</dd></div>
       </dl>
-      <p class="small muted">We charge only for lines finished without a person, once each: ${plural(ue.finished_lines, "line", "lines")} of ${ue.lines} so far${ue.not_charged_yet ? `, and ${plural(ue.not_charged_yet, "line isn’t", "lines aren’t")} finished yet (an invoice is charged once it is paid)` : ""}.${ue.test_charges ? ` ${ue.test_charges === ue.finished_lines ? "All of them are" : `${ue.test_charges} of them are`} test charges, from recorded or fixture data or a simulated payment, and are never invoiced.` : ""} Benchmark: <a href="${esc(ue.benchmark_source_url)}">Pazy’s guide to AP outsourcing in India</a>, low end of ₹50–80 per invoice.</p>` : ""}
+      <p class="small muted">We charge only for lines finished without a person, once each: ${plural(ue.finished_lines, "line", "lines")} of ${ue.lines} so far${ue.not_charged_yet ? `, and ${plural(ue.not_charged_yet, "line isn’t", "lines aren’t")} finished yet (an invoice is charged once it is paid)` : ""}.${testChargesText(ue)} Benchmark: <a href="${esc(ue.benchmark_source_url)}">Pazy’s guide to AP outsourcing in India</a>, low end of ₹50–80 per invoice.</p>` : ""}
       <div id="calls"><p class="muted small">Open this section to load every call this run made.</p></div>
     </details>`;
 
   const costs = $("#costs");
   if (state.costsOpen) { costs.open = true; loadCalls(); }
   costs.addEventListener("toggle", () => { state.costsOpen = costs.open; if (costs.open) loadCalls(); });
+}
+
+/* Which of the charges above are test charges, in words that agree with the count: "That charge is a test charge"
+   for one, not "All of them are". */
+function testChargesText(ue) {
+  const n = ue.test_charges, of = ue.finished_lines;
+  if (!n) return "";
+  const why = "from recorded or fixture data or a simulated payment";
+  if (n >= of) return n === 1 ? ` That charge is a test charge, ${why}, and is never invoiced.`
+    : ` ${n === 2 ? "Both" : `All ${n}`} charges are test charges, ${why}, and are never invoiced.`;
+  return n === 1 ? ` 1 of the ${of} charges is a test charge, ${why}, and is never invoiced.`
+    : ` ${n} of the ${of} charges are test charges, ${why}, and are never invoiced.`;
 }
 
 async function loadCalls() {
@@ -756,8 +770,8 @@ async function loadCalls() {
     box.innerHTML = rows.length ? `<div style="overflow-x:auto"><table class="calls">
       <thead><tr><th scope="col">Line</th><th scope="col">Step</th><th scope="col">Provider</th><th scope="col">Call</th>
         <th scope="col" class="num">Units</th><th scope="col" class="num">Cost</th><th scope="col">Result</th></tr></thead>
-      <tbody>${rows.map((r) => `<tr><td>${r.line ?? "–"}</td><td>${esc(r.step || "")}${r.attempt > 1 ? ` (try ${r.attempt})` : ""}</td>
-        <td>${esc(providerName(r.provider, r.step))}</td><td>${esc(opName(r.op))}</td>
+      <tbody>${rows.map((r) => `<tr><td>${r.line ?? "–"}</td><td>${esc(r.step ? stepName(r.step) : "")}${r.attempt > 1 ? ` (try ${r.attempt})` : ""}</td>
+        <td>${esc(providerName(r.provider, r.step))}</td><td>${esc(callName(r.op))}</td>
         <td class="num">${esc(unitsText(r.units, r.unit_type))}</td><td class="num">${money(r.cost_inr)}</td>
         <td>${r.cache_hit ? "reused, not paid again" : r.ok ? "ok" : esc(r.detail || "failed")}</td></tr>`).join("")}</tbody></table></div>`
       : `<p class="muted small">No calls yet.</p>`;
