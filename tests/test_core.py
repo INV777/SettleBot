@@ -229,7 +229,7 @@ def test_every_step_and_call_has_a_plain_name():
 
     code = "\n".join(p.read_text(encoding="utf-8") for p in (ROOT / "settlebot").rglob("*.py"))
     steps = set(re.findall(r'\bstep="(\w+)"', code)) | set(STEPS)
-    calls = set(re.findall(r'\bop="(\w+)"', code)) | {EXTRACT_TOOL["name"], ACCOUNT_TOOL["name"]}  # Claude: op=tool name
+    calls = set(re.findall(r'\bop="(\w+)"', code)) | {str(EXTRACT_TOOL["name"]), str(ACCOUNT_TOOL["name"])}  # Claude: op=tool name
     assert steps >= {"resolve", "decide", "bank_check", "pay", "recheck"}           # the search finds what it should
     assert calls >= {"company_identify", "web_search_live", "lookup", "create_order", "adopt_existing_order"}
     assert steps <= set(STEP_LABELS), f"no plain name for step {sorted(steps - set(STEP_LABELS))}"

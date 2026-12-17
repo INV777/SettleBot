@@ -38,6 +38,8 @@ A duplicate that a person releases is never looked up itself: it is posted under
 
 Open a line to read why it ended up there. The explanation names each source in plain words ("A Crustdata web search result states …"), and so does "What's missing"; the exact field the quote came from, such as `results[2].snippet`, is under Evidence, with the stored response one click away.
 
+Under "What this run cost", the list of every call the run made names each step and call in plain words ("Look up payee", "Web search", "Place the order"), the same step names as the checks column. `cost_ledger.jsonl` and the console's API keep the internal names (`resolve`, `web_search_live`, `create_order`).
+
 ## What you can give it
 
 **Any bank or accounts export, as it comes.** The console (and `settlebot/importer.py`) reads a bank statement or a list of bills straight from the bank or the accounts software: `.xlsx`, old `.xls`, the HTML pages some banks save as `.xls`, and CSV or text with any delimiter or encoding. Everything is offline rules, with no network and no AI, so reading a file costs nothing.
