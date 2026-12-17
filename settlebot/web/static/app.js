@@ -15,13 +15,17 @@ const MODE_NAMES = { replay: "Recorded responses", fixtures: "Test fixtures", li
 const sourceName = (s) => (state.info && state.info.source_labels && state.info.source_labels[s]) || s;
 /* So do the names of steps (the checks, the crash panel, the list of calls) and of the calls the cost ledger records. */
 const stepName = (s) => (state.info && state.info.step_labels && state.info.step_labels[s]) || s;
-const callName = (o) => (state.info && state.info.call_labels && state.info.call_labels[o]) || o;
+const callName = (o) => (state.info && state.info.call_labels && state.info.call_labels[o])
+  || String(o || "").replace(/_/g, " ").replace(/^./, (c) => c.toUpperCase());  // a call with no name yet (a test fails)
 const PROVIDER_NAMES = { crustdata: "Crustdata", "crustdata-replay": "Crustdata (replay)", anthropic: "Claude",
   fake: "Test fixture", razorpay: "Razorpay (test mode)" };
 const providerName = (p, step) => (p === "fake" && step === "pay" ? "Simulated payments" : PROVIDER_NAMES[p] || p);
 /* "0.2 credits", "1 credit", "1 call" (the account holder check counts calls), "1,840 tokens". */
-const unitsText = (n, unit) => !n ? "" : n === 1 && unit && unit.endsWith("s") ? `1 ${unit.slice(0, -1)}`
-  : `${n.toLocaleString("en-IN")} ${unit || ""}`.trim();
+const unitsText = (n, unit) => {
+  if (!n) return "";
+  const shown = n.toLocaleString("en-IN", { maximumFractionDigits: 4 });  // singular by what is shown, not the raw number
+  return shown === "1" && unit && unit.endsWith("s") ? `1 ${unit.slice(0, -1)}` : `${shown} ${unit || ""}`.trim();
+};
 
 function fmtDate(d) {
   if (!d) return "";

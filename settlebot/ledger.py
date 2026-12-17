@@ -15,8 +15,8 @@ CALL_LABELS = {
     "lookup": "Company record",                                   # the test fixtures' company records
     "account_name": "Account holder name",                        # the bank account holder check
     "vendor_status": "Vendor status",                             # vendor re-checks
-    "record_payee": "Legal name from the search results",         # Claude
-    "choose_account": "Account from the chart of accounts",       # Claude
+    "record_payee": "Find the legal name in the search results",  # Claude proposes it (or none); the code checks it
+    "choose_account": "Choose an account from the chart of accounts",  # Claude proposes it; the code checks it
     "find_by_receipt": "Look for an order already placed",        # payments: asked first, so nothing is paid twice
     "create_order": "Place the order",
     "adopt_existing_order": "Adopt the order already placed",

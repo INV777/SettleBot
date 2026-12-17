@@ -223,13 +223,17 @@ def test_every_step_and_call_has_a_plain_name():
     """The console's list of calls showed the ledger's internal names ("resolve", "pay", "Web search live" next to
     "Crustdata (replay)"). Every step and call the code records now has a plain name, which the page reads from
     /api/info, so a new call can't appear under its internal name."""
+    from settlebot import llm
     from settlebot.ledger import CALL_LABELS
-    from settlebot.llm import ACCOUNT_TOOL, EXTRACT_TOOL
     from settlebot.runner import STEP_LABELS, STEPS
 
     code = "\n".join(p.read_text(encoding="utf-8") for p in (ROOT / "settlebot").rglob("*.py"))
-    steps = set(re.findall(r'\bstep="(\w+)"', code)) | set(STEPS)
-    calls = set(re.findall(r'\bop="(\w+)"', code)) | {str(EXTRACT_TOOL["name"]), str(ACCOUNT_TOOL["name"])}  # Claude: op=tool name
+    steps = set(re.findall(r"""\bstep\s*=\s*["'](\w+)["']""", code)) | set(STEPS)
+    calls = set(re.findall(r"""\bop\s*=\s*["'](\w+)["']""", code))
+    # A Claude call is recorded under its tool's name (op=tool["name"]): every tool passed to call_tool.
+    tools = {str(getattr(llm, t)["name"]) for t in re.findall(r"\.call_tool\(\s*(\w+)", code)}
+    assert tools >= {"record_payee", "choose_account"}
+    calls |= tools
     assert steps >= {"resolve", "decide", "bank_check", "pay", "recheck"}           # the search finds what it should
     assert calls >= {"company_identify", "web_search_live", "lookup", "create_order", "adopt_existing_order"}
     assert steps <= set(STEP_LABELS), f"no plain name for step {sorted(steps - set(STEP_LABELS))}"
