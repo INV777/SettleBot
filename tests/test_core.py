@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 
 import pytest
@@ -216,6 +217,30 @@ def test_every_source_has_a_plain_name():
     assert names <= set(LABELS), f"no plain name for {sorted(names - set(LABELS))}"
     for name, (label, record) in LABELS.items():
         assert label != name and record.startswith(("a ", "an ", "Claude"))
+
+
+def test_every_step_and_call_has_a_plain_name():
+    """The console's list of calls showed the ledger's internal names ("resolve", "pay", "Web search live" next to
+    "Crustdata (replay)"). Every step and call the code records now has a plain name, which the page reads from
+    /api/info, so a new call can't appear under its internal name."""
+    from settlebot import llm
+    from settlebot.ledger import CALL_LABELS
+    from settlebot.runner import STEP_LABELS, STEPS
+
+    code = "\n".join(p.read_text(encoding="utf-8") for p in (ROOT / "settlebot").rglob("*.py"))
+    steps = set(re.findall(r"""\bstep\s*=\s*["'](\w+)["']""", code)) | set(STEPS)
+    calls = set(re.findall(r"""\bop\s*=\s*["'](\w+)["']""", code))
+    # A Claude call is recorded under its tool's name (op=tool["name"]): every tool passed to call_tool.
+    tools = {str(getattr(llm, t)["name"]) for t in re.findall(r"\.call_tool\(\s*(\w+)", code)}
+    assert tools >= {"record_payee", "choose_account"}
+    calls |= tools
+    assert steps >= {"resolve", "decide", "bank_check", "pay", "recheck"}           # the search finds what it should
+    assert calls >= {"company_identify", "web_search_live", "lookup", "create_order", "adopt_existing_order"}
+    assert steps <= set(STEP_LABELS), f"no plain name for step {sorted(steps - set(STEP_LABELS))}"
+    assert calls <= set(CALL_LABELS), f"no plain name for call {sorted(calls - set(CALL_LABELS))}"
+    for name, label in {**STEP_LABELS, **CALL_LABELS}.items():
+        assert label[0].isupper() and "_" not in label, (name, label)
+    assert "live" not in CALL_LABELS["web_search_live"].lower()   # it sat next to "Crustdata (replay)"
 
 
 def test_quoted_passage_is_cut_at_a_word_and_says_so():

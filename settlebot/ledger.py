@@ -6,6 +6,22 @@ from typing import Any
 
 from .store import Store
 
+# What the console's list of calls ("What this run cost") says for each call the ledger records, instead of its internal
+# name ("web_search_live", "find_by_receipt"). cost_ledger.jsonl and the API keep the internal names. A test checks that
+# every call the code records has a name here.
+CALL_LABELS = {
+    "company_identify": "Company identify",                       # Crustdata /company/identify
+    "web_search_live": "Web search",                              # Crustdata /web/search/live
+    "lookup": "Company record",                                   # the test fixtures' company records
+    "account_name": "Account holder name",                        # the bank account holder check
+    "vendor_status": "Vendor status",                             # vendor re-checks
+    "record_payee": "Find the legal name in the search results",  # Claude proposes it (or none); the code checks it
+    "choose_account": "Choose an account from the chart of accounts",  # Claude proposes it; the code checks it
+    "find_by_receipt": "Look for an order already placed",        # payments: asked first, so nothing is paid twice
+    "create_order": "Place the order",
+    "adopt_existing_order": "Adopt the order already placed",
+}
+
 
 class LimitReached(Exception):
     """Raised before a call that would run past the run's cost or time limit."""

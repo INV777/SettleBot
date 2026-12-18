@@ -23,6 +23,13 @@ from .store import Store, now_iso
 from .vendors import check_invoice, load_vendor_master
 
 STEPS = ["normalize", "dedupe", "resolve", "decide", "bank_check", "post"]
+# What people read for each step: the console's checks column, its crash panel and its list of calls. Paying ("pay")
+# and vendor re-checks ("recheck") are not checking steps, but the cost ledger records their calls too. A test checks
+# that every step the code records has a name here; cost_ledger.jsonl and the API keep the internal names.
+STEP_LABELS = {
+    "normalize": "Read descriptor", "dedupe": "Duplicate check", "resolve": "Look up payee", "decide": "Decide",
+    "bank_check": "Bank details check", "post": "Post to books", "pay": "Pay", "recheck": "Vendor re-check",
+}
 
 
 class RunError(Exception):

@@ -72,6 +72,10 @@ def test_bank_lines_replay_end_to_end(client):
 
     calls = client.get(f"/api/runs/{run}/ledger").json()
     assert calls and {c["provider"] for c in calls} == {"crustdata-replay"}
+    # The list of calls names each step and call in plain words (from /api/info), not "resolve" / "web_search_live".
+    info = client.get("/api/info").json()
+    assert Counter((info["step_labels"][c["step"]], info["call_labels"][c["op"]]) for c in calls) == {
+        ("Look up payee", "Company identify"): 3, ("Look up payee", "Web search"): 3}
 
     # Release the duplicate: it is posted once, by a settle worker. Before anyone approves, the page is told where:
     # under the payee and account of line 2, which it repeats.
@@ -115,6 +119,11 @@ def test_invoice_is_paid_once_however_often_you_settle(client):
     assert d["lines"][0]["payment"]["status"] == "CREATED" and d["totals"]["paid_twice"] == 0
     orders = sqlite3.connect(client.data_dir / "fake_provider.db").execute("SELECT COUNT(*) FROM orders").fetchone()[0]
     assert orders == 1
+    # The list of calls says what paying did, in plain words: asked the provider first, then placed one order.
+    info = client.get("/api/info").json()
+    paying = [(info["step_labels"][c["step"]], info["call_labels"][c["op"]], c["provider"])
+              for c in client.get(f"/api/runs/{run}/ledger").json() if c["step"] == "pay"]
+    assert paying == [("Pay", "Look for an order already placed", "fake"), ("Pay", "Place the order", "fake")]
     # Charged once, when it was paid, however often the settle worker ran.
     assert d["lines"][0]["charge"]["outcome"] == "paid" and d["unit_economics"]["finished_lines"] == 1
     db = sqlite3.connect(client.data_dir / "console.db", isolation_level=None)
@@ -227,6 +236,9 @@ def test_payment_cut_off_by_a_crash_can_be_resumed_and_is_paid_once(client, tmp_
     assert d["lines"][0]["payment"]["status"] == "CREATED"
     assert d["totals"]["orders_adopted_after_crash"] == 1 and d["totals"]["paid_twice"] == 0
     assert provider_orders() == 1                # found at the provider and adopted, never placed again
+    info = client.get("/api/info").json()        # ... which the list of calls says in plain words
+    paying = [info["call_labels"][c["op"]] for c in client.get(f"/api/runs/{run}/ledger").json() if c["step"] == "pay"]
+    assert paying[-2:] == ["Look for an order already placed", "Adopt the order already placed"]
     assert d["lines"][0]["charge"]["outcome"] == "paid" and d["unit_economics"]["finished_lines"] == 1
     listed = next(r for r in client.get("/api/runs").json() if r["run_id"] == run)
     assert listed["payments_in_flight"] == []
