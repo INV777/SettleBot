@@ -21,7 +21,15 @@ from pathlib import Path
 from settlebot import approvals, billing, rechecks
 from settlebot.config import load_config, load_dotenv
 from settlebot.payments import PaymentError, build_provider
-from settlebot.report import build_report, print_report, print_unit_economics, unit_economics, write_report
+from settlebot.report import (
+    build_report,
+    line_outcomes,
+    print_report,
+    print_unit_economics,
+    settlement_text,
+    unit_economics,
+    write_report,
+)
 from settlebot.runner import RunError, Runner, settle_run
 from settlebot.store import Store
 
@@ -138,7 +146,7 @@ def main(argv: list[str] | None = None) -> int:
                 counts = settle_run(runner, provider, ask=ask, approver=approver)
             finally:
                 billing.meter(store, cfg, args.run_id)  # charge what was paid, even if settling stopped half-way
-            print(f"settlement: {counts}")
+            print(settlement_text(counts))
             if counts["waiting"]:
                 print(f"waiting for approval: python main.py approve --run-id {args.run_id}")
             if counts["held"]:
@@ -174,7 +182,7 @@ def main(argv: list[str] | None = None) -> int:
     report["unit_economics"] = unit_economics(report, cfg)
     path = write_report(report, args.out)
     charges = billing.export_jsonl(store, args.run_id, Path(args.out) / args.run_id / "charges.jsonl")
-    print_report(report)
+    print_report(report, line_outcomes(store, cfg, args.run_id, store.items(args.run_id)))
     print_unit_economics(report["unit_economics"])
     print(f"report: {path}")
     print(f"charges: {charges}")

@@ -35,7 +35,7 @@ from ..lookalike import core_name
 from ..normalize import normalize_descriptor
 from ..pii_guard import mask_account
 from ..rechecks import holds_for_item
-from ..report import build_report, unit_economics
+from ..report import build_report, line_outcomes, unit_economics
 from ..runner import STEP_LABELS, STEPS, load_items
 from ..sources.base import LABELS
 from ..sources.crustdata import DEFAULT_CASSETTE, ReplayClient
@@ -406,7 +406,7 @@ def create_app(data_dir: str | Path | None = None, config_path: str | Path | Non
         raws = {it["line_no"]: json.loads(it["raw_json"]) for it in items}
         # Where each line ended up and what it waits for, as the list of runs counts them. The page stamps each line and
         # lists "ready" items from these, rather than working them out again from the approvals.
-        outcomes = _line_outcomes(store, cfg, run_id, items)
+        outcomes = line_outcomes(store, cfg, run_id, items)
         lines = []
         for row in report["lines"]:
             raw = raws[row["line"]]
@@ -569,15 +569,15 @@ def _payments_to_resume(store: Store, cfg: dict[str, Any], run_id: str) -> list[
 def _run_outcomes(store: Store, cfg: dict[str, Any], run_id: str, items: list[Any],
                   idle: bool) -> tuple[dict[str, int], dict[str, int]]:
     """For the list of runs: how many lines ended up where, and what in the run is waiting for a person, counted from
-    _line_outcomes. Pay and post count only while no worker is running for the run: with one running, they are being
-    settled or have to wait."""
-    return _count_outcomes(_line_outcomes(store, cfg, run_id, items), idle)
+    report.line_outcomes. Pay and post count only while no worker is running for the run: with one running, they are
+    being settled or have to wait."""
+    return _count_outcomes(line_outcomes(store, cfg, run_id, items), idle)
 
 
 def _count_outcomes(lines: dict[int, tuple[str, str | None]],
                     idle: bool) -> tuple[dict[str, int], dict[str, int]]:
-    """Counts _line_outcomes' answers. The list of runs and the counts at the top of a run's page both come from here,
-    so the two always say the same."""
+    """Counts report.line_outcomes' answers. The list of runs and the counts at the top of a run's page both come from
+    here, so the two always say the same."""
     outcomes: dict[str, int] = {}
     waiting: dict[str, int] = {}
     for outcome, wait in lines.values():
@@ -585,61 +585,6 @@ def _count_outcomes(lines: dict[int, tuple[str, str | None]],
         if wait == "decide" or (wait and idle):
             waiting[wait] = waiting.get(wait, 0) + 1
     return outcomes, waiting
-
-
-def _line_outcomes(store: Store, cfg: dict[str, Any], run_id: str,
-                   items: list[Any]) -> dict[int, tuple[str, str | None]]:
-    """Where each line ended up, and what it is waiting for, by line number. The list of runs counts these, and the run
-    page shows them on each line, so the two always agree.
-
-    Outcomes, one per line: paid, verified, released, held, payment_rejected, cannot_verify, paying and to_check. They
-    follow what settle_run does with each line: "paid" is an order the provider has; a duplicate is "released" once a
-    person's release was posted; an invoice whose payment a person rejected is "payment_rejected", hold or no hold; and
-    any other invoice whose vendor a re-check has put on hold is held until a person clears the hold, since no payment
-    is sent or finished for it until then.
-    Waiting, as in the run page's "Waiting for you": decide (a payment or a release that still needs approvals), pay (an
-    approved invoice that "Pay approved invoices" would pay) and post (an approved release it would post), else None.
-    An approved item that settle_run would not pay or post (a payment someone also rejected, a held vendor's invoice,
-    for which nothing new is sent, or a release of a line that duplicates one that was not verified) waits for nothing.
-    Reads only; nothing is decided here."""
-    payments = {r["item_key"]: r["status"] for r in store.q("SELECT item_key, status FROM payments WHERE run_id=?",
-                                                              (run_id,))}
-    posted = {r["item_key"] for r in store.q("SELECT item_key FROM journal WHERE run_id=?", (run_id,))}
-    out: dict[int, tuple[str, str | None]] = {}
-    for it in items:
-        key, status, wait = it["item_key"], it["status"], None
-        raw = json.loads(it["raw_json"])
-        amount = float(raw.get("amount_inr", raw.get("amount", 0)))
-        if payments.get(key) == "CREATED":
-            outcome = "paid"
-        elif it["kind"] == "invoice" and status == "VERIFIED":
-            st, _ = approvals.state(store, cfg, run_id, key, "PAY", amount)
-            if st == "REJECTED" and key not in payments:
-                # A person refused to pay it, so it is never paid, whatever a re-check finds; settle_run counts it as
-                # rejected, not held. (A payment is only ever started once approved.)
-                outcome = "payment_rejected"
-            elif holds_for_item(store, it):
-                outcome = "held"
-            elif payments.get(key) == "IN_FLIGHT":
-                outcome = "paying"
-            else:
-                outcome = "verified"
-                wait = "decide" if st == "PENDING" else "pay" if st == "APPROVED" else None
-        elif status == "HELD_DUPLICATE":
-            if key in posted:
-                outcome = "released"
-            else:
-                outcome = "held"
-                st, _ = approvals.state(store, cfg, run_id, key, "RELEASE_HOLD", amount)
-                # settle_run posts an approved release only when the line it duplicates was verified (release_target,
-                # which also says where on the release request and the terminal's card).
-                postable = approvals.release_target(store, run_id, it) is not None
-                wait = ("decide" if st == "PENDING" else "post" if st == "APPROVED" and postable else None)
-        else:
-            outcome = {"VERIFIED": "verified", "HELD_FRAUD": "held", "CANNOT_VERIFY": "cannot_verify"}.get(
-                status, "to_check")
-        out[int(it["line_no"])] = (outcome, wait)
-    return out
 
 
 def _mask_long_numbers(text: str | None) -> str | None:

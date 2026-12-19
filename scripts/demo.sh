@@ -49,7 +49,7 @@ python main.py run "$INV" --run-id "$RUN-inv" "${EXTRA[@]}"
 
 hr "4. Approve line 1 (person) and pay exactly once in test mode"
 python main.py approve --run-id "$RUN-inv" --line 1 --action PAY --yes --approver "${APPROVER:-finance-controller}"
-python main.py run "$INV" --run-id "$RUN-inv" "${EXTRA[@]}" --pay "${PAY[@]}" </dev/null | grep -E "settlement|^  1 |payment error"
+python main.py run "$INV" --run-id "$RUN-inv" "${EXTRA[@]}" --pay "${PAY[@]}" </dev/null | grep -E "^Settled:|^  1 |payment error"
 echo "-- paying again changes nothing:"
 python main.py run "$INV" --run-id "$RUN-inv" "${EXTRA[@]}" --pay "${PAY[@]}" </dev/null >/dev/null
 python - "$RUN-inv" <<'EOF2'

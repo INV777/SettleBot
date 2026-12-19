@@ -5,9 +5,13 @@ import json
 from pathlib import Path
 from typing import Any
 
-from . import billing
+from . import approvals, billing
 from .rechecks import holds_for_item
 from .store import Store
+
+# The width of the terminal report's last column. Its text is cut to fit; what happened to a line since it was checked
+# (_since_checking) follows it, whole.
+WHAT_WIDTH = 60
 
 
 def _posted_to(entry: dict[str, Any] | None) -> dict[str, Any] | None:
@@ -80,6 +84,61 @@ def build_report(store: Store, run_id: str) -> dict[str, Any]:
     }
 
 
+def line_outcomes(store: Store, cfg: dict[str, Any], run_id: str,
+                  items: list[Any]) -> dict[int, tuple[str, str | None]]:
+    """Where each line ended up, and what it is waiting for, by line number. The console's list of runs counts these,
+    its run page stamps them on each line, and the terminal report tags its lines with them, so all three agree.
+
+    Outcomes, one per line: paid, verified, released, held, payment_rejected, cannot_verify, paying and to_check. They
+    follow what settle_run does with each line: "paid" is an order the provider has; a duplicate is "released" once a
+    person's release was posted; an invoice whose payment a person rejected is "payment_rejected", hold or no hold; and
+    any other invoice whose vendor a re-check has put on hold is held until a person clears the hold, since no payment
+    is sent or finished for it until then.
+    Waiting, as in the run page's "Waiting for you": decide (a payment or a release that still needs approvals), pay (an
+    approved invoice that "Pay approved invoices" would pay) and post (an approved release it would post), else None.
+    An approved item that settle_run would not pay or post (a payment someone also rejected, a held vendor's invoice,
+    for which nothing new is sent, or a release of a line that duplicates one that was not verified) waits for nothing.
+    Reads only; nothing is decided here."""
+    payments = {r["item_key"]: r["status"] for r in store.q("SELECT item_key, status FROM payments WHERE run_id=?",
+                                                              (run_id,))}
+    posted = {r["item_key"] for r in store.q("SELECT item_key FROM journal WHERE run_id=?", (run_id,))}
+    out: dict[int, tuple[str, str | None]] = {}
+    for it in items:
+        key, status, wait = it["item_key"], it["status"], None
+        raw = json.loads(it["raw_json"])
+        amount = float(raw.get("amount_inr", raw.get("amount", 0)))
+        if payments.get(key) == "CREATED":
+            outcome = "paid"
+        elif it["kind"] == "invoice" and status == "VERIFIED":
+            st, _ = approvals.state(store, cfg, run_id, key, "PAY", amount)
+            if st == "REJECTED" and key not in payments:
+                # A person refused to pay it, so it is never paid, whatever a re-check finds; settle_run counts it as
+                # rejected, not held. (A payment is only ever started once approved.)
+                outcome = "payment_rejected"
+            elif holds_for_item(store, it):
+                outcome = "held"
+            elif payments.get(key) == "IN_FLIGHT":
+                outcome = "paying"
+            else:
+                outcome = "verified"
+                wait = "decide" if st == "PENDING" else "pay" if st == "APPROVED" else None
+        elif status == "HELD_DUPLICATE":
+            if key in posted:
+                outcome = "released"
+            else:
+                outcome = "held"
+                st, _ = approvals.state(store, cfg, run_id, key, "RELEASE_HOLD", amount)
+                # settle_run posts an approved release only when the line it duplicates was verified (release_target,
+                # which also says where on the release request and the terminal's card).
+                postable = approvals.release_target(store, run_id, it) is not None
+                wait = ("decide" if st == "PENDING" else "post" if st == "APPROVED" and postable else None)
+        else:
+            outcome = {"VERIFIED": "verified", "HELD_FRAUD": "held", "CANNOT_VERIFY": "cannot_verify"}.get(
+                status, "to_check")
+        out[int(it["line_no"])] = (outcome, wait)
+    return out
+
+
 def unit_economics(report: dict[str, Any], cfg: dict[str, Any]) -> dict[str, Any]:
     f = cfg.get("finance", {})
     n = len(report["lines"])
@@ -107,6 +166,34 @@ def unit_economics(report: dict[str, Any], cfg: dict[str, Any]) -> dict[str, Any
     }
 
 
+def _count(n: int, one: str, many: str) -> str:
+    return f"{n} {one if n == 1 else many}"
+
+
+def about_test_charges(n: int, of: int) -> str:
+    """Which of a run's charges are test charges, in words that agree with the count, as the console's cost section has
+    it (testChargesText in app.js): "That charge is a test charge" for one, not "Test charges: 1 of the 1"."""
+    if n >= of:
+        return "That charge is a test charge" if n == 1 else (
+            f"{'Both' if n == 2 else f'All {n}'} charges are test charges")
+    return f"1 of the {of} charges is a test charge" if n == 1 else f"{n} of the {of} charges are test charges"
+
+
+def settlement_text(counts: dict[str, int]) -> str:
+    """What settle_run did, in words, for the line `run --pay` prints before the report (it printed the counts as a
+    Python dict). Each count is of lines as they stand after settling: an invoice paid in an earlier pass still counts
+    as paid, since paying again changes nothing."""
+    parts = [text for key, text in (
+        ("paid", _count(counts.get("paid", 0), "invoice paid", "invoices paid")),
+        ("released", _count(counts.get("released", 0), "duplicate released and posted",
+                            "duplicates released and posted")),
+        ("waiting", f"{counts.get('waiting', 0)} waiting for approval"),
+        ("rejected", f"{counts.get('rejected', 0)} rejected"),
+        ("held", f"{counts.get('held', 0)} not paid (vendor on hold after a re-check)"),
+    ) if counts.get(key)]
+    return f"Settled: {', '.join(parts)}." if parts else "Settled: nothing to pay or post."
+
+
 def print_unit_economics(ue: dict[str, Any]) -> None:
     m = f"{ue['margin_pct']}%" if ue["margin_pct"] is not None else "n/a"
     if ue.get("replay"):
@@ -123,8 +210,8 @@ def print_unit_economics(ue: dict[str, Any]) -> None:
     if later:
         print("Not charged: " + "; ".join(later))
     if ue.get("test_charges"):
-        print(f"Test charges: {ue['test_charges']} of the {ue['finished_lines']} (recorded or fixture data, or a "
-              "simulated payment); counted in revenue above, never invoiced")
+        print(f"{about_test_charges(ue['test_charges'], ue['finished_lines'])} (recorded or fixture data, or a "
+              "simulated payment): counted in revenue above, never invoiced")
     if ue["benchmark_inr_per_line"] and ue["benchmark_source_url"]:
         print(f"Outsourced benchmark: INR {ue['benchmark_inr_per_line']}/line ({ue['benchmark_source_url']})")
     else:
@@ -141,7 +228,30 @@ def write_report(report: dict[str, Any], out_dir: str | Path) -> Path:
     return path
 
 
-def print_report(report: dict[str, Any]) -> None:
+def _since_checking(r: dict[str, Any], outcome: str) -> str:
+    """What happened to a line since it was checked, where its Status (the verdict from checking, as in report.json)
+    no longer tells the whole story: a verified invoice may have been paid, refused by a person, held by a vendor
+    re-check or cut off mid-payment, and each still reads VERIFIED. The outcome is line_outcomes', which the console
+    stamps on the line, so the terminal and the console say the same."""
+    if outcome == "paid":
+        order = (r.get("payment") or {}).get("provider_id")
+        return f"[paid {order}]" if order else "[paid]"
+    if outcome == "payment_rejected":
+        by = [a["approver"] for a in r["approvals"] if a["action"] == "PAY" and a["decision"] == "REJECT"]
+        return f"[payment rejected by {', '.join(by)}]" if by else "[payment rejected]"
+    if outcome == "held" and r.get("vendor_hold"):
+        return "[payment held: vendor re-check]"
+    if outcome == "paying":
+        return "[payment started, not confirmed yet]"
+    return ""
+
+
+def _cut(text: str, width: int) -> str:
+    return text if len(text) <= width else text[:width - 3].rstrip() + "..."
+
+
+def print_report(report: dict[str, Any], outcomes: dict[int, tuple[str, str | None]]) -> None:
+    """The audit report as a table, for the terminal. `outcomes` are line_outcomes' answers for the same run."""
     print(f"\nRun {report['run_id']}  status={report['status']}  "
           f"cost=INR {report['total_cost_inr']:.2f}  ({report['cost_per_line_inr']:.2f}/line)  "
           f"time={report['elapsed_seconds']:.1f}s  calls={report['ledger_calls']} (cache hits {report['cache_hits']})")
@@ -157,10 +267,12 @@ def print_report(report: dict[str, Any]) -> None:
             what = "blocked: " + (r["explanation"] or "")
         elif r["status"] == "CANNOT_VERIFY":
             what = "cannot verify: " + "; ".join(r["missing"][:1])
-        if r.get("payment") and r["payment"]["provider_id"]:
-            what += f"  [paid {r['payment']['provider_id']}]"
-        elif r.get("vendor_hold"):
-            what += "  [payment held: vendor re-check]"
+        # What happened since checking goes after the cut. It used to be added before it, so "[paid order_...]" lost
+        # its order id, or all of it after a long payee, and "[payment held: vendor re-check]" read "[payment".
+        what = _cut(what, WHAT_WIDTH)
+        since = _since_checking(r, outcomes[r["line"]][0])
+        if since:
+            what += f"  {since}"
         print(f"{r['line']:>3}  {r['date']!s:<11} {str(r['description'])[:24]:<24} "
-              f"{float(r['amount_inr']):>12,.2f}  {r['status']:<15} {what[:60]}")
+              f"{float(r['amount_inr']):>12,.2f}  {r['status']:<15} {what}")
     print("-" * 110)

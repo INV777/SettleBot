@@ -217,7 +217,8 @@ def test_every_command_meters_and_writes_charges_jsonl(tmp_path, capsys):
     assert cli.main(["run", str(BANK_LINES), "--run-id", "c1", "--fake"] + common(tmp_path)) == 0
     out = capsys.readouterr().out
     assert "revenue INR 24.00" in out and "Not charged: 2 needed a person, never charged" in out
-    assert "Test charges: 2 of the 2" in out
+    assert ("Both charges are test charges (recorded or fixture data, or a simulated payment): counted in revenue "
+            "above, never invoiced") in out
     path = tmp_path / "out" / "c1" / "charges.jsonl"
     assert len(path.read_text(encoding="utf-8").splitlines()) == 2
     assert cli.main(["report", "--run-id", "c1"] + common(tmp_path)) == 0
