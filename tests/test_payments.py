@@ -2,14 +2,16 @@
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 
 import pytest
 
-from settlebot import approvals
+import main as cli
+from settlebot import approvals, rechecks
 from settlebot.config import load_config
 from settlebot.payments import FakeProvider, receipt_for, settle
-from settlebot.report import build_report, print_report
+from settlebot.report import about_test_charges, build_report, line_outcomes, print_report, settlement_text
 from settlebot.runner import Runner, settle_run
 from settlebot.store import Store
 
@@ -110,7 +112,7 @@ def test_a_released_duplicate_says_where_it_was_posted(env, capsys):
     assert rows[3]["posted_to"] == {"payee": journal["payee"],
                                     "account": f"{journal['account_code']} {journal['account_name']}"}
 
-    print_report(report)
+    print_report(report, line_outcomes(store, cfg, "p1", store.items("p1")))
     printed = next(x for x in capsys.readouterr().out.splitlines() if x.lstrip().startswith("3 "))
     assert "released, posted to line 1's payee and account" in printed and "possible duplicate" not in printed
 
@@ -187,3 +189,123 @@ def test_unanswered_prompt_leaves_actions_pending(env):
     counts = settle_run(runner, provider, ask=lambda card: None, approver="nobody")
     assert counts["paid"] == 0 and orders(provider) == 0
     assert approvals.pending_actions(store, cfg, "p1")
+
+
+def _report_lines(out: str) -> dict[int, str]:
+    """The terminal report's line rows, by line number."""
+    return {int(x.split()[0]): x for x in out.splitlines() if re.match(r"\s*\d+  2026-", x)}
+
+
+def test_the_terminal_report_says_what_happened_to_each_line_since_checking(tmp_path, capsys):
+    """Every invoice in this run is verified, and after the payment run each one read the same in the terminal:
+    VERIFIED, then its payee and account. "[paid order_...]" and "[payment held: vendor re-check]" at the end of the
+    line were cut off at 60 characters (the whole note after a long payee), and a payment a person rejected, or one a
+    crash cut off, showed nothing at all. Each line now ends with what happened since checking, whole, from the same
+    outcome the console stamps on the line; the Status column and report.json keep the verdict from checking."""
+    cfg = load_config(ROOT / "config.yaml")
+    fixture = tmp_path / "status.json"
+    vendors = json.loads((ROOT / "tests" / "fixtures" / "fake_vendor_status.json").read_text(encoding="utf-8"))
+    fixture.write_text(json.dumps(vendors), encoding="utf-8")
+    cfg["rechecks"] = {"provider": "fake", "fake_fixture": str(fixture)}
+    store = Store(tmp_path / "s.db")
+    rechecks.run_recheck(store, cfg)                                   # every vendor active, as on file
+
+    def invoice(no, amount, vendor_id, description, account, ifsc, holder):
+        return {"kind": "invoice", "invoice_no": no, "vendor_id": vendor_id, "date": "2026-10-05",
+                "description": description, "amount_inr": amount,
+                "bank_account": {"account_number": account, "ifsc": ifsc, "name": holder}}
+
+    vrl = ("V001", "VRL Logistics", "50100123450001", "HDFC0000123", "VRL LOGISTICS LIMITED")
+    batch = tmp_path / "batch.json"
+    batch.write_text(json.dumps([
+        invoice("A1", 48000, *vrl),                                    # 1: approved and paid
+        invoice("A2", 9000, *vrl),                                     # 2: a person refuses to pay it
+        invoice("T1", 12500, "V002", "TCI Express", "00020456780002", "ICIC0000020", "TCI EXPRESS LIMITED"),
+        invoice("A4", 3000, *vrl),                                     # 4: approved, payment cut off by a crash
+        invoice("W1", 18500, "V003", "AWS EMEA", "91201000300003", "CITI0000002",
+                "AMAZON WEB SERVICES EMEA SARL"),                      # 5: paid, with a long payee and account
+    ]), encoding="utf-8")
+    runner = Runner(store, cfg, "t1", batch, {"sources": ["fake"], "no_llm": True, "out_dir": str(tmp_path / "o")})
+    runner.run()
+    keys = {it["line_no"]: it["item_key"] for it in store.items("t1")}
+    assert {it["line_no"]: it["status"] for it in store.items("t1")} == dict.fromkeys(range(1, 6), "VERIFIED")
+    for n in (1, 3, 4, 5):
+        approvals.record(store, "t1", keys[n], "PAY", "asha", True)
+    approvals.record(store, "t1", keys[2], "PAY", "ravi", False, "wrong PO")
+    with store.tx() as c:  # line 4: the worker died after starting the payment, before the provider answered
+        c.execute("INSERT INTO payments (run_id, item_key, receipt, status, provider, amount_paise, created_at,"
+                  " updated_at) VALUES ('t1', ?, ?, 'IN_FLIGHT', 'fake', 300000, 'x', 'x')",
+                  (keys[4], receipt_for(cfg, keys[4])))
+    vendors["vendors"]["V002"]["status"] = "struck_off"                # line 3's vendor, after it was approved
+    fixture.write_text(json.dumps(vendors), encoding="utf-8")
+    rechecks.run_recheck(store, cfg)
+    provider = FakeProvider(tmp_path / "remote.db")
+    for n, paise in ((1, 4800000), (5, 1850000)):
+        settle(store, runner.ledger, provider, cfg, "t1", keys[n], paise, {})
+    order = {r["item_key"]: r["provider_id"] for r in store.q("SELECT * FROM payments WHERE status='CREATED'")}
+
+    capsys.readouterr()
+    assert cli.main(["report", "--run-id", "t1", "--db", str(tmp_path / "s.db"), "--out", str(tmp_path / "o"),
+                     "--config", str(ROOT / "config.yaml")]) == 0
+    printed = _report_lines(capsys.readouterr().out)
+    assert printed[1].endswith(f"VRL Logistics Limited  ->  5110 Freight and carriage  [paid {order[keys[1]]}]")
+    assert printed[2].endswith("VRL Logistics Limited  ->  5110 Freight and carriage  [payment rejected by ravi]")
+    assert printed[3].endswith("TCI Express Limited  ->  5110 Freight and carriage  [payment held: vendor re-check]")
+    assert printed[4].endswith("VRL Logistics Limited  ->  5110 Freight and carriage  "
+                               "[payment started, not confirmed yet]")
+    assert printed[5].endswith(f"Amazon Web Services EMEA SARL  ->  6420 Cloud hosting  [paid {order[keys[5]]}]")
+    assert all(x.split()[5] == "VERIFIED" for x in printed.values())  # the Status column: the verdict from checking
+
+    # The same outcomes as the console's stamps, and report.json still has the verdict from checking.
+    assert {n: o for n, (o, _) in line_outcomes(store, cfg, "t1", store.items("t1")).items()} == {
+        1: "paid", 2: "payment_rejected", 3: "held", 4: "paying", 5: "paid"}
+    report = json.loads((tmp_path / "o" / "t1" / "report.json").read_text(encoding="utf-8"))
+    assert [r["status"] for r in report["lines"]] == ["VERIFIED"] * 5
+
+
+def test_a_payment_run_says_what_settling_did_in_words(tmp_path, capsys):
+    """`run --pay` printed what settling did as a Python dict ("settlement: {'paid': 1, 'released': 0, ...}"). It
+    now says it in words, and the paid invoice's line ends with its whole order id, not "[paid "."""
+    common = ["--db", str(tmp_path / "s.db"), "--out", str(tmp_path / "o"), "--config", str(ROOT / "config.yaml")]
+    assert cli.main(["run", str(INVOICES), "--run-id", "w1", "--fake", *common]) == 0
+    assert cli.main(["approve", "--run-id", "w1", "--line", "1", "--action", "PAY", "--yes", "--approver", "asha",
+                     *common]) == 0
+    capsys.readouterr()
+    pay = ["--pay", "--pay-provider", "fake", "--fake-remote-db", str(tmp_path / "remote.db")]
+    assert cli.main(["run", str(INVOICES), "--run-id", "w1", "--fake", *pay, *common]) == 0
+    out = capsys.readouterr().out
+    # Line 1 is paid; line 3, a duplicate of it, waits for a person to release it or not.
+    assert ("After settling: 1 invoice paid so far, 1 waiting for approval.\n"
+            "To decide: python main.py approve --run-id w1\n") in out and "{'paid'" not in out
+    # Paying again sends nothing new, and the words don't suggest a second payment.
+    assert cli.main(["run", str(INVOICES), "--run-id", "w1", "--fake", *pay, *common]) == 0
+    assert "After settling: 1 invoice paid so far, 1 waiting for approval.\n" in capsys.readouterr().out
+    assert FakeProvider(tmp_path / "remote.db").conn.execute("SELECT COUNT(*) FROM orders").fetchone()[0] == 1
+    store = Store(tmp_path / "s.db")
+    (order,) = [r["provider_id"] for r in store.q("SELECT provider_id FROM payments WHERE run_id='w1'")]
+    printed = _report_lines(out)
+    assert printed[1].endswith(f"VRL Logistics Limited  ->  5110 Freight and carriage  [paid {order}]")
+    # A longer text is still cut at 60 characters, and now says so.
+    assert printed[2][72:] == "blocked: Bank details on this invoice (account XXXXXXXXXX..."
+
+
+@pytest.mark.parametrize("counts, text", [
+    ({"paid": 0, "released": 0, "waiting": 0, "rejected": 0, "held": 0}, "After settling: nothing to pay or post."),
+    ({"paid": 2, "released": 1, "waiting": 0, "rejected": 0, "held": 0},
+     "After settling: 2 invoices paid so far, 1 duplicate released and posted so far."),
+    ({"paid": 0, "released": 2, "waiting": 3, "rejected": 1, "held": 1},
+     "After settling: 2 duplicates released and posted so far, 3 waiting for approval, 1 rejected, "
+     "1 not paid (vendor on hold after a re-check)."),
+])
+def test_settlement_text(counts, text):
+    assert settlement_text(counts) == text
+
+
+@pytest.mark.parametrize("n, of, text", [
+    (1, 1, "That charge is a test charge"), (2, 2, "Both charges are test charges"),
+    (5, 5, "All 5 charges are test charges"), (1, 3, "1 of the 3 charges is a test charge"),
+    (2, 3, "2 of the 3 charges are test charges"),
+])
+def test_the_terminal_says_which_charges_are_tests_as_the_console_does(n, of, text):
+    """The terminal's cost lines said "Test charges: 1 of the 1"; they now use the console's words (#28)."""
+    assert about_test_charges(n, of) == text
