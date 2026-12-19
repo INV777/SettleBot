@@ -275,7 +275,12 @@ def test_a_payment_run_says_what_settling_did_in_words(tmp_path, capsys):
     assert cli.main(["run", str(INVOICES), "--run-id", "w1", "--fake", *pay, *common]) == 0
     out = capsys.readouterr().out
     # Line 1 is paid; line 3, a duplicate of it, waits for a person to release it or not.
-    assert "Settled: 1 invoice paid, 1 waiting for approval.\n" in out and "{'paid'" not in out
+    assert ("After settling: 1 invoice paid so far, 1 waiting for approval.\n"
+            "To decide: python main.py approve --run-id w1\n") in out and "{'paid'" not in out
+    # Paying again sends nothing new, and the words don't suggest a second payment.
+    assert cli.main(["run", str(INVOICES), "--run-id", "w1", "--fake", *pay, *common]) == 0
+    assert "After settling: 1 invoice paid so far, 1 waiting for approval.\n" in capsys.readouterr().out
+    assert FakeProvider(tmp_path / "remote.db").conn.execute("SELECT COUNT(*) FROM orders").fetchone()[0] == 1
     store = Store(tmp_path / "s.db")
     (order,) = [r["provider_id"] for r in store.q("SELECT provider_id FROM payments WHERE run_id='w1'")]
     printed = _report_lines(out)
@@ -285,11 +290,11 @@ def test_a_payment_run_says_what_settling_did_in_words(tmp_path, capsys):
 
 
 @pytest.mark.parametrize("counts, text", [
-    ({"paid": 0, "released": 0, "waiting": 0, "rejected": 0, "held": 0}, "Settled: nothing to pay or post."),
+    ({"paid": 0, "released": 0, "waiting": 0, "rejected": 0, "held": 0}, "After settling: nothing to pay or post."),
     ({"paid": 2, "released": 1, "waiting": 0, "rejected": 0, "held": 0},
-     "Settled: 2 invoices paid, 1 duplicate released and posted."),
+     "After settling: 2 invoices paid so far, 1 duplicate released and posted so far."),
     ({"paid": 0, "released": 2, "waiting": 3, "rejected": 1, "held": 1},
-     "Settled: 2 duplicates released and posted, 3 waiting for approval, 1 rejected, "
+     "After settling: 2 duplicates released and posted so far, 3 waiting for approval, 1 rejected, "
      "1 not paid (vendor on hold after a re-check)."),
 ])
 def test_settlement_text(counts, text):

@@ -148,9 +148,9 @@ def main(argv: list[str] | None = None) -> int:
                 billing.meter(store, cfg, args.run_id)  # charge what was paid, even if settling stopped half-way
             print(settlement_text(counts))
             if counts["waiting"]:
-                print(f"waiting for approval: python main.py approve --run-id {args.run_id}")
+                print(f"To decide: python main.py approve --run-id {args.run_id}")
             if counts["held"]:
-                print("not paid, vendor on hold after a re-check: python main.py holds")
+                print("To see the vendor holds: python main.py holds")
 
     if args.cmd == "approve":
         approver = args.approver or getpass.getuser()

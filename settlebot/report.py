@@ -181,17 +181,17 @@ def about_test_charges(n: int, of: int) -> str:
 
 def settlement_text(counts: dict[str, int]) -> str:
     """What settle_run did, in words, for the line `run --pay` prints before the report (it printed the counts as a
-    Python dict). Each count is of lines as they stand after settling: an invoice paid in an earlier pass still counts
-    as paid, since paying again changes nothing."""
+    Python dict). The counts are of lines as they stand after settling, so an invoice paid in an earlier pass counts
+    again in the next: "paid so far", so a second `--pay` doesn't read as a second payment."""
     parts = [text for key, text in (
-        ("paid", _count(counts.get("paid", 0), "invoice paid", "invoices paid")),
-        ("released", _count(counts.get("released", 0), "duplicate released and posted",
-                            "duplicates released and posted")),
+        ("paid", _count(counts.get("paid", 0), "invoice paid so far", "invoices paid so far")),
+        ("released", _count(counts.get("released", 0), "duplicate released and posted so far",
+                            "duplicates released and posted so far")),
         ("waiting", f"{counts.get('waiting', 0)} waiting for approval"),
         ("rejected", f"{counts.get('rejected', 0)} rejected"),
         ("held", f"{counts.get('held', 0)} not paid (vendor on hold after a re-check)"),
     ) if counts.get(key)]
-    return f"Settled: {', '.join(parts)}." if parts else "Settled: nothing to pay or post."
+    return f"After settling: {', '.join(parts)}." if parts else "After settling: nothing to pay or post."
 
 
 def print_unit_economics(ue: dict[str, Any]) -> None:
@@ -270,7 +270,7 @@ def print_report(report: dict[str, Any], outcomes: dict[int, tuple[str, str | No
         # What happened since checking goes after the cut. It used to be added before it, so "[paid order_...]" lost
         # its order id, or all of it after a long payee, and "[payment held: vendor re-check]" read "[payment".
         what = _cut(what, WHAT_WIDTH)
-        since = _since_checking(r, outcomes[r["line"]][0])
+        since = _since_checking(r, outcomes.get(r["line"], ("", None))[0])  # a line added since: no outcome yet
         if since:
             what += f"  {since}"
         print(f"{r['line']:>3}  {r['date']!s:<11} {str(r['description'])[:24]:<24} "
