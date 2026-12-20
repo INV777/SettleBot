@@ -34,8 +34,7 @@ from ..ledger import CALL_LABELS
 from ..lookalike import core_name
 from ..normalize import normalize_descriptor
 from ..pii_guard import mask_account
-from ..rechecks import holds_for_item
-from ..report import build_report, line_outcomes, unit_economics
+from ..report import build_report, line_outcomes, payments_to_resume, unit_economics
 from ..runner import STEP_LABELS, STEPS, load_items
 from ..sources.base import LABELS
 from ..sources.crustdata import DEFAULT_CASSETTE, ReplayClient
@@ -315,7 +314,7 @@ def create_app(data_dir: str | Path | None = None, config_path: str | Path | Non
             outcomes, waiting = _run_outcomes(store, cfg, m["run_id"], items, idle=not worker["running"])
             out.append({**_public_meta(m), "status": run["status"] if run else "STARTING",
                         "counts": counts, "outcomes": outcomes, "waiting": waiting, "worker": worker,
-                        "payments_in_flight": [] if worker["running"] else _payments_to_resume(store, cfg, m["run_id"])})
+                        "payments_in_flight": [] if worker["running"] else payments_to_resume(store, cfg, m["run_id"])})
         return out
 
     @app.post("/api/runs", status_code=201)
@@ -424,7 +423,7 @@ def create_app(data_dir: str | Path | None = None, config_path: str | Path | Non
         counts, _ = _count_outcomes(outcomes, idle)  # the counts at the top of the page, as the list of runs has them
         cut_off = [{"line": no, "step": s} for no, key in keys.items() for s in STEPS
                    if idle and steps.get(key, {}).get(s, {}).get("status") == "STARTED"]
-        in_flight = _payments_to_resume(store, cfg, run_id) if idle else []
+        in_flight = payments_to_resume(store, cfg, run_id) if idle else []
         recovery = {"can_resume": idle and (run["status"] == "RUNNING" or bool(in_flight)),
                     "cut_off_steps": cut_off, "payments_in_flight": in_flight}
         # A release says where it would be posted, or that it can't be (approvals.release_target, which the terminal's
@@ -548,22 +547,6 @@ def _public_meta(m: dict[str, Any]) -> dict[str, Any]:
     if m.get("owner") and m.get("created_ts"):
         out["deleted_after_ts"] = float(m["created_ts"]) + DEMO_PRIVATE_TTL_SECONDS
     return out
-
-
-def _payments_to_resume(store: Store, cfg: dict[str, Any], run_id: str) -> list[int]:
-    """Lines whose payment a crash cut off and a resumed payment worker would finish: started (IN_FLIGHT), never
-    recorded, and still payable on the same terms settle_run checks (a verified invoice, approved, vendor not on
-    hold). A held vendor's payment waits for a person, so resuming it would change nothing. Call this only while no
-    worker is running for the run: with one running, a started payment is simply in progress."""
-    lines = []
-    for it in store.q("SELECT i.* FROM payments p JOIN items i ON i.run_id = p.run_id AND i.item_key = p.item_key "
-                      "WHERE p.run_id=? AND p.status='IN_FLIGHT' ORDER BY i.line_no", (run_id,)):
-        raw = json.loads(it["raw_json"])
-        amount = float(raw.get("amount_inr", raw.get("amount", 0)))
-        st, _ = approvals.state(store, cfg, run_id, it["item_key"], "PAY", amount)
-        if it["kind"] == "invoice" and it["status"] == "VERIFIED" and st == "APPROVED" and not holds_for_item(store, it):
-            lines.append(int(it["line_no"]))
-    return lines
 
 
 def _run_outcomes(store: Store, cfg: dict[str, Any], run_id: str, items: list[Any],

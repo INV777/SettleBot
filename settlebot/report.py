@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+from decimal import ROUND_HALF_UP, Decimal
 from pathlib import Path
 from typing import Any
 
@@ -12,6 +13,13 @@ from .store import Store
 # The width of the terminal report's last column. Its text is cut to fit; what happened to a line since it was checked
 # (_since_checking) follows it, whole.
 WHAT_WIDTH = 60
+
+# line_outcomes' outcomes in words (one, many), in the order the console's list of runs and run page show them: the
+# same list as OUTCOME_WORDS in web/static/app.js, which a test keeps in step with this one.
+OUTCOME_WORDS = (("paid", "paid", "paid"), ("verified", "verified", "verified"), ("released", "released", "released"),
+                 ("held", "held", "held"), ("payment_rejected", "payment rejected", "payments rejected"),
+                 ("cannot_verify", "cannot verify", "cannot verify"), ("paying", "paying", "paying"),
+                 ("to_check", "still to check", "still to check"))
 
 
 def _posted_to(entry: dict[str, Any] | None) -> dict[str, Any] | None:
@@ -139,6 +147,23 @@ def line_outcomes(store: Store, cfg: dict[str, Any], run_id: str,
     return out
 
 
+def payments_to_resume(store: Store, cfg: dict[str, Any], run_id: str) -> list[int]:
+    """Lines whose payment a crash cut off and a resumed payment worker would finish: started (IN_FLIGHT), never
+    recorded, and still payable on the same terms settle_run checks (a verified invoice, approved, vendor not on
+    hold). A held vendor's payment waits for a person, so resuming it would change nothing. Call this only while no
+    worker is running for the run: with one running, a started payment is simply in progress. The console's
+    "Resume paying" and the terminal's "Ready to settle" both count these (moved here from web/app.py)."""
+    lines = []
+    for it in store.q("SELECT i.* FROM payments p JOIN items i ON i.run_id = p.run_id AND i.item_key = p.item_key "
+                      "WHERE p.run_id=? AND p.status='IN_FLIGHT' ORDER BY i.line_no", (run_id,)):
+        raw = json.loads(it["raw_json"])
+        amount = float(raw.get("amount_inr", raw.get("amount", 0)))
+        st, _ = approvals.state(store, cfg, run_id, it["item_key"], "PAY", amount)
+        if it["kind"] == "invoice" and it["status"] == "VERIFIED" and st == "APPROVED" and not holds_for_item(store, it):
+            lines.append(int(it["line_no"]))
+    return lines
+
+
 def unit_economics(report: dict[str, Any], cfg: dict[str, Any]) -> dict[str, Any]:
     f = cfg.get("finance", {})
     n = len(report["lines"])
@@ -192,6 +217,20 @@ def settlement_text(counts: dict[str, int]) -> str:
         ("held", f"{counts.get('held', 0)} not paid (vendor on hold after a re-check)"),
     ) if counts.get(key)]
     return f"After settling: {', '.join(parts)}." if parts else "After settling: nothing to pay or post."
+
+
+def decisions_text(run_id: str, approver: str, recorded: int, left: int, others: int) -> str:
+    """The line `approve` prints after its decision cards: how many answers it recorded, how many cards it left pending
+    because nobody answered (`left`), and how many actions this approver has decided that still wait for another
+    approver (`others`). It read "0 decision(s) recorded by root." even when nothing was waiting at all."""
+    if not (recorded or left or others):
+        return f"Nothing in run {run_id} is waiting for a decision."
+    if recorded:
+        head = f"{_count(recorded, 'decision', 'decisions')} recorded by {approver}"
+    else:
+        head = "No decision recorded" if left else f"Nothing for {approver} to decide"
+    rest = ([f"{left} left pending"] if left else []) + ([f"{others} waiting for another approver"] if others else [])
+    return "; ".join([head, *rest]) + "."
 
 
 def print_unit_economics(ue: dict[str, Any]) -> None:
@@ -250,11 +289,77 @@ def _cut(text: str, width: int) -> str:
     return text if len(text) <= width else text[:width - 3].rstrip() + "..."
 
 
+def duration_text(seconds: float) -> str:
+    """As the console's durationText: a recorded or fixture run checks a batch in hundredths of a second, which one
+    decimal place printed as "0.0s". Rounded half up, as JavaScript's toFixed rounds (1.25 s is "1.3 s" in both)."""
+    if seconds < 0.1:
+        return "under 0.1 s"
+    return f"{Decimal(seconds).quantize(Decimal('0.1'), rounding=ROUND_HALF_UP)} s"
+
+
+def _calls_text(calls: int, reused: int) -> str:
+    """"5 calls (2 reused at no cost)": a reused call was answered from a response the run had already stored, which
+    the console's list of calls marks "reused, not paid again". Not those words here: next to "1 paid" they read as if
+    they were about the invoice."""
+    text = _count(calls, "call", "calls")
+    if reused:
+        text += f" ({'' if calls == 1 else f'all {reused} ' if reused == calls else f'{reused} '}reused at no cost)"
+    return text
+
+
+def run_header(report: dict[str, Any], outcomes: dict[int, tuple[str, str | None]]) -> list[str]:
+    """The two lines above the terminal report's table. They were one debug line, `Run x  status=DONE  cost=INR 0.00
+    (0.00/line)  time=0.0s  calls=6 (cache hits 0)`, which read DONE whatever was left for a person to do.
+
+    The first says whether checking finished, as the console's run page does ("Finished in under 0.1 s."). The second
+    counts where the lines ended up in the words of the console's list of runs (from line_outcomes, so it agrees with
+    each line's tag below), then what was posted to the books and spent, as the counts at the top of the run page do."""
+    rid, lines = report["run_id"], _count(len(report["lines"]), "line", "lines")
+    if report["status"] == "DONE":
+        first = f"Run {rid}: finished checking {lines} in {duration_text(report['elapsed_seconds'])}."
+    elif report["status"] == "LIMIT_REACHED":
+        first = f"Run {rid}: stopped at a cost or time limit; the remaining lines were left unverified."
+    else:  # RUNNING: still being checked, or a crash cut checking off (`report` and `approve` can show such a run)
+        first = (f"Run {rid}: checking is not finished (still running, or cut off by a crash). The same run command "
+                 "resumes it; finished steps are skipped.")
+    counts: dict[str, int] = {}
+    for outcome, _ in outcomes.values():
+        counts[outcome] = counts.get(outcome, 0) + 1
+    where = ", ".join(_count(counts[k], one, many) for k, one, many in OUTCOME_WORDS if counts.get(k))
+    posted = sum(1 for r in report["lines"] if r["posted_entry"])
+    spent = (f"INR {report['total_cost_inr']:,.2f} spent{' (replay)' if report.get('replay') else ''} on "
+             f"{_calls_text(report['ledger_calls'], report['cache_hits'])}")
+    return [first, "; ".join(x for x in (where, f"{posted} posted to the books", spent) if x)]
+
+
+def ready_to_settle_text(outcomes: dict[int, tuple[str, str | None]], resume: int = 0) -> str | None:
+    """After `approve`: what a payment run would now pay, post or finish, or None. Pay and post are the console's
+    "Waiting for you" counts; `resume` is payments_to_resume's count, the payments a crash cut off that the console
+    offers to finish with "Resume paying". `approve` said "Run again with --pay to settle." every time, even when
+    nothing was approved or ready."""
+    pay = sum(1 for _, wait in outcomes.values() if wait == "pay")
+    post = sum(1 for _, wait in outcomes.values() if wait == "post")
+    what = []
+    if pay:
+        what.append(_count(pay, "invoice to pay", "invoices to pay"))
+    if post:
+        what.append(_count(post, "release to post", "releases to post"))
+    if resume:
+        what.append(_count(resume, "payment to finish (started, not confirmed yet)",
+                           "payments to finish (started, not confirmed yet)"))
+    if not what:
+        return None
+    # No command to copy: approve doesn't know the run's options, and a fixture or replay run repeated without
+    # --fake or --replay would finish any step left unchecked with live sources.
+    return (f"Ready to settle: {', '.join(what)}. To settle, repeat the run command with --pay added (the same file, "
+            "--run-id and other options).")
+
+
 def print_report(report: dict[str, Any], outcomes: dict[int, tuple[str, str | None]]) -> None:
     """The audit report as a table, for the terminal. `outcomes` are line_outcomes' answers for the same run."""
-    print(f"\nRun {report['run_id']}  status={report['status']}  "
-          f"cost=INR {report['total_cost_inr']:.2f}  ({report['cost_per_line_inr']:.2f}/line)  "
-          f"time={report['elapsed_seconds']:.1f}s  calls={report['ledger_calls']} (cache hits {report['cache_hits']})")
+    print()
+    for line in run_header(report, outcomes):
+        print(line)
     print("-" * 110)
     for r in report["lines"]:
         what = r["payee"] or "-"

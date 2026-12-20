@@ -75,7 +75,18 @@ Under "What this run cost", the list of every call the run made names each step 
 | `HELD_FRAUD` | Invoice bank details differ from the vendor master, the invoice imitates a known vendor, its GSTIN carries another company's PAN, or a re-check found the vendor struck off or being wound up | No | Never from this batch |
 | `CANNOT_VERIFY` | No source settles the payee, sources disagree, a GSTIN or PAN is malformed, a re-check found the vendor changed in another way, or a limit was reached; names what is missing | No | No |
 
-The Status column is the verdict from checking, in the terminal as in `report.json`. Once people have decided, the terminal ends a verified invoice's line with what happened to it since, as the console's stamp says: `[paid order_…]`, `[payment rejected by asha]`, `[payment held: vendor re-check]` (a re-check held its vendor, so no new payment is sent until a person clears the hold) or `[payment started, not confirmed yet]` (a crash cut the payment off; the next `--pay` looks the order up at the provider before sending anything). `run --pay` first says what settling did, for example `After settling: 1 invoice paid so far, 1 waiting for approval.`, then the command for what is left to do
+The Status column is the verdict from checking, in the terminal as in `report.json`. Once people have decided, the terminal ends a verified invoice's line with what happened to it since, as the console's stamp says: `[paid order_…]`, `[payment rejected by asha]`, `[payment held: vendor re-check]` (a re-check held its vendor, so no new payment is sent until a person clears the hold) or `[payment started, not confirmed yet]` (a crash cut the payment off; the next `--pay` looks the order up at the provider before sending anything). `run --pay` first says what settling did, for example `After settling: 1 invoice paid so far, 1 waiting for approval.`, then the command for what is left to do.
+
+Above the table, the terminal says whether checking finished and how long it took, then where the lines ended up in the console's words, what was posted to the books and what was spent:
+
+```
+Run inv-1: finished checking 6 lines in under 0.1 s.
+1 paid, 4 held, 1 cannot verify; 1 posted to the books; INR 0.00 spent on 7 calls (2 reused at no cost)
+```
+
+A reused call was answered from a response the run already had, so it cost nothing. A run that stopped at a cost or time limit says so instead, and so does one that is still running or was cut off by a crash (the same `run` command resumes it).
+
+Before its report, `approve` says what it recorded and what it left pending (`2 decisions recorded by asha.`, `No decision recorded; 2 left pending.`), or that nothing was waiting. It shows no card you have already answered: an action above the two-approver threshold that you approved says `1 waiting for another approver`, and `approve --line` refuses a second decision on it, since only one per person counts. When something approved is ready, it says what (`Ready to settle: 1 invoice to pay, 1 release to post.`, or `1 payment to finish (started, not confirmed yet)` after a crash) and that repeating the run command with `--pay` settles it.
 
 Each fact cites the source, the URL, the exact field or passage, the record date where the source gives one, and when it was retrieved. Example from a real run: payee **Swiggy Limited**, from `results[2].snippet`, which reads "Name of the Listed Entity Swiggy Limited…" in a Crustdata web search response, retrieved 22 Nov 2026.
 
