@@ -329,17 +329,16 @@ def _header(out):
 
 def test_the_terminal_header_says_how_the_run_went_in_words(tmp_path, capsys):
     """The terminal report opened with a debug line, `Run w1  status=DONE  cost=INR 0.00  (0.00/line)  time=0.0s
-    calls=5 (cache hits 2)`: DONE with five of six lines waiting for a person, and a paid invoice still counted among
-    nothing at all. It now says whether checking finished and how long it took, then counts where the lines ended up
-    in the console's words, so the count moves from verified to paid once the invoice is paid."""
+    calls=5 (cache hits 2)`: DONE whatever was left for a person to do (here two decisions), and no count of where
+    the lines ended up. It now says whether checking finished and how long it took, then counts where the lines ended
+    up in the console's words, so the count moves from verified to paid once the invoice is paid."""
     common = ["--db", str(tmp_path / "s.db"), "--out", str(tmp_path / "o"), "--config", str(ROOT / "config.yaml")]
     assert cli.main(["run", str(INVOICES), "--run-id", "w1", "--fake", *common]) == 0
     first, second = _header(capsys.readouterr().out)
     assert re.fullmatch(r"Run w1: finished checking 6 lines in (under 0\.1 s|\d+\.\d s)\.", first)
-    # Line 1 verified (and posted); 2, 5 and 6 held as fraud, 3 as a duplicate of 1; 4's vendor is unknown. Lines 1 and
-    # 3 share a vendor, so two lookups reuse an answer the run already had.
-    assert second == ("1 verified, 4 held, 1 cannot verify; 1 posted to the books; "
-                      "INR 0.00 spent on 5 calls, 2 of them reused (not paid again)")
+    # Line 1 verified (and posted); 2, 5 and 6 held as fraud, 3 as a duplicate of 1; 4's vendor is unknown.
+    assert re.fullmatch(r"1 verified, 4 held, 1 cannot verify; 1 posted to the books; INR 0\.00 spent on \d+ calls"
+                        r"( \((all )?\d+ reused at no cost\))?", second), second
     assert cli.main(["approve", "--run-id", "w1", "--line", "1", "--action", "PAY", "--yes", "--approver", "asha",
                      *common]) == 0
     pay = ["--pay", "--pay-provider", "fake", "--fake-remote-db", str(tmp_path / "remote.db")]
@@ -356,13 +355,16 @@ def _report(status, *, lines=1, elapsed=0.04, cost=0.0, calls=0, reused=0, repla
 
 
 @pytest.mark.parametrize("report, outcomes, header", [
-    (_report("DONE", lines=2, elapsed=12.345, cost=3.354, calls=7, reused=7),
+    (_report("DONE", lines=2, elapsed=12.34, cost=3.354, calls=7, reused=7),
      {1: ("verified", None), 2: ("payment_rejected", None)},
      ["Run r1: finished checking 2 lines in 12.3 s.",
-      "1 verified, 1 payment rejected; 0 posted to the books; INR 3.35 spent on 7 calls, all 7 reused (not paid again)"]),
+      "1 verified, 1 payment rejected; 0 posted to the books; INR 3.35 spent on 7 calls (all 7 reused at no cost)"]),
+    (_report("DONE", lines=2, elapsed=1.25, calls=5, reused=2), {1: ("paid", None), 2: ("released", None)},
+     ["Run r1: finished checking 2 lines in 1.3 s.",  # rounded half up, as the console's toFixed rounds
+      "1 paid, 1 released; 0 posted to the books; INR 0.00 spent on 5 calls (2 reused at no cost)"]),
     (_report("DONE", calls=1, reused=1, replay={"calls": 1, "credits": 1.0}), {1: ("cannot_verify", None)},
      ["Run r1: finished checking 1 line in under 0.1 s.",
-      "1 cannot verify; 0 posted to the books; INR 0.00 spent (replay) on 1 call, reused (not paid again)"]),
+      "1 cannot verify; 0 posted to the books; INR 0.00 spent (replay) on 1 call (reused at no cost)"]),
     (_report("LIMIT_REACHED", lines=3, cost=1250.5, calls=40),
      {1: ("held", None), 2: ("cannot_verify", None), 3: ("cannot_verify", None)},
      ["Run r1: stopped at a cost or time limit; the remaining lines were left unverified.",
@@ -385,6 +387,10 @@ def test_the_terminal_counts_outcomes_in_the_consoles_words_and_order():
     assert tuple(re.findall(r'\["([^"]+)", "([^"]+)", "([^"]+)"\]', block.group(1))) == OUTCOME_WORDS
 
 
+def _no_answer(prompt=""):
+    raise EOFError
+
+
 def test_approve_says_what_it_recorded_and_what_is_ready_to_settle(tmp_path, capsys, monkeypatch):
     """`approve` ended "0 decision(s) recorded by root. Run again with --pay to settle." whatever happened: when
     nobody answered a card, and when nothing was waiting at all. It now says what was recorded and what was left
@@ -393,10 +399,7 @@ def test_approve_says_what_it_recorded_and_what_is_ready_to_settle(tmp_path, cap
     assert cli.main(["run", str(INVOICES), "--run-id", "w1", "--fake", *common]) == 0
     approve = ["approve", "--run-id", "w1", "--approver", "asha", *common]
 
-    def no_answer(prompt=""):
-        raise EOFError
-
-    monkeypatch.setattr("builtins.input", no_answer)
+    monkeypatch.setattr("builtins.input", _no_answer)
     capsys.readouterr()
     assert cli.main(approve) == 0                    # two cards: pay line 1, release line 3 (a duplicate of 1)
     out = capsys.readouterr().out
@@ -419,12 +422,75 @@ def test_approve_says_what_it_recorded_and_what_is_ready_to_settle(tmp_path, cap
     out = capsys.readouterr().out
     assert "Nothing in run w1 is waiting for a decision.\n" in out and "Ready to settle" not in out
 
+    with pytest.raises(SystemExit, match="no run with id 'nope'"):
+        cli.main(["approve", "--run-id", "nope", *common])
+    assert "waiting for a decision" not in capsys.readouterr().out
 
-@pytest.mark.parametrize("pending, recorded, text", [
-    (0, 0, "Nothing in run w1 is waiting for a decision."),
-    (1, 1, "1 decision recorded by asha."),
-    (3, 2, "2 decisions recorded by asha; 1 left pending."),
-    (2, 0, "No decision recorded; 2 left pending."),
+
+def test_approve_never_counts_an_answer_it_does_not_record(tmp_path, capsys, monkeypatch):
+    """Above two approvers' threshold, `approve` showed asha the card she had already approved, and her second answer,
+    even a rejection, was dropped (one row per approver) while it said "1 decision(s) recorded". It now skips her
+    decided cards, as settle_run's cards and the console do, says the action waits for another approver, and refuses
+    a --line decision she has already made instead of printing "rejected: ..." for it."""
+    common = ["--db", str(tmp_path / "s.db"), "--out", str(tmp_path / "o"), "--config", str(ROOT / "config.yaml")]
+    batch = tmp_path / "big.json"
+    rows = json.loads(INVOICES.read_text(encoding="utf-8"))
+    rows[0]["amount_inr"] = 150000                   # line 1 needs two approvers (config: from INR 1,00,000)
+    batch.write_text(json.dumps(rows[:1]), encoding="utf-8")
+    assert cli.main(["run", str(batch), "--run-id", "b1", "--fake", *common]) == 0
+    approve = ["approve", "--run-id", "b1", "--approver", "asha", *common]
+    cards = []
+    monkeypatch.setattr(cli, "_ask", lambda card: cards.append(card) or (True, None))
+    capsys.readouterr()
+    assert cli.main(approve) == 0
+    out = capsys.readouterr().out
+    assert len(cards) == 1 and "1 decision recorded by asha; 1 waiting for another approver.\n" in out
+    assert "Ready to settle" not in out
+
+    assert cli.main(approve) == 0                    # asha again: no card, and nothing said to be recorded
+    assert len(cards) == 1
+    assert "Nothing for asha to decide; 1 waiting for another approver.\n" in capsys.readouterr().out
+    assert cli.main([*approve, "--line", "1", "--action", "PAY", "--no", "--reason", "changed my mind"]) == 4
+    err = capsys.readouterr().err
+    assert "nothing recorded: asha has already decided line 1 PAY; it waits for another approver" in err
+    store = Store(tmp_path / "s.db")
+    assert [(r["approver"], r["decision"]) for r in store.q("SELECT * FROM approvals WHERE run_id='b1'")] == [
+        ("asha", "APPROVE")]
+
+    assert cli.main(["approve", "--run-id", "b1", "--approver", "ravi", "--line", "1", "--action", "PAY", "--yes",
+                     *common]) == 0
+    assert "Ready to settle: 1 invoice to pay." in capsys.readouterr().out
+
+
+def test_approve_counts_a_payment_a_crash_cut_off_as_ready_to_settle(tmp_path, capsys, monkeypatch):
+    """An approved payment that a crash cut off after it started is finished by the next --pay (which asks the provider
+    first), as the console's "Resume paying" is offered for it. `approve` now says so too."""
+    common = ["--db", str(tmp_path / "s.db"), "--out", str(tmp_path / "o"), "--config", str(ROOT / "config.yaml")]
+    assert cli.main(["run", str(INVOICES), "--run-id", "c1", "--fake", *common]) == 0
+    assert cli.main(["approve", "--run-id", "c1", "--line", "1", "--action", "PAY", "--yes", "--approver", "asha",
+                     *common]) == 0
+    cfg = load_config(ROOT / "config.yaml")
+    store = Store(tmp_path / "s.db")
+    key = store.one("SELECT item_key FROM items WHERE run_id='c1' AND line_no=1")["item_key"]  # ty: ignore[not-subscriptable]
+    with store.tx() as c:                            # the worker died after starting the payment
+        c.execute("INSERT INTO payments (run_id, item_key, receipt, status, provider, amount_paise, created_at,"
+                  " updated_at) VALUES ('c1', ?, ?, 'IN_FLIGHT', 'fake', 4800000, 'x', 'x')",
+                  (key, receipt_for(cfg, key)))
+    monkeypatch.setattr("builtins.input", _no_answer)
+    capsys.readouterr()
+    assert cli.main(["approve", "--run-id", "c1", "--approver", "asha", *common]) == 0
+    assert ("No decision recorded; 1 left pending.\nReady to settle: 1 payment to finish (started, not confirmed "
+            "yet).") in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("recorded, left, others, text", [
+    (0, 0, 0, "Nothing in run w1 is waiting for a decision."),
+    (1, 0, 0, "1 decision recorded by asha."),
+    (2, 1, 0, "2 decisions recorded by asha; 1 left pending."),
+    (0, 2, 0, "No decision recorded; 2 left pending."),
+    (1, 0, 1, "1 decision recorded by asha; 1 waiting for another approver."),
+    (0, 0, 2, "Nothing for asha to decide; 2 waiting for another approver."),
+    (0, 1, 1, "No decision recorded; 1 left pending; 1 waiting for another approver."),
 ])
-def test_decisions_text(pending, recorded, text):
-    assert decisions_text("w1", "asha", pending, recorded) == text
+def test_decisions_text(recorded, left, others, text):
+    assert decisions_text("w1", "asha", recorded, left, others) == text

@@ -81,10 +81,12 @@ Above the table, the terminal says whether checking finished and how long it too
 
 ```
 Run inv-1: finished checking 6 lines in under 0.1 s.
-1 paid, 4 held, 1 cannot verify; 1 posted to the books; INR 0.00 spent on 7 calls, 2 of them reused (not paid again)
+1 paid, 4 held, 1 cannot verify; 1 posted to the books; INR 0.00 spent on 7 calls (2 reused at no cost)
 ```
 
-A reused call was answered from a response the run already had, so it cost nothing. A run that stopped at a cost or time limit says so instead, and so does one that is still running or was cut off by a crash (the same `run` command resumes it). `approve` ends with what it recorded and what it left pending (`2 decisions recorded by asha.`, `No decision recorded; 2 left pending.`), or says nothing was waiting. When an approved invoice or release is ready, it says how many (`Ready to settle: 1 invoice to pay, 1 release to post.`) and that repeating the run command with `--pay` settles them.
+A reused call was answered from a response the run already had, so it cost nothing. A run that stopped at a cost or time limit says so instead, and so does one that is still running or was cut off by a crash (the same `run` command resumes it).
+
+Before its report, `approve` says what it recorded and what it left pending (`2 decisions recorded by asha.`, `No decision recorded; 2 left pending.`), or that nothing was waiting. It shows no card you have already answered: an action above the two-approver threshold that you approved says `1 waiting for another approver`, and `approve --line` refuses a second decision on it, since only one per person counts. When something approved is ready, it says what (`Ready to settle: 1 invoice to pay, 1 release to post.`, or `1 payment to finish (started, not confirmed yet)` after a crash) and that repeating the run command with `--pay` settles it.
 
 Each fact cites the source, the URL, the exact field or passage, the record date where the source gives one, and when it was retrieved. Example from a real run: payee **Swiggy Limited**, from `results[2].snippet`, which reads "Name of the Listed Entity Swiggy Limited…" in a Crustdata web search response, retrieved 22 Nov 2026.
 

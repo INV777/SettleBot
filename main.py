@@ -25,6 +25,7 @@ from settlebot.report import (
     build_report,
     decisions_text,
     line_outcomes,
+    payments_to_resume,
     print_report,
     print_unit_economics,
     ready_to_settle_text,
@@ -155,8 +156,16 @@ def main(argv: list[str] | None = None) -> int:
                 print("To see the vendor holds: python main.py holds")
 
     if args.cmd == "approve":
+        if store.get_run(args.run_id) is None:
+            raise SystemExit(f"no run with id '{args.run_id}'")  # as `report` says it, before any decision text
         approver = args.approver or getpass.getuser()
         pending = approvals.pending_actions(store, cfg, args.run_id)
+
+        def decided(p: dict) -> bool:
+            """This approver has already answered this action. A second answer is never recorded (one row per approver),
+            so such an action waits for another approver; settle_run's cards and the console skip it too."""
+            return any(h["approver"] == approver for h in p["have"])
+
         if args.line is not None:
             match = [p for p in pending if p["item"]["line_no"] == args.line and (not args.action or p["action"] == args.action)]
             if not match:
@@ -166,11 +175,17 @@ def main(argv: list[str] | None = None) -> int:
                 print("pass --yes or --no", file=sys.stderr)
                 return 4
             p = match[0]
+            if decided(p):  # it printed "approved: ..." here, though nothing was recorded
+                print(f"nothing recorded: {approver} has already decided line {args.line} {p['action']}; it waits for "
+                      "another approver", file=sys.stderr)
+                return 4
             approvals.record(store, args.run_id, p["item"]["item_key"], p["action"], approver, args.yes, args.reason)
             print(f"{'approved' if args.yes else 'rejected'}: line {args.line} {p['action']} by {approver}")
         else:
             recorded = 0
             for p in pending:
+                if decided(p):
+                    continue
                 answer = _ask(approvals.decision_card(p))
                 if answer is None:
                     break
@@ -178,8 +193,11 @@ def main(argv: list[str] | None = None) -> int:
                 approvals.record(store, args.run_id, p["item"]["item_key"], p["action"], approver, yes, reason)
                 recorded += 1
             # It ended "0 decision(s) recorded by root. Run again with --pay to settle." whatever happened.
-            print(decisions_text(args.run_id, approver, len(pending), recorded))
-        ready = ready_to_settle_text(line_outcomes(store, cfg, args.run_id, store.items(args.run_id)))
+            after = approvals.pending_actions(store, cfg, args.run_id)
+            print(decisions_text(args.run_id, approver, recorded, left=sum(not decided(p) for p in after),
+                                 others=sum(decided(p) for p in after)))
+        ready = ready_to_settle_text(line_outcomes(store, cfg, args.run_id, store.items(args.run_id)),
+                                     resume=len(payments_to_resume(store, cfg, args.run_id)))
         if ready:
             print(ready)
 
