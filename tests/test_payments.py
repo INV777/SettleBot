@@ -11,7 +11,16 @@ import main as cli
 from settlebot import approvals, rechecks
 from settlebot.config import load_config
 from settlebot.payments import FakeProvider, receipt_for, settle
-from settlebot.report import about_test_charges, build_report, line_outcomes, print_report, settlement_text
+from settlebot.report import (
+    OUTCOME_WORDS,
+    about_test_charges,
+    build_report,
+    decisions_text,
+    line_outcomes,
+    print_report,
+    run_header,
+    settlement_text,
+)
 from settlebot.runner import Runner, settle_run
 from settlebot.store import Store
 
@@ -113,7 +122,7 @@ def test_a_released_duplicate_says_where_it_was_posted(env, capsys):
                                     "account": f"{journal['account_code']} {journal['account_name']}"}
 
     print_report(report, line_outcomes(store, cfg, "p1", store.items("p1")))
-    printed = next(x for x in capsys.readouterr().out.splitlines() if x.lstrip().startswith("3 "))
+    printed = _report_lines(capsys.readouterr().out)[3]  # line 3's row (the header may start with a count of 3, too)
     assert "released, posted to line 1's payee and account" in printed and "possible duplicate" not in printed
 
 
@@ -309,3 +318,113 @@ def test_settlement_text(counts, text):
 def test_the_terminal_says_which_charges_are_tests_as_the_console_does(n, of, text):
     """The terminal's cost lines said "Test charges: 1 of the 1"; they now use the console's words (#28)."""
     assert about_test_charges(n, of) == text
+
+
+def _header(out):
+    """The two lines above the terminal report's table, from the last report printed."""
+    lines = out.splitlines()
+    top = max(i for i, x in enumerate(lines) if x.startswith("Run "))
+    return lines[top], lines[top + 1]
+
+
+def test_the_terminal_header_says_how_the_run_went_in_words(tmp_path, capsys):
+    """The terminal report opened with a debug line, `Run w1  status=DONE  cost=INR 0.00  (0.00/line)  time=0.0s
+    calls=5 (cache hits 2)`: DONE with five of six lines waiting for a person, and a paid invoice still counted among
+    nothing at all. It now says whether checking finished and how long it took, then counts where the lines ended up
+    in the console's words, so the count moves from verified to paid once the invoice is paid."""
+    common = ["--db", str(tmp_path / "s.db"), "--out", str(tmp_path / "o"), "--config", str(ROOT / "config.yaml")]
+    assert cli.main(["run", str(INVOICES), "--run-id", "w1", "--fake", *common]) == 0
+    first, second = _header(capsys.readouterr().out)
+    assert re.fullmatch(r"Run w1: finished checking 6 lines in (under 0\.1 s|\d+\.\d s)\.", first)
+    # Line 1 verified (and posted); 2, 5 and 6 held as fraud, 3 as a duplicate of 1; 4's vendor is unknown. Lines 1 and
+    # 3 share a vendor, so two lookups reuse an answer the run already had.
+    assert second == ("1 verified, 4 held, 1 cannot verify; 1 posted to the books; "
+                      "INR 0.00 spent on 5 calls, 2 of them reused (not paid again)")
+    assert cli.main(["approve", "--run-id", "w1", "--line", "1", "--action", "PAY", "--yes", "--approver", "asha",
+                     *common]) == 0
+    pay = ["--pay", "--pay-provider", "fake", "--fake-remote-db", str(tmp_path / "remote.db")]
+    assert cli.main(["run", str(INVOICES), "--run-id", "w1", "--fake", *pay, *common]) == 0
+    out = capsys.readouterr().out
+    assert _header(out)[1].startswith("1 paid, 4 held, 1 cannot verify; 1 posted to the books; INR 0.00 spent on ")
+    assert "status=" not in out and "cache hits" not in out and "time=" not in out
+
+
+def _report(status, *, lines=1, elapsed=0.04, cost=0.0, calls=0, reused=0, replay=None):
+    rows = [{"line": n, "posted_entry": None} for n in range(1, lines + 1)]
+    return {"run_id": "r1", "status": status, "elapsed_seconds": elapsed, "lines": rows, "total_cost_inr": cost,
+            "ledger_calls": calls, "cache_hits": reused, "replay": replay}
+
+
+@pytest.mark.parametrize("report, outcomes, header", [
+    (_report("DONE", lines=2, elapsed=12.345, cost=3.354, calls=7, reused=7),
+     {1: ("verified", None), 2: ("payment_rejected", None)},
+     ["Run r1: finished checking 2 lines in 12.3 s.",
+      "1 verified, 1 payment rejected; 0 posted to the books; INR 3.35 spent on 7 calls, all 7 reused (not paid again)"]),
+    (_report("DONE", calls=1, reused=1, replay={"calls": 1, "credits": 1.0}), {1: ("cannot_verify", None)},
+     ["Run r1: finished checking 1 line in under 0.1 s.",
+      "1 cannot verify; 0 posted to the books; INR 0.00 spent (replay) on 1 call, reused (not paid again)"]),
+    (_report("LIMIT_REACHED", lines=3, cost=1250.5, calls=40),
+     {1: ("held", None), 2: ("cannot_verify", None), 3: ("cannot_verify", None)},
+     ["Run r1: stopped at a cost or time limit; the remaining lines were left unverified.",
+      "1 held, 2 cannot verify; 0 posted to the books; INR 1,250.50 spent on 40 calls"]),
+    (_report("RUNNING", lines=2, calls=1), {1: ("verified", None), 2: ("to_check", None)},
+     ["Run r1: checking is not finished (still running, or cut off by a crash). The same run command resumes it; "
+      "finished steps are skipped.",
+      "1 verified, 1 still to check; 0 posted to the books; INR 0.00 spent on 1 call"]),
+])
+def test_run_header(report, outcomes, header):
+    assert run_header(report, outcomes) == header
+
+
+def test_the_terminal_counts_outcomes_in_the_consoles_words_and_order():
+    """The header counts line_outcomes' outcomes as the console's list of runs and run page do (OUTCOME_WORDS in
+    app.js); the two lists must not drift apart."""
+    js = (ROOT / "settlebot" / "web" / "static" / "app.js").read_text(encoding="utf-8")
+    block = re.search(r"const OUTCOME_WORDS = \[(.*?)\];", js, re.S)
+    assert block, "OUTCOME_WORDS not found in app.js"
+    assert tuple(re.findall(r'\["([^"]+)", "([^"]+)", "([^"]+)"\]', block.group(1))) == OUTCOME_WORDS
+
+
+def test_approve_says_what_it_recorded_and_what_is_ready_to_settle(tmp_path, capsys, monkeypatch):
+    """`approve` ended "0 decision(s) recorded by root. Run again with --pay to settle." whatever happened: when
+    nobody answered a card, and when nothing was waiting at all. It now says what was recorded and what was left
+    pending, and points to --pay only when an approved invoice or release is ready to be paid or posted."""
+    common = ["--db", str(tmp_path / "s.db"), "--out", str(tmp_path / "o"), "--config", str(ROOT / "config.yaml")]
+    assert cli.main(["run", str(INVOICES), "--run-id", "w1", "--fake", *common]) == 0
+    approve = ["approve", "--run-id", "w1", "--approver", "asha", *common]
+
+    def no_answer(prompt=""):
+        raise EOFError
+
+    monkeypatch.setattr("builtins.input", no_answer)
+    capsys.readouterr()
+    assert cli.main(approve) == 0                    # two cards: pay line 1, release line 3 (a duplicate of 1)
+    out = capsys.readouterr().out
+    assert "No decision recorded; 2 left pending.\n" in out
+    assert "Ready to settle" not in out and "--pay" not in out and "decision(s)" not in out
+
+    monkeypatch.setattr("builtins.input", lambda prompt="": "y")
+    assert cli.main(approve) == 0
+    out = capsys.readouterr().out
+    assert ("2 decisions recorded by asha.\nReady to settle: 1 invoice to pay, 1 release to post. To settle, repeat "
+            "the run command with --pay added (the same file, --run-id and other options).\n") in out
+
+    assert cli.main(approve) == 0                    # nothing left to decide; both still ready to settle
+    assert ("Nothing in run w1 is waiting for a decision.\nReady to settle: 1 invoice to pay, 1 release to post."
+            in capsys.readouterr().out)
+    pay = ["--pay", "--pay-provider", "fake", "--fake-remote-db", str(tmp_path / "remote.db")]
+    assert cli.main(["run", str(INVOICES), "--run-id", "w1", "--fake", *pay, *common]) == 0
+    capsys.readouterr()
+    assert cli.main(approve) == 0                    # paid and posted: nothing to decide, nothing ready
+    out = capsys.readouterr().out
+    assert "Nothing in run w1 is waiting for a decision.\n" in out and "Ready to settle" not in out
+
+
+@pytest.mark.parametrize("pending, recorded, text", [
+    (0, 0, "Nothing in run w1 is waiting for a decision."),
+    (1, 1, "1 decision recorded by asha."),
+    (3, 2, "2 decisions recorded by asha; 1 left pending."),
+    (2, 0, "No decision recorded; 2 left pending."),
+])
+def test_decisions_text(pending, recorded, text):
+    assert decisions_text("w1", "asha", pending, recorded) == text

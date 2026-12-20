@@ -23,9 +23,11 @@ from settlebot.config import load_config, load_dotenv
 from settlebot.payments import PaymentError, build_provider
 from settlebot.report import (
     build_report,
+    decisions_text,
     line_outcomes,
     print_report,
     print_unit_economics,
+    ready_to_settle_text,
     settlement_text,
     unit_economics,
     write_report,
@@ -175,7 +177,11 @@ def main(argv: list[str] | None = None) -> int:
                 yes, reason = answer
                 approvals.record(store, args.run_id, p["item"]["item_key"], p["action"], approver, yes, reason)
                 recorded += 1
-            print(f"{recorded} decision(s) recorded by {approver}. Run again with --pay to settle.")
+            # It ended "0 decision(s) recorded by root. Run again with --pay to settle." whatever happened.
+            print(decisions_text(args.run_id, approver, len(pending), recorded))
+        ready = ready_to_settle_text(line_outcomes(store, cfg, args.run_id, store.items(args.run_id)))
+        if ready:
+            print(ready)
 
     billing.meter(store, cfg, args.run_id)  # charge each line finished without a person, once (billing.py)
     report = build_report(store, args.run_id)
