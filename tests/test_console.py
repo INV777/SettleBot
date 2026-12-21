@@ -304,6 +304,43 @@ def test_list_of_runs_says_what_was_paid_released_and_waiting(client, tmp_path):
 
 
 
+def test_paying_the_invoice_sample_again_in_a_second_run(client, tmp_path):
+    """The console's "Pay approved invoices" crashed on any re-run of the invoice sample: both runs share the
+    console's database and simulated provider, a receipt depends only on the file and the line, and the second run's
+    payment worker died with a TypeError once its line 1 was approved. Now the second run offers no approval for line
+    1, its payment worker finishes, nothing is paid twice, and the page says which run paid the line."""
+    first = start(client, sample="invoices", mode="fixtures")
+    wait_idle(client, first)
+    r = client.post(f"/api/runs/{first}/decisions", json={"line": 1, "action": "PAY", "approve": True, "approver": "Asha"})
+    assert r.status_code == 200, r.text
+    assert client.post(f"/api/runs/{first}/settle").status_code == 200
+    wait_idle(client, first)
+
+    second = start(client, sample="invoices", mode="fixtures")
+    d = wait_idle(client, second)
+    line = d["lines"][0]
+    assert (line["status"], line["outcome"], line["waiting"], line["payment"]) == ("VERIFIED", "paid_elsewhere", None,
+                                                                                    None)
+    assert line["paid_in"]["run_id"] == first and line["paid_in"]["status"] == "CREATED"
+    assert line["paid_in"]["label"] == client.get(f"/api/runs/{first}").json()["meta"]["label"]
+    assert [p["line"] for p in d["pending"]] == [3]           # line 3, a duplicate, still asks; line 1 doesn't
+    assert d["outcomes"] == {"paid_elsewhere": 1, "held": 4, "cannot_verify": 1}
+    r = client.post(f"/api/runs/{second}/decisions", json={"line": 1, "action": "PAY", "approve": True, "approver": "Ravi"})
+    assert r.status_code == 409
+    # Paying the second run (it has line 3 to decide, nothing to pay) runs to the end and pays nothing.
+    assert client.post(f"/api/runs/{second}/settle").status_code == 200
+    d = wait_idle(client, second)
+    assert d["worker"]["exit_code"] == 0 and d["log"] == ""
+    assert d["lines"][0]["outcome"] == "paid_elsewhere" and d["totals"]["paid_twice"] == 0
+    remote = sqlite3.connect(tmp_path / "data" / "fake_provider.db")
+    assert remote.execute("SELECT COUNT(*) FROM orders").fetchone()[0] == 1
+    store = Store(tmp_path / "data" / "console.db")
+    assert store.one("SELECT COUNT(*) AS n FROM payments")["n"] == 1  # ty: ignore[not-subscriptable]
+    assert client.get(f"/api/runs/{first}").json()["lines"][0]["outcome"] == "paid"  # the first run is unchanged
+    js = (ROOT / "settlebot" / "web" / "static" / "app.js").read_text(encoding="utf-8")
+    assert 'l.outcome === "paid_elsewhere" && l.paid_in' in js and "function paidInText(o)" in js
+
+
 def test_run_page_says_where_each_line_ended_up_and_offers_only_what_settling_does(client, tmp_path):
     """The run page used to stamp a verified invoice "Verified, posted" even after a person rejected its payment, and
     worked out its "approved items ready" list from the approvals on its own: any approval counted, so an approved

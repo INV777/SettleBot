@@ -225,8 +225,8 @@ def settlement_text(counts: dict[str, int]) -> str:
     again in the next: "paid so far", so a second `--pay` doesn't read as a second payment."""
     parts = [text for key, text in (
         ("paid", _count(counts.get("paid", 0), "invoice paid so far", "invoices paid so far")),
-        ("paid_elsewhere", _count(counts.get("paid_elsewhere", 0), "invoice already paid in another run, not paid again",
-                                  "invoices already paid in other runs, not paid again")),
+        ("paid_elsewhere", _count(counts.get("paid_elsewhere", 0), "invoice already paid in another run",
+                                  "invoices already paid in other runs")),
         ("released", _count(counts.get("released", 0), "duplicate released and posted so far",
                             "duplicates released and posted so far")),
         ("waiting", f"{counts.get('waiting', 0)} waiting for approval"),
