@@ -763,7 +763,7 @@ function renderRun(data) {
         <div><dt>Outsourced AP, per invoice</dt><dd>${ue.benchmark_inr_per_line ? money(ue.benchmark_inr_per_line) : "–"}</dd></div>
         <div><dt>Margin${ue.replay ? " at live cost" : ""}</dt><dd>${ue.margin_pct == null ? "–" : ue.margin_pct + "%"}</dd></div>
       </dl>
-      <p class="small muted">We charge only for lines finished without a person, once each: ${plural(ue.finished_lines, "line", "lines")} of ${ue.lines} so far${ue.not_charged_yet ? `, and ${plural(ue.not_charged_yet, "line isn’t", "lines aren’t")} finished yet (an invoice is charged once it is paid)` : ""}.${ue.paid_in_other_runs ? ` ${plural(ue.paid_in_other_runs, "invoice was", "invoices were")} paid or started by another run of the same file, and ${ue.paid_in_other_runs === 1 ? "is" : "are"} not charged here.` : ""}${testChargesText(ue)} Benchmark: <a href="${esc(ue.benchmark_source_url)}">Pazy’s guide to AP outsourcing in India</a>, low end of ₹50–80 per invoice.</p>` : ""}
+      <p class="small muted">We charge only for lines finished without a person, once each: ${plural(ue.finished_lines, "line", "lines")} of ${ue.lines} so far${ue.not_charged_yet ? `, and ${plural(ue.not_charged_yet, "line isn’t", "lines aren’t")} finished yet (an invoice is charged once it is paid)` : ""}.${ue.paid_in_other_runs ? ` ${plural(ue.paid_in_other_runs, "invoice is", "invoices are")} paid (or being paid) by another run of the same file, so not charged here.` : ""}${testChargesText(ue)} Benchmark: <a href="${esc(ue.benchmark_source_url)}">Pazy’s guide to AP outsourcing in India</a>, low end of ₹50–80 per invoice.</p>` : ""}
       <div id="calls"><p class="muted small">Open this section to load every call this run made.</p></div>
     </details>`;
 
