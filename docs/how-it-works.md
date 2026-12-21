@@ -99,8 +99,9 @@ Files from a bank or accounts package are read before step 1 by `settlebot/impor
 - **Item keys** come from the input file's hash plus the line number, so two identical lines never collide.
 - **Payments:**
   1. Write `IN_FLIGHT` with receipt `sb_` + 32 hex characters (under Razorpay's 40-character limit).
-  2. On restart, look up the receipt at Razorpay first, and adopt the order if it exists.
+  2. On restart, look up the receipt it was started with at Razorpay first, and adopt the order if it exists.
   3. Create a new order only if none exists.
+- **One payment per line across runs.** The receipt depends only on the file and the line, so the same file run again under a new run id has the same receipts. Such a run never pays or adopts a line another run paid or started paying: it asks no one to approve it, and says "paid in another run" (or "being paid" until that run confirms it). Before it records a payment as started, a run checks for another run's payment of the line inside the same write transaction, so two workers can't both send it, even under different receipt prefixes. The line is charged by the run that paid it.
 
 ## Approvals and privacy
 
@@ -116,7 +117,7 @@ Every external call writes a ledger row with provider, operation, units, INR cos
 
 Revenue is what was charged (`billing.py`), test charges included. A line is charged `finance.price_inr_per_line` once, when it is finished without a person: a bank line when it is verified and posted, an invoice when it is paid. A held line is never charged, even after a person releases it. Neither is a payment a person rejected, or an invoice whose vendor a re-check held after the invoice was checked and before its payment started, since a person had to clear that hold. A verified invoice waiting for approval or payment is charged when it is paid.
 
-A run is metered after verification, after settling (even if settling stops half-way), at the end of every command, and whenever the console shows a run with no worker running. Each charge is a row with a fixed id made from the run and the line, written with `INSERT OR IGNORE`, so a resume, a second `--pay` or a re-printed report never adds a second one. Each run is billed on its own: the same file run again under a new run id is charged again. The price and the customer come from the config the run started with, so a later config can't change them.
+A run is metered after verification, after settling (even if settling stops half-way), at the end of every command, and whenever the console shows a run with no worker running. Each charge is a row with a fixed id made from the run and the line, written with `INSERT OR IGNORE`, so a resume, a second `--pay` or a re-printed report never adds a second one. Each run is billed on its own: the same file run again under a new run id is charged again, except for an invoice another run paid or started paying, which this run never pays and so never charges. The price and the customer come from the config the run started with, so a later config can't change them.
 
 `out/<run-id>/charges.jsonl` lists the charges as CloudEvents 1.0 records whose `id` is the charge id, for a billing system to drop repeats. Charges from recorded or fixture data, or from a simulated or test-mode payment (today every payment, since Razorpay runs in test mode), have the event type `settlebot.line.finished.test` and `data.test: true`, and must never be invoiced.
 
@@ -132,7 +133,7 @@ The suite earned its place on its first run: it found a re-sent invoice with a c
 
 | Requirement | How it is checked | Result |
 | --- | --- | --- |
-| Every `VERIFIED` fact is sourced: its quote appears verbatim in a response stored during the run | `grounding.py` on every fact; tests replay real Crustdata responses | 266 tests and the 52-case evaluation suite pass offline; CI runs both on Linux and Windows for every push |
+| Every `VERIFIED` fact is sourced: its quote appears verbatim in a response stored during the run | `grounding.py` on every fact; tests replay real Crustdata responses | 274 tests and the 52-case evaluation suite pass offline; CI runs both on Linux and Windows for every push |
 | Duplicates are never posted or paid; changed bank details are blocked; an unidentifiable payee gives `CANNOT_VERIFY`, not a guess | Fixture batches in `tests/` (`PAYTM*SHARMA TRD` must end as cannot verify) | Pass |
 | Restarts are exactly-once | `scripts/kill_test.py --rounds 20` (kills during verification) and `--pay --rounds 20` (kills during payment) | 20/20 rounds in each. In the payment test, 8 kills landed after the order reached Razorpay but before it was recorded; each restart adopted the order. Both tests also check that exactly the finished lines are charged, once each |
 | Limits hold: cost under `limits.max_cost_inr`, active time under `limits.max_time_seconds` | Guard checks before every paid call | Remaining lines fail closed to `CANNOT_VERIFY` |
