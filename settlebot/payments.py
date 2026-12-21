@@ -4,6 +4,8 @@
    receipt (prefix + 32 hex chars of the item key; Razorpay allows at most 40).
 2. On any (re)start, an IN_FLIGHT payment is first looked up at the provider by receipt;
    if it exists it is adopted, and only if it does not is a new order created.
+3. The receipt depends only on the file and the line, so a line has one payment across runs: another run of the same
+   file finds the first run's payment and never pays or adopts it (paid_in_another_run).
 """
 from __future__ import annotations
 
@@ -108,22 +110,71 @@ def receipt_for(cfg: dict[str, Any], item_key: str) -> str:
     return receipt
 
 
+def paid_in_another_run(store: Store, run_id: str, item_key: str) -> dict | None:
+    """The payment another run made or started for this line, when this run has none of its own; else None.
+
+    An item key is the line's position in a file of the same bytes (LineItem.item_key), so another run with the same
+    key was given the same file: it is the same invoice. Its receipt is the same too, and receipts are unique, so this
+    run could never record a payment of its own for it. settle() never pays or adopts such a line: it is paid once,
+    by the run that started paying it. Matched on the item key, not only on the receipt, so a changed receipt prefix
+    can't turn it into a new order. pending_actions asks no one to approve paying it, and line_outcomes, settle_run,
+    build_report and billing all say where it was paid."""
+    if store.one("SELECT 1 FROM payments WHERE run_id=? AND item_key=?", (run_id, item_key)):
+        return None
+    row = store.one("SELECT * FROM payments WHERE item_key=? AND run_id<>? ORDER BY created_at, run_id LIMIT 1",
+                    (item_key, run_id))
+    return dict(row) if row else None
+
+
+def paid_in_other_runs(store: Store, run_id: str) -> dict[str, dict]:
+    """paid_in_another_run for every line of a run at once, by item key: for the report and the console's polls."""
+    own = {r["item_key"] for r in store.q("SELECT item_key FROM payments WHERE run_id=?", (run_id,))}
+    out: dict[str, dict] = {}
+    for r in store.q("SELECT p.* FROM payments p JOIN items i ON i.item_key = p.item_key AND i.run_id = ? "
+                     "WHERE p.run_id <> ? ORDER BY p.created_at, p.run_id", (run_id, run_id)):
+        if r["item_key"] not in own:
+            out.setdefault(r["item_key"], dict(r))
+    return out
+
+
+def _own_row(store: Store, run_id: str, item_key: str) -> dict:
+    row = store.one("SELECT * FROM payments WHERE run_id=? AND item_key=?", (run_id, item_key))
+    if row is None:  # settle() wrote this row before calling here, and payment rows are never deleted mid-run
+        raise PaymentError(f"payment row for line {item_key} of run {run_id} is missing")
+    return dict(row)
+
+
 def settle(store: Store, ledger: Ledger, provider: Provider, cfg: dict[str, Any], run_id: str,
            item_key: str, amount_paise: int, notes: dict[str, str], may_create: bool = True) -> dict | None:
     """Pay once. With may_create=False (the vendor is on hold) nothing new is sent: a payment that was already
     in flight is still looked up and adopted if the provider has it, and otherwise waits. Returns the payment
-    row, or None when no payment was ever started."""
+    row, or None when no payment was ever started.
+
+    A line that another run paid or started paying (paid_in_another_run: the same line of the same file) is never paid
+    or adopted here, and nothing is sent to the provider: the other run's row is returned untouched, so check
+    row["run_id"]. A second run of the same file used to crash here, after the provider lookup found the first run's
+    order and there was no row of this run's to record it in."""
     receipt = receipt_for(cfg, item_key)
     row = store.one("SELECT * FROM payments WHERE run_id=? AND item_key=?", (run_id, item_key))
     if row and row["status"] == "CREATED":
         return dict(row)
     if row is None:
+        other = paid_in_another_run(store, run_id, item_key)
+        if other:
+            return other
         if not may_create:
             return None
         with store.tx() as c:
             c.execute("INSERT OR IGNORE INTO payments (run_id, item_key, receipt, status, provider, amount_paise,"
                       " created_at, updated_at) VALUES (?,?,?,?,?,?,?,?)",
                       (run_id, item_key, receipt, "IN_FLIGHT", provider.name, amount_paise, now_iso(), now_iso()))
+        if store.one("SELECT 1 FROM payments WHERE run_id=? AND item_key=?", (run_id, item_key)) is None:
+            # The insert was ignored: another run's worker took this receipt between the check above and the insert.
+            # That run pays it; this one sends nothing.
+            taken = store.one("SELECT * FROM payments WHERE receipt=?", (receipt,))
+            if taken is None:
+                raise PaymentError(f"payment row for receipt {receipt} is missing")
+            return dict(taken)
 
     t0 = time.monotonic()
     existing = provider.find_by_receipt(receipt)          # reconcile before (re)trying
@@ -131,7 +182,7 @@ def settle(store: Store, ledger: Ledger, provider: Provider, cfg: dict[str, Any]
                   latency_ms=int((time.monotonic() - t0) * 1000), detail=receipt)
     if existing is None:
         if not may_create:          # still IN_FLIGHT: nothing is sent while the vendor is on hold
-            return dict(store.one("SELECT * FROM payments WHERE run_id=? AND item_key=?", (run_id, item_key)))  # ty: ignore[no-matching-overload]
+            return _own_row(store, run_id, item_key)
         t0 = time.monotonic()
         existing = provider.create(receipt, amount_paise, notes)
         ledger.record(provider=provider.name, op="create_order", ok=True, item_key=item_key, step="pay",
@@ -142,4 +193,4 @@ def settle(store: Store, ledger: Ledger, provider: Provider, cfg: dict[str, Any]
     with store.tx() as c:
         c.execute("UPDATE payments SET status='CREATED', provider_id=?, updated_at=? WHERE run_id=? AND item_key=?",
                   (existing.get("id"), now_iso(), run_id, item_key))
-    return dict(store.one("SELECT * FROM payments WHERE run_id=? AND item_key=?", (run_id, item_key)))  # ty: ignore[no-matching-overload]
+    return _own_row(store, run_id, item_key)

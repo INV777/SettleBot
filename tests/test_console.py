@@ -267,6 +267,11 @@ def test_list_of_runs_says_what_was_paid_released_and_waiting(client, tmp_path):
     # Invoices: line 1 is verified and needs a payment approval, line 3 is a duplicate a person may release.
     assert listed(invoices) == ({"verified": 1, "held": 4, "cannot_verify": 1}, {"decide": 2})
 
+    # A payment a person rejected is not "verified": it will not be paid. (Decided before the first run pays line 1:
+    # both runs are the same sample file, so once one of them has paid the line, the other is asked nothing about it.)
+    decide(rejected, 1, "PAY", False)
+    assert listed(rejected) == ({"payment_rejected": 1, "held": 4, "cannot_verify": 1}, {"decide": 1})
+
     # A re-check puts line 1's vendor on hold: its invoice is held, and no payment approval is asked for it.
     store, cfg = Store(tmp_path / "data" / "console.db"), load_config(ROOT / "config.yaml")
     vendor = load_vendor_master({**cfg, "vendor_master": ROOT / cfg["vendor_master"]})["V001"]
@@ -285,6 +290,9 @@ def test_list_of_runs_says_what_was_paid_released_and_waiting(client, tmp_path):
     assert listed(invoices) == ({"paid": 1, "held": 4, "cannot_verify": 1}, {"decide": 1})
     decide(invoices, 3, "RELEASE_HOLD", False)    # the duplicate stays held, and nothing is waiting any more
     assert listed(invoices) == ({"paid": 1, "held": 4, "cannot_verify": 1}, {})
+    # The other run of the same file never pays line 1 now: it was paid once, by the first run, whatever this run's
+    # own rejection said.
+    assert listed(rejected) == ({"paid_elsewhere": 1, "held": 4, "cannot_verify": 1}, {"decide": 1})
 
     # Bank lines: releasing the duplicate (line 3) leaves it ready to post; once posted it is "released".
     assert listed(bank) == ({"verified": 2, "held": 1, "cannot_verify": 1}, {"decide": 1})
@@ -294,9 +302,6 @@ def test_list_of_runs_says_what_was_paid_released_and_waiting(client, tmp_path):
     wait_idle(client, bank)
     assert listed(bank) == ({"verified": 2, "released": 1, "cannot_verify": 1}, {})
 
-    # A payment a person rejected is not "verified": it will not be paid.
-    decide(rejected, 1, "PAY", False)
-    assert listed(rejected) == ({"payment_rejected": 1, "held": 4, "cannot_verify": 1}, {"decide": 1})
 
 
 def test_run_page_says_where_each_line_ended_up_and_offers_only_what_settling_does(client, tmp_path):

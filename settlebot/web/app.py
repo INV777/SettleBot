@@ -411,6 +411,15 @@ def create_app(data_dir: str | Path | None = None, config_path: str | Path | Non
             raw = raws[row["line"]]
             st = steps.get(keys[row["line"]], {})
             outcome, waiting = outcomes[row["line"]]
+            if row["paid_in"]:
+                # The run that paid this line, named only when this browser may open it: in the public demo another
+                # visitor's run is private, so the page says "another run".
+                other = workers.load_meta(row["paid_in"]["run_id"])
+                if other is not None and not visible(other, owner):
+                    other = None
+                row = {**row, "paid_in": {**row["paid_in"], "run_id": other["run_id"] if other else None,
+                                          "label": other.get("label") if other else None,
+                                          "created_at": other.get("created_at") if other else None}}
             lines.append({**row, "outcome": outcome, "waiting": waiting,
                           "steps": [{"step": s, **st.get(s, {"status": "WAITING", "attempts": 0})} for s in STEPS],
                           "invoice_no": raw.get("invoice_no"), "vendor_id": raw.get("vendor_id"),
