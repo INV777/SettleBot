@@ -197,6 +197,35 @@ def test_demo_runs_from_your_own_file_are_private(demo):
     assert posted in seen_by(ALICE) and posted not in seen_by(BOB)
 
 
+def test_demo_never_names_another_visitors_run_that_paid_a_line(demo):
+    """In the public demo every run shares one database and one simulated provider, so when two visitors run the same
+    invoices, the second never pays the line the first one paid. The second visitor's page says it was paid in another
+    run, without naming that run: it is private to the first visitor's browser."""
+    lines = json.loads((ROOT / "tests" / "fixtures" / "invoices_sample.json").read_text(encoding="utf-8"))
+    alice = demo.post("/api/runs", headers=ALICE, json={"mode": "fixtures", "lines": lines}).json()["run_id"]
+    wait_idle(demo, alice, ALICE)
+    assert demo.post(f"/api/runs/{alice}/decisions", headers=ALICE,
+                     json={"line": 1, "action": "PAY", "approver": "Alice", "approve": True}).status_code == 200
+    assert demo.post(f"/api/runs/{alice}/settle", headers=ALICE).status_code == 200
+    wait_idle(demo, alice, ALICE)
+    assert demo.get(f"/api/runs/{alice}", headers=ALICE).json()["lines"][0]["outcome"] == "paid"
+
+    bob = demo.post("/api/runs", headers=BOB, json={"mode": "fixtures", "lines": lines}).json()["run_id"]
+    line = wait_idle(demo, bob, BOB)["lines"][0]
+    assert line["outcome"] == "paid_elsewhere" and line["paid_in"]["status"] == "CREATED"
+    assert line["paid_in"]["run_id"] is None and line["paid_in"]["label"] is None
+    assert line["paid_in"]["created_at"] is None and alice not in json.dumps(line)
+    # Bob's payment worker prints its report into a log that his page shows if the worker is crashed: it doesn't name
+    # Alice's run either.
+    assert demo.post(f"/api/runs/{bob}/settle", headers=BOB).status_code == 200
+    wait_idle(demo, bob, BOB)
+    log = demo.app_.state.workers.log_tail(bob, chars=1_000_000)
+    assert "[paid in another run (order_fake_" in log and alice not in log
+    # Alice, had she run the same lines twice, would see her own run named.
+    again = demo.post("/api/runs", headers=ALICE, json={"mode": "fixtures", "lines": lines}).json()["run_id"]
+    assert wait_idle(demo, again, ALICE)["lines"][0]["paid_in"]["run_id"] == alice
+
+
 def test_demo_deletes_private_runs_and_uploads_after_an_hour(demo):
     paths, store_path = demo.app_.state.paths, demo.app_.state.paths.db
     imp = upload(demo, "statement_signed_two_sheets.xlsx", ALICE).json()

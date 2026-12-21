@@ -64,7 +64,7 @@ def test_verified_bank_lines_are_charged_once_and_held_lines_never(tmp_path, sto
     assert all(c["outcome"] == "posted" and c["price_paise"] == 1200 for c in got.values())
     assert got[1]["charge_id"] == billing.charge_id("r1", key(store, "r1", 1))
     assert billing.summary(store, "r1") == {"charged_lines": 2, "charged_inr": 24.0, "test_lines": 2,
-                                            "not_charged_yet": 0, "never_charged": 2}
+                                            "not_charged_yet": 0, "never_charged": 2, "paid_in_other_runs": 0}
 
 
 def test_an_invoice_is_charged_when_it_is_paid_and_not_before(tmp_path, store, cfg):
@@ -82,7 +82,7 @@ def test_an_invoice_is_charged_when_it_is_paid_and_not_before(tmp_path, store, c
     got = charged(store)
     assert set(got) == {1} and got[1]["outcome"] == "paid" and got[1]["reference"] == receipt_for(cfg, k)
     assert billing.summary(store, "r1") == {"charged_lines": 1, "charged_inr": 12.0, "test_lines": 1,
-                                            "not_charged_yet": 0, "never_charged": 5}
+                                            "not_charged_yet": 0, "never_charged": 5, "paid_in_other_runs": 0}
 
 
 def test_a_payment_a_person_rejected_is_never_charged(tmp_path, store, cfg):

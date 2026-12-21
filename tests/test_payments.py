@@ -8,7 +8,7 @@ from pathlib import Path
 import pytest
 
 import main as cli
-from settlebot import approvals, rechecks
+from settlebot import approvals, billing, payments, rechecks
 from settlebot.config import load_config
 from settlebot.payments import FakeProvider, receipt_for, settle
 from settlebot.report import (
@@ -17,6 +17,7 @@ from settlebot.report import (
     build_report,
     decisions_text,
     line_outcomes,
+    payments_to_resume,
     print_report,
     run_header,
     settlement_text,
@@ -71,6 +72,131 @@ def test_crash_after_order_created_adopts_it(env):
     row = settle(store, runner.ledger, provider, cfg, "p1", key, 4800000, {})
     assert row["status"] == "CREATED" and orders(provider) == 1  # ty: ignore[not-subscriptable]
     assert store.one("SELECT COUNT(*) AS n FROM ledger WHERE op='adopt_existing_order'")["n"] == 1
+
+
+def _second_run(store, cfg, tmp_path, run_id="p2"):
+    """Another run of the same invoice file, in the same database: the same lines, so the same item keys."""
+    second = Runner(store, cfg, run_id, INVOICES, {"sources": ["fake"], "no_llm": True, "out_dir": str(tmp_path / "o")})
+    second.run()
+    return second
+
+
+def _started(store, cfg, run_id, key):
+    """A payment recorded as started (IN_FLIGHT) and not confirmed: its worker died, or is still going."""
+    with store.tx() as c:
+        c.execute("INSERT INTO payments (run_id, item_key, receipt, status, provider, amount_paise, created_at,"
+                  " updated_at) VALUES (?, ?, ?, 'IN_FLIGHT', 'fake', 4800000, 'x', 'x')",
+                  (run_id, key, receipt_for(cfg, key)))
+
+
+def _with_prefix(cfg, prefix):
+    return {**cfg, "payments": {**cfg.get("payments", {}), "receipt_prefix": prefix}}
+
+
+def _count(store, sql, *params):
+    return store.one(sql, params)["n"]
+
+
+def test_a_second_run_of_the_same_file_never_pays_a_line_the_first_run_paid(env, tmp_path):
+    """Paying the same invoice file in a second run crashed with `TypeError` in settle (`dict(None)`): a receipt
+    depends only on the file and the line, so the unique receipt dropped the second run's payment row, the provider
+    lookup found the first run's order, and there was no row of the second run's to record it in. Nothing was paid
+    twice, but the console's "Pay approved invoices" crashed on any re-run of the invoice sample. Now the second run
+    never pays or adopts the line, asks no one to approve it, and says it was paid in the first run."""
+    cfg, store, runner, provider, key = env
+    approvals.record(store, "p1", key, "PAY", "asha", True)
+    assert settle_run(runner, provider)["paid"] == 1
+    second = _second_run(store, cfg, tmp_path)
+    assert store.one("SELECT item_key FROM items WHERE run_id='p2' AND line_no=1")["item_key"] == key
+
+    # Nobody is asked to approve paying it again, at the terminal or in the console.
+    assert 1 not in {p["item"]["line_no"] for p in approvals.pending_actions(store, cfg, "p2")}
+    assert 3 in {p["item"]["line_no"] for p in approvals.pending_actions(store, cfg, "p2")}  # its duplicate still asks
+    # An approval recorded in the second run anyway (how it crashed: approve there, then pay) changes nothing.
+    approvals.record(store, "p2", key, "PAY", "ravi", True)
+    counts = settle_run(second, provider)
+    assert counts["paid_elsewhere"] == 1 and counts["paid"] == 0 and counts["held"] == 0 and counts["waiting"] == 1
+    assert orders(provider) == 1
+    assert _count(store, "SELECT COUNT(*) AS n FROM payments WHERE run_id='p2'") == 0
+    assert _count(store, "SELECT COUNT(*) AS n FROM ledger WHERE run_id='p2' AND step='pay'") == 0  # nothing even asked
+    first = dict(store.one("SELECT * FROM payments WHERE run_id='p1'"))
+    assert settle(store, second.ledger, provider, cfg, "p2", key, 4800000, {}) == first
+    assert settle(store, second.ledger, provider, cfg, "p2", key, 4800000, {}, may_create=False) == first
+    assert orders(provider) == 1 and _count(store, "SELECT COUNT(*) AS n FROM payments") == 1
+
+    # Everything says where it was paid, and the first run is unchanged.
+    assert line_outcomes(store, cfg, "p2", store.items("p2"))[1] == ("paid_elsewhere", None)
+    assert line_outcomes(store, cfg, "p1", store.items("p1"))[1] == ("paid", None)
+    rows = {r["line"]: r for r in build_report(store, "p2")["lines"]}
+    assert rows[1]["payment"] is None and rows[1]["paid_in"] == {
+        "run_id": "p1", "status": "CREATED", "provider": "fake", "provider_id": first["provider_id"],
+        "receipt": receipt_for(cfg, key)}
+    assert all(r["paid_in"] is None for n, r in rows.items() if n != 1)
+    assert all(r["paid_in"] is None for r in build_report(store, "p1")["lines"])
+    # Charged once, by the run that paid it.
+    assert billing.meter(store, cfg, "p2") == 0 and billing.meter(store, cfg, "p1") == 1
+    assert billing.summary(store, "p2")["paid_in_other_runs"] == 1
+    assert billing.summary(store, "p2")["not_charged_yet"] == 0
+    assert billing.summary(store, "p1")["paid_in_other_runs"] == 0
+
+
+def test_a_line_another_run_started_paying_is_left_to_that_run(env, tmp_path):
+    """A payment the first run started, and a crash cut off before the provider answered, is finished by that run
+    (which asks the provider first), never by a second run of the same file: not even under a changed receipt prefix,
+    which made a new receipt, so the unique receipt didn't stop it and the second run placed a second order."""
+    cfg, store, runner, provider, key = env
+    approvals.record(store, "p1", key, "PAY", "asha", True)
+    _started(store, cfg, "p1", key)
+    second = _second_run(store, cfg, tmp_path)
+    approvals.record(store, "p2", key, "PAY", "ravi", True)
+    new_prefix = _with_prefix(cfg, "sb2_")
+    assert receipt_for(new_prefix, key) != receipt_for(cfg, key)
+    row = settle(store, second.ledger, provider, new_prefix, "p2", key, 4800000, {})
+    assert row is not None and row["run_id"] == "p1"
+    # Started, not paid: it says "being paid" and "paying", never "paid", until the first run confirms it.
+    counts = settle_run(second, provider)
+    assert counts["paying_elsewhere"] == 1 and counts["paid_elsewhere"] == 0 and orders(provider) == 0
+    assert settlement_text(counts) == ("After settling: 1 invoice being paid in another run, "
+                                       "1 waiting for approval.")
+    assert line_outcomes(store, cfg, "p2", store.items("p2"))[1] == ("paying", None)
+    assert build_report(store, "p2")["lines"][0]["paid_in"]["status"] == "IN_FLIGHT"
+    # The second run has nothing to resume; the first run finishes its own payment, once.
+    assert payments_to_resume(store, cfg, "p2") == [] and payments_to_resume(store, cfg, "p1") == [1]
+    assert settle_run(runner, provider)["paid"] == 1 and orders(provider) == 1
+    assert settle_run(second, provider)["paid_elsewhere"] == 1 and orders(provider) == 1
+    assert line_outcomes(store, cfg, "p2", store.items("p2"))[1] == ("paid_elsewhere", None)
+
+
+def test_two_runs_paying_the_same_line_at_once_send_it_once(env, tmp_path, monkeypatch):
+    """Two workers paying the same line of the same file in two runs at the same moment: the second run's first check
+    finds no payment, then the first run records its payment as started, under another receipt prefix, so the unique
+    receipt wouldn't drop the second run's insert. The second run checks again inside the transaction that would
+    record its own payment, sends nothing, and leaves the payment to the first."""
+    cfg, store, runner, provider, key = env
+    second = _second_run(store, cfg, tmp_path)
+    check = payments.paid_in_another_run
+
+    def first_run_starts_paying_now(*args):  # finds nothing, as the check did a moment before the first run's insert
+        _started(store, _with_prefix(cfg, "sb2_"), "p1", key)
+        monkeypatch.setattr(payments, "paid_in_another_run", check)
+
+    monkeypatch.setattr(payments, "paid_in_another_run", first_run_starts_paying_now)
+    row = settle(store, second.ledger, provider, cfg, "p2", key, 4800000, {})
+    assert row is not None and row["run_id"] == "p1" and row["status"] == "IN_FLIGHT"
+    assert orders(provider) == 0 and _count(store, "SELECT COUNT(*) AS n FROM payments WHERE run_id='p2'") == 0
+    assert _count(store, "SELECT COUNT(*) AS n FROM ledger WHERE run_id='p2' AND step='pay'") == 0
+
+
+def test_a_started_payment_is_looked_up_by_the_receipt_it_was_started_with(env):
+    """A run resumed after a crash made the receipt from the config of the day, so after a change of receipt prefix
+    it looked for an order the provider had never seen, and placed a second one beside the order it had placed before
+    the crash. It now looks up the receipt it recorded when it started paying."""
+    cfg, store, runner, provider, key = env
+    approvals.record(store, "p1", key, "PAY", "asha", True)
+    _started(store, cfg, "p1", key)
+    provider.create(receipt_for(cfg, key), 4800000, {})    # the order reached the provider, then the worker died
+    row = settle(store, runner.ledger, provider, _with_prefix(cfg, "sb2_"), "p1", key, 4800000, {})
+    assert row["status"] == "CREATED" and row["receipt"] == receipt_for(cfg, key) and orders(provider) == 1  # ty: ignore[not-subscriptable]
 
 
 def test_two_approvers_above_threshold(env):
@@ -305,6 +431,8 @@ def test_a_payment_run_says_what_settling_did_in_words(tmp_path, capsys):
     ({"paid": 0, "released": 2, "waiting": 3, "rejected": 1, "held": 1},
      "After settling: 2 duplicates released and posted so far, 3 waiting for approval, 1 rejected, "
      "1 not paid (vendor on hold after a re-check)."),
+    ({"paid": 1, "paid_elsewhere": 2, "waiting": 1}, "After settling: 1 invoice paid so far, 2 invoices already paid "
+                                                     "in other runs, 1 waiting for approval."),
 ])
 def test_settlement_text(counts, text):
     assert settlement_text(counts) == text
@@ -318,6 +446,39 @@ def test_settlement_text(counts, text):
 def test_the_terminal_says_which_charges_are_tests_as_the_console_does(n, of, text):
     """The terminal's cost lines said "Test charges: 1 of the 1"; they now use the console's words (#28)."""
     assert about_test_charges(n, of) == text
+
+
+def test_paying_the_same_file_again_in_a_new_run_at_the_terminal(tmp_path, capsys):
+    """The terminal's way to the crash: pay a file in one run, then run the same file again under a new run id with
+    --pay. It crashed with a traceback once the second run's line 1 was approved; now line 1 is never offered or paid
+    again, and the second run says where it was paid."""
+    common = ["--db", str(tmp_path / "s.db"), "--out", str(tmp_path / "o"), "--config", str(ROOT / "config.yaml")]
+    pay = ["--pay", "--pay-provider", "fake", "--fake-remote-db", str(tmp_path / "remote.db")]
+    assert cli.main(["run", str(INVOICES), "--run-id", "w1", "--fake", *common]) == 0
+    assert cli.main(["approve", "--run-id", "w1", "--line", "1", "--action", "PAY", "--yes", "--approver", "asha",
+                     *common]) == 0
+    assert cli.main(["run", str(INVOICES), "--run-id", "w1", "--fake", *pay, *common]) == 0
+    assert cli.main(["run", str(INVOICES), "--run-id", "w2", "--fake", *common]) == 0
+    capsys.readouterr()
+    assert cli.main(["approve", "--run-id", "w2", "--line", "1", "--action", "PAY", "--yes", "--approver", "ravi",
+                     *common]) == 4
+    assert ("nothing pending for line 1: run w1 paid it (the same line of the same file), and it is never paid again"
+            in capsys.readouterr().err)
+    assert cli.main(["run", str(INVOICES), "--run-id", "w2", "--fake", *pay, *common]) == 0
+    out = capsys.readouterr().out
+    assert "After settling: 1 invoice already paid in another run, 1 waiting for approval.\n" in out
+    store = Store(tmp_path / "s.db")
+    (order,) = [r["provider_id"] for r in store.q("SELECT provider_id FROM payments")]
+    assert FakeProvider(tmp_path / "remote.db").conn.execute("SELECT COUNT(*) FROM orders").fetchone()[0] == 1
+    printed = _report_lines(out)
+    assert printed[1].endswith(f"VRL Logistics Limited  ->  5110 Freight and carriage  [paid in another run "
+                               f"({order}); never paid again]")
+    assert "w1" not in printed[1]   # the run is named in report.json only (a demo worker's log may be shown)
+    assert _header(out)[1].startswith("1 paid in another run, 4 held, 1 cannot verify; 1 posted to the books")
+    assert ("Not charged: 5 needed a person, never charged; 1 paid or being paid by another run of the same file, "
+            "not charged here") in out
+    report = json.loads((tmp_path / "o" / "w2" / "report.json").read_text(encoding="utf-8"))
+    assert report["lines"][0]["status"] == "VERIFIED" and report["lines"][0]["paid_in"]["run_id"] == "w1"
 
 
 def _header(out):

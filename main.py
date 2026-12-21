@@ -20,7 +20,7 @@ from pathlib import Path
 
 from settlebot import approvals, billing, rechecks
 from settlebot.config import load_config, load_dotenv
-from settlebot.payments import PaymentError, build_provider
+from settlebot.payments import PaymentError, build_provider, paid_in_another_run
 from settlebot.report import (
     build_report,
     decisions_text,
@@ -169,7 +169,11 @@ def main(argv: list[str] | None = None) -> int:
         if args.line is not None:
             match = [p for p in pending if p["item"]["line_no"] == args.line and (not args.action or p["action"] == args.action)]
             if not match:
-                print(f"nothing pending for line {args.line}", file=sys.stderr)
+                item = next((it for it in store.items(args.run_id) if it["line_no"] == args.line), None)
+                other = paid_in_another_run(store, args.run_id, item["item_key"]) if item else None
+                why = (f": run {other['run_id']} {'paid' if other['status'] == 'CREATED' else 'started paying'} it (the "
+                       "same line of the same file), and it is never paid again" if other else "")
+                print(f"nothing pending for line {args.line}{why}", file=sys.stderr)
                 return 4
             if not (args.yes or args.no):
                 print("pass --yes or --no", file=sys.stderr)

@@ -11,8 +11,9 @@ invoice waiting for approval or payment is charged when it is paid.
 Each charge is one row in `charges`, with a fixed id made from the run and the line, written with INSERT OR IGNORE.
 Metering again (the next command, a restart after a crash, the console showing the run) finds the row and adds
 nothing, so a line is charged at most once in a run. Each run is billed on its own: the same file run again under a new
-run id is charged again. The price and the customer come from the config the run was started with, so a later config
-or command can't change them, and a row is never changed once written.
+run id is charged again, except for an invoice another run paid or started paying: this run never pays it
+(payments.paid_in_another_run), so it never charges it either. The price and the customer come from the config the run
+was started with, so a later config or command can't change them, and a row is never changed once written.
 
 `out/<run-id>/charges.jsonl` has one CloudEvents 1.0 record per charge. Its `id` is the charge id, so a billing system
 can drop repeats. A charge is a test when the run used recorded or fixture data, or the invoice was paid through a
@@ -25,6 +26,7 @@ from pathlib import Path
 from typing import Any
 
 from .models import sha256
+from .payments import paid_in_another_run
 from .store import Store, now_iso
 
 # Payment providers that move no real money. Razorpay is listed because payments.py accepts only test keys; take it
@@ -39,7 +41,10 @@ def charge_id(run_id: str, item_key: str) -> str:
 
 def classify(store: Store, run_id: str, item: Any) -> tuple[str, dict[str, Any] | None]:
     """("charge", {outcome, reference, simulated}) for a line finished without a person, ("later", None) for one that
-    may still be, and ("never", None) for one a person had to handle or said no to."""
+    may still be, ("never", None) for one a person had to handle or said no to, and ("elsewhere", None) for an invoice
+    another run paid or started paying (the same line of the same file), which this run never pays."""
+    if item["kind"] == "invoice" and paid_in_another_run(store, run_id, item["item_key"]):
+        return "elsewhere", None                 # the same line of the same file is paid by another run, never here
     if item["status"] == "PENDING":
         return "later", None                     # the run hasn't finished this line
     if item["status"] != "VERIFIED":
@@ -122,7 +127,7 @@ def charges(store: Store, run_id: str) -> dict[str, dict[str, Any]]:
 def summary(store: Store, run_id: str, by_item: dict[str, dict[str, Any]] | None = None) -> dict[str, Any]:
     """What the run was charged, and how many other lines may still be charged or never will be."""
     by_item = charges(store, run_id) if by_item is None else by_item
-    counts = {"charge": 0, "later": 0, "never": 0}
+    counts = {"charge": 0, "later": 0, "never": 0, "elsewhere": 0}
     for it in store.items(run_id):
         if it["item_key"] not in by_item:
             # A finished line not metered yet (the run is still going) is charged by the next meter: "later".
@@ -131,7 +136,8 @@ def summary(store: Store, run_id: str, by_item: dict[str, dict[str, Any]] | None
     return {"charged_lines": len(by_item),
             "charged_inr": round(sum(c["amount_inr"] for c in by_item.values()), 2),
             "test_lines": sum(1 for c in by_item.values() if c["test"]),
-            "not_charged_yet": counts["later"], "never_charged": counts["never"]}
+            "not_charged_yet": counts["later"], "never_charged": counts["never"],
+            "paid_in_other_runs": counts["elsewhere"]}
 
 
 def export_jsonl(store: Store, run_id: str, path: str | Path) -> Path:
