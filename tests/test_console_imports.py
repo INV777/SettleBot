@@ -215,6 +215,12 @@ def test_demo_never_names_another_visitors_run_that_paid_a_line(demo):
     assert line["outcome"] == "paid_elsewhere" and line["paid_in"]["status"] == "CREATED"
     assert line["paid_in"]["run_id"] is None and line["paid_in"]["label"] is None
     assert line["paid_in"]["created_at"] is None and alice not in json.dumps(line)
+    # Bob's payment worker prints its report into a log that his page shows if the worker is crashed: it doesn't name
+    # Alice's run either.
+    assert demo.post(f"/api/runs/{bob}/settle", headers=BOB).status_code == 200
+    wait_idle(demo, bob, BOB)
+    log = demo.app_.state.workers.log_tail(bob, chars=1_000_000)
+    assert "[paid in another run (order_fake_" in log and alice not in log
     # Alice, had she run the same lines twice, would see her own run named.
     again = demo.post("/api/runs", headers=ALICE, json={"mode": "fixtures", "lines": lines}).json()["run_id"]
     assert wait_idle(demo, again, ALICE)["lines"][0]["paid_in"]["run_id"] == alice

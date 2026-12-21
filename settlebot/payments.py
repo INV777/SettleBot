@@ -110,19 +110,22 @@ def receipt_for(cfg: dict[str, Any], item_key: str) -> str:
     return receipt
 
 
+# The first payment another run made or started for a line (by item key), oldest first.
+_OTHER_RUN_PAYMENT = "SELECT * FROM payments WHERE item_key=? AND run_id<>? ORDER BY created_at, run_id LIMIT 1"
+
+
 def paid_in_another_run(store: Store, run_id: str, item_key: str) -> dict | None:
     """The payment another run made or started for this line, when this run has none of its own; else None.
 
     An item key is the line's position in a file of the same bytes (LineItem.item_key), so another run with the same
     key was given the same file: it is the same invoice. Its receipt is the same too, and receipts are unique, so this
     run could never record a payment of its own for it. settle() never pays or adopts such a line: it is paid once,
-    by the run that started paying it. Matched on the item key, not only on the receipt, so a changed receipt prefix
-    can't turn it into a new order. pending_actions asks no one to approve paying it, and line_outcomes, settle_run,
-    build_report and billing all say where it was paid."""
+    by the run that started paying it, whichever provider that run used. Matched on the item key, not only on the
+    receipt, so a changed receipt prefix can't turn it into a new order. pending_actions asks no one to approve paying
+    it, and line_outcomes, settle_run, build_report and billing all say where it was paid or is being paid."""
     if store.one("SELECT 1 FROM payments WHERE run_id=? AND item_key=?", (run_id, item_key)):
         return None
-    row = store.one("SELECT * FROM payments WHERE item_key=? AND run_id<>? ORDER BY created_at, run_id LIMIT 1",
-                    (item_key, run_id))
+    row = store.one(_OTHER_RUN_PAYMENT, (item_key, run_id))
     return dict(row) if row else None
 
 
@@ -153,28 +156,31 @@ def settle(store: Store, ledger: Ledger, provider: Provider, cfg: dict[str, Any]
     A line that another run paid or started paying (paid_in_another_run: the same line of the same file) is never paid
     or adopted here, and nothing is sent to the provider: the other run's row is returned untouched, so check
     row["run_id"]. A second run of the same file used to crash here, after the provider lookup found the first run's
-    order and there was no row of this run's to record it in."""
-    receipt = receipt_for(cfg, item_key)
+    order and there was no row of this run's to record it in.
+
+    A payment this run started is looked up by the receipt it was started with, not one made from today's config, so
+    a changed receipt prefix finds the order it may already have placed instead of placing another."""
     row = store.one("SELECT * FROM payments WHERE run_id=? AND item_key=?", (run_id, item_key))
     if row and row["status"] == "CREATED":
         return dict(row)
     if row is None:
         other = paid_in_another_run(store, run_id, item_key)
-        if other:
+        if other or not may_create:
             return other
-        if not may_create:
-            return None
         with store.tx() as c:
-            c.execute("INSERT OR IGNORE INTO payments (run_id, item_key, receipt, status, provider, amount_paise,"
-                      " created_at, updated_at) VALUES (?,?,?,?,?,?,?,?)",
-                      (run_id, item_key, receipt, "IN_FLIGHT", provider.name, amount_paise, now_iso(), now_iso()))
-        if store.one("SELECT 1 FROM payments WHERE run_id=? AND item_key=?", (run_id, item_key)) is None:
-            # The insert was ignored: another run's worker took this receipt between the check above and the insert.
-            # That run pays it; this one sends nothing.
-            taken = store.one("SELECT * FROM payments WHERE receipt=?", (receipt,))
+            # Checked again inside the write transaction that records this payment as started: another run's worker
+            # may have started paying the same line since the check above, under any receipt prefix. The write lock
+            # (BEGIN IMMEDIATE) leaves no gap between this check and the insert, so only one run ever sends it.
+            taken = c.execute(_OTHER_RUN_PAYMENT, (item_key, run_id)).fetchone()
             if taken is None:
-                raise PaymentError(f"payment row for receipt {receipt} is missing")
+                c.execute("INSERT OR IGNORE INTO payments (run_id, item_key, receipt, status, provider, amount_paise,"
+                          " created_at, updated_at) VALUES (?,?,?,?,?,?,?,?)",
+                          (run_id, item_key, receipt_for(cfg, item_key), "IN_FLIGHT", provider.name, amount_paise,
+                           now_iso(), now_iso()))
+        if taken is not None:
             return dict(taken)
+        row = _own_row(store, run_id, item_key)
+    receipt = row["receipt"]
 
     t0 = time.monotonic()
     existing = provider.find_by_receipt(receipt)          # reconcile before (re)trying

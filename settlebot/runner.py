@@ -412,7 +412,8 @@ def settle_run(runner: Runner, provider, ask=None, approver: str | None = None) 
     from .payments import paid_in_another_run, settle
 
     store, cfg, run_id = runner.store, runner.cfg, runner.run_id
-    counts = {"paid": 0, "paid_elsewhere": 0, "released": 0, "waiting": 0, "rejected": 0, "held": 0}
+    counts = {"paid": 0, "paid_elsewhere": 0, "paying_elsewhere": 0, "released": 0, "waiting": 0, "rejected": 0,
+              "held": 0}
     if ask and approver:
         for p in approvals.pending_actions(store, cfg, run_id):
             if any(h["approver"] == approver for h in p["have"]):
@@ -427,10 +428,11 @@ def settle_run(runner: Runner, provider, ask=None, approver: str | None = None) 
         raw = json.loads(it["raw_json"])
         amount = float(raw.get("amount_inr", raw.get("amount", 0)))
         key = it["item_key"]
-        if it["kind"] == "invoice" and paid_in_another_run(store, run_id, key):
+        other = paid_in_another_run(store, run_id, key) if it["kind"] == "invoice" else None
+        if other:
             # The same line of the same file was paid (or its payment started) in another run: it is never paid here,
             # and nobody is asked to approve it (pending_actions), whatever this run's approvals or checks say.
-            counts["paid_elsewhere"] += 1
+            counts["paid_elsewhere" if other["status"] == "CREATED" else "paying_elsewhere"] += 1
         elif it["kind"] == "invoice" and it["status"] == "VERIFIED":
             st, _ = approvals.state(store, cfg, run_id, key, "PAY", amount)
             # A re-check hold raised on the vendor after this invoice was verified (or approved) stops any new
@@ -442,7 +444,7 @@ def settle_run(runner: Runner, provider, ask=None, approver: str | None = None) 
                 row = settle(store, runner.ledger, provider, cfg, run_id, key, int(round(amount * 100)), notes,
                              may_create=not held)
                 if row and row["run_id"] != run_id:  # another run's worker started paying it a moment ago
-                    counts["paid_elsewhere"] += 1
+                    counts["paid_elsewhere" if row["status"] == "CREATED" else "paying_elsewhere"] += 1
                 else:
                     counts["paid" if row and row["status"] == "CREATED" else "held"] += 1
             elif held and st == "PENDING":

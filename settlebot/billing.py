@@ -11,9 +11,9 @@ invoice waiting for approval or payment is charged when it is paid.
 Each charge is one row in `charges`, with a fixed id made from the run and the line, written with INSERT OR IGNORE.
 Metering again (the next command, a restart after a crash, the console showing the run) finds the row and adds
 nothing, so a line is charged at most once in a run. Each run is billed on its own: the same file run again under a new
-run id is charged again, except for an invoice the first run paid: the second run never pays it
-(payments.paid_in_another_run), so it never charges it either. The price and the customer come from the config the run was started with, so a later config
-or command can't change them, and a row is never changed once written.
+run id is charged again, except for an invoice another run paid or started paying: this run never pays it
+(payments.paid_in_another_run), so it never charges it either. The price and the customer come from the config the run
+was started with, so a later config or command can't change them, and a row is never changed once written.
 
 `out/<run-id>/charges.jsonl` has one CloudEvents 1.0 record per charge. Its `id` is the charge id, so a billing system
 can drop repeats. A charge is a test when the run used recorded or fixture data, or the invoice was paid through a

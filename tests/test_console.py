@@ -311,7 +311,8 @@ def test_paying_the_invoice_sample_again_in_a_second_run(client, tmp_path):
     1, its payment worker finishes, nothing is paid twice, and the page says which run paid the line."""
     first = start(client, sample="invoices", mode="fixtures")
     wait_idle(client, first)
-    r = client.post(f"/api/runs/{first}/decisions", json={"line": 1, "action": "PAY", "approve": True, "approver": "Asha"})
+    r = client.post(f"/api/runs/{first}/decisions",
+                    json={"line": 1, "action": "PAY", "approve": True, "approver": "Asha"})
     assert r.status_code == 200, r.text
     assert client.post(f"/api/runs/{first}/settle").status_code == 200
     wait_idle(client, first)
@@ -325,20 +326,21 @@ def test_paying_the_invoice_sample_again_in_a_second_run(client, tmp_path):
     assert line["paid_in"]["label"] == client.get(f"/api/runs/{first}").json()["meta"]["label"]
     assert [p["line"] for p in d["pending"]] == [3]           # line 3, a duplicate, still asks; line 1 doesn't
     assert d["outcomes"] == {"paid_elsewhere": 1, "held": 4, "cannot_verify": 1}
-    r = client.post(f"/api/runs/{second}/decisions", json={"line": 1, "action": "PAY", "approve": True, "approver": "Ravi"})
+    r = client.post(f"/api/runs/{second}/decisions",
+                    json={"line": 1, "action": "PAY", "approve": True, "approver": "Ravi"})
     assert r.status_code == 409
     # Paying the second run (it has line 3 to decide, nothing to pay) runs to the end and pays nothing.
     assert client.post(f"/api/runs/{second}/settle").status_code == 200
     d = wait_idle(client, second)
     assert d["worker"]["exit_code"] == 0 and d["log"] == ""
-    assert d["lines"][0]["outcome"] == "paid_elsewhere" and d["totals"]["paid_twice"] == 0
+    assert d["lines"][0]["outcome"] == "paid_elsewhere" and d["unit_economics"]["paid_in_other_runs"] == 1
     remote = sqlite3.connect(tmp_path / "data" / "fake_provider.db")
     assert remote.execute("SELECT COUNT(*) FROM orders").fetchone()[0] == 1
     store = Store(tmp_path / "data" / "console.db")
     assert store.one("SELECT COUNT(*) AS n FROM payments")["n"] == 1  # ty: ignore[not-subscriptable]
     assert client.get(f"/api/runs/{first}").json()["lines"][0]["outcome"] == "paid"  # the first run is unchanged
     js = (ROOT / "settlebot" / "web" / "static" / "app.js").read_text(encoding="utf-8")
-    assert 'l.outcome === "paid_elsewhere" && l.paid_in' in js and "function paidInText(o)" in js
+    assert "const o = l.paid_in;" in js and "function paidInText(o)" in js and "ue.paid_in_other_runs" in js
 
 
 def test_run_page_says_where_each_line_ended_up_and_offers_only_what_settling_does(client, tmp_path):

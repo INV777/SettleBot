@@ -499,7 +499,7 @@ function stampFor(l, running) {
   const p = l.payment;
   if (p && p.status === "CREATED") return { word: "Paid", note: p.provider === "fake" ? "simulated provider" : "Razorpay test", cls: "stamp--paid" };
   // The same line of the same file, paid (or being paid) by another run: this run never pays it.
-  const o = l.outcome === "paid_elsewhere" && l.paid_in;
+  const o = l.paid_in;
   if (o) return o.status === "CREATED" ? { word: "Paid", note: "in another run", cls: "stamp--paid" }
     : { word: "Paying", note: "in another run", cls: "" };
   if (l.outcome === "held" && l.vendor_hold) return { word: "Held", note: "vendor re-check", cls: "stamp--red" };
@@ -596,10 +596,12 @@ function detailHtml(l, runId, running) {
 /* An invoice another run paid or started paying: the same line of the same file, so the same receipt. The other run is
    named only when this browser may open it (the server leaves run_id empty otherwise). */
 function paidInText(o) {
-  const run = o.run_id ? `run “${o.label || o.run_id}”${o.created_at ? `, started ${fmtWhen(o.created_at)}` : ""}` : "another run";
+  const run = o.run_id ? `run “${o.label || o.run_id}”${o.created_at ? `, started ${fmtWhen(o.created_at)}` : ""}`
+    : "another run";
+  const by = o.provider === "fake" ? "the simulated provider" : o.provider === "razorpay" ? "Razorpay in test mode" : o.provider;
   const what = o.status === "CREATED"
-    ? `Paid by ${run}: order ${o.provider_id || "pending"}, receipt ${o.receipt}.`
-    : `Payment started by ${run} and not confirmed yet (receipt ${o.receipt}); that run finishes it.`;
+    ? `Paid by ${run}, with ${by}: order ${o.provider_id || "pending"}, receipt ${o.receipt}.`
+    : `Payment started by ${run}, with ${by}, and not confirmed yet (receipt ${o.receipt}). Resuming that run's payment finishes it, asking the provider first.`;
   return `${what} The same file was run there, and each line of a file is paid at most once, so this run never pays it and asks no one to approve it.`;
 }
 
@@ -761,7 +763,7 @@ function renderRun(data) {
         <div><dt>Outsourced AP, per invoice</dt><dd>${ue.benchmark_inr_per_line ? money(ue.benchmark_inr_per_line) : "–"}</dd></div>
         <div><dt>Margin${ue.replay ? " at live cost" : ""}</dt><dd>${ue.margin_pct == null ? "–" : ue.margin_pct + "%"}</dd></div>
       </dl>
-      <p class="small muted">We charge only for lines finished without a person, once each: ${plural(ue.finished_lines, "line", "lines")} of ${ue.lines} so far${ue.not_charged_yet ? `, and ${plural(ue.not_charged_yet, "line isn’t", "lines aren’t")} finished yet (an invoice is charged once it is paid)` : ""}.${testChargesText(ue)} Benchmark: <a href="${esc(ue.benchmark_source_url)}">Pazy’s guide to AP outsourcing in India</a>, low end of ₹50–80 per invoice.</p>` : ""}
+      <p class="small muted">We charge only for lines finished without a person, once each: ${plural(ue.finished_lines, "line", "lines")} of ${ue.lines} so far${ue.not_charged_yet ? `, and ${plural(ue.not_charged_yet, "line isn’t", "lines aren’t")} finished yet (an invoice is charged once it is paid)` : ""}.${ue.paid_in_other_runs ? ` ${plural(ue.paid_in_other_runs, "invoice was", "invoices were")} paid or started by another run of the same file, and ${ue.paid_in_other_runs === 1 ? "is" : "are"} not charged here.` : ""}${testChargesText(ue)} Benchmark: <a href="${esc(ue.benchmark_source_url)}">Pazy’s guide to AP outsourcing in India</a>, low end of ₹50–80 per invoice.</p>` : ""}
       <div id="calls"><p class="muted small">Open this section to load every call this run made.</p></div>
     </details>`;
 

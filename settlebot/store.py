@@ -89,6 +89,8 @@ CREATE TABLE IF NOT EXISTS payments (
     updated_at TEXT NOT NULL,
     PRIMARY KEY (run_id, item_key)
 );
+-- Another run's payment of the same line (payments.paid_in_another_run), looked up for every line on each check.
+CREATE INDEX IF NOT EXISTS payments_item ON payments (item_key);
 CREATE TABLE IF NOT EXISTS account_names (
     -- Bank details whose holder name the bank confirmed as the vendor's: not checked again.
     vendor_id TEXT NOT NULL,

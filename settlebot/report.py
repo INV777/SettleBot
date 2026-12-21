@@ -107,10 +107,11 @@ def line_outcomes(store: Store, cfg: dict[str, Any], run_id: str,
 
     Outcomes, one per line: paid, paid_elsewhere, verified, released, held, payment_rejected, cannot_verify, paying and
     to_check. They follow what settle_run does with each line: "paid" is an order the provider has; "paid_elsewhere" is
-    an invoice whose payment another run made or started (the same line of the same file, so the same receipt:
-    payments.paid_in_another_run), which this run never pays and asks no one about, whatever its own checks and
-    approvals say; a duplicate is "released" once a person's release was posted; an invoice whose payment a person
-    rejected is "payment_rejected", hold or no hold; and
+    an invoice another run paid (the same line of the same file, so the same receipt: payments.paid_in_another_run),
+    which this run never pays and asks no one about, whatever its own checks and approvals say, and one whose payment
+    another run started and hasn't confirmed is "paying" here too, never paid by this run; a duplicate is "released"
+    once a person's release was posted; an invoice whose payment a person rejected is "payment_rejected", hold or no
+    hold; and
     any other invoice whose vendor a re-check has put on hold is held until a person clears the hold, since no payment
     is sent or finished for it until then.
     Waiting, as in the run page's "Waiting for you": decide (a payment or a release that still needs approvals), pay (an
@@ -130,7 +131,7 @@ def line_outcomes(store: Store, cfg: dict[str, Any], run_id: str,
         if payments.get(key) == "CREATED":
             outcome = "paid"
         elif it["kind"] == "invoice" and key in elsewhere:
-            outcome = "paid_elsewhere"
+            outcome = "paid_elsewhere" if elsewhere[key]["status"] == "CREATED" else "paying"
         elif it["kind"] == "invoice" and status == "VERIFIED":
             st, _ = approvals.state(store, cfg, run_id, key, "PAY", amount)
             if st == "REJECTED" and key not in payments:
@@ -227,6 +228,8 @@ def settlement_text(counts: dict[str, int]) -> str:
         ("paid", _count(counts.get("paid", 0), "invoice paid so far", "invoices paid so far")),
         ("paid_elsewhere", _count(counts.get("paid_elsewhere", 0), "invoice already paid in another run",
                                   "invoices already paid in other runs")),
+        ("paying_elsewhere", _count(counts.get("paying_elsewhere", 0), "invoice being paid in another run",
+                                    "invoices being paid in other runs")),
         ("released", _count(counts.get("released", 0), "duplicate released and posted so far",
                             "duplicates released and posted so far")),
         ("waiting", f"{counts.get('waiting', 0)} waiting for approval"),
@@ -264,7 +267,7 @@ def print_unit_economics(ue: dict[str, Any]) -> None:
     if ue.get("never_charged"):
         later.append(f"{ue['never_charged']} needed a person, never charged")
     if ue.get("paid_in_other_runs"):
-        later.append(f"{ue['paid_in_other_runs']} paid by another run of the same file, not charged here")
+        later.append(f"{ue['paid_in_other_runs']} paid or being paid by another run of the same file, not charged here")
     if later:
         print("Not charged: " + "; ".join(later))
     if ue.get("test_charges"):
@@ -294,12 +297,13 @@ def _since_checking(r: dict[str, Any], outcome: str) -> str:
     if outcome == "paid":
         order = (r.get("payment") or {}).get("provider_id")
         return f"[paid {order}]" if order else "[paid]"
+    # Another run's payment of the same line is not named by its run id here: the public demo's payment workers print
+    # this report into a log a crashed run's page shows, and another visitor's run is private. report.json names it.
     if outcome == "paid_elsewhere":
-        p = r.get("paid_in") or {}
-        if p.get("status") != "CREATED":
-            return f"[payment started in run {p.get('run_id')}, not confirmed yet; this run never pays it]"
-        order = f", {p['provider_id']}" if p.get("provider_id") else ""
-        return f"[paid in run {p.get('run_id')}{order}; never paid again]"
+        order = (r.get("paid_in") or {}).get("provider_id")
+        return f"[paid in another run{f' ({order})' if order else ''}; never paid again]"
+    if outcome == "paying" and r.get("paid_in"):
+        return "[payment started in another run, not confirmed yet; this run never pays it]"
     if outcome == "payment_rejected":
         by = [a["approver"] for a in r["approvals"] if a["action"] == "PAY" and a["decision"] == "REJECT"]
         return f"[payment rejected by {', '.join(by)}]" if by else "[payment rejected]"
