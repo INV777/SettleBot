@@ -193,7 +193,7 @@ def stats(F) -> str:
     W, H = 1280, 196
     cards = [
         ("₹12", "a line, charged only when", "no person was needed"),
-        ("94 / 95", "hard evaluation lines right,", "none of them unsafe"),
+        ("103 / 104", "hard evaluation lines right,", "none of them unsafe"),
         ("20 / 20", "crash rounds with nothing posted,", "paid or charged twice"),
         ("274", "tests and the evaluation suite", "on Linux and Windows CI"),
     ]
@@ -208,7 +208,7 @@ def stats(F) -> str:
                    + text(F["display"], big, x + 28, 104, 72, colour)
                    + text(F["body"], l1, x + 28, 144, 16, MUTED)
                    + text(F["body"], l2, x + 28, 166, 16, MUTED) + "</g>")
-    return svg(W, H, "".join(out), "".join(css), "₹12 a line; 94 of 95 evaluation lines right; 20 of 20 crash rounds; 274 tests")
+    return svg(W, H, "".join(out), "".join(css), "₹12 a line; 103 of 104 evaluation lines right; 20 of 20 crash rounds; 274 tests")
 
 
 def stamps(F) -> dict[str, str]:

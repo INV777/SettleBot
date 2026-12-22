@@ -12,6 +12,8 @@
 #   `lines`; `read` checks what the importer chose. A file read wrongly fails every line of its case.
 # vendor_master: use another vendor master (default evals/vendor_master.json).
 # fixture: use another fixture file for mode fixtures (default evals/sources.json).
+# accounts: what the bank says about each account, keyed "account number|IFSC" ({status, name}). Switches the
+#   account-holder check on for the case (bank_name_check.provider: fake); an account not listed is not found.
 # known_gap: set when the current code gets it wrong on purpose-built evidence; shown, not gated.
 
 - id: bank-processor-prefix
@@ -219,6 +221,104 @@
        amount_inr: 9000}
   expect:
     - {status: HELD_FRAUD}
+
+- id: holder-is-the-vendor
+  category: Account holder
+  about: >-
+    Before the first payment to the vendor's bank details, the bank names the vendor as the holder, the way banks
+    write it (M/S in front, P LTD for Private Limited). The second invoice to the same account is not asked about
+    again: the bank's answer is remembered.
+  accounts:
+    "60100200300101|HDFC0001234": {status: active, name: "M/S TARANGINI FREIGHT P LTD"}
+  lines:
+    - {kind: invoice, invoice_no: "TF-6101", vendor_id: V101, date: "2026-10-21", description: "Tarangini Freight",
+       amount_inr: 48000, bank_account: {account_number: "60100200300101", ifsc: "HDFC0001234"}}
+    - {kind: invoice, invoice_no: "TF-6102", vendor_id: V101, date: "2026-10-22", description: "Tarangini Freight",
+       amount_inr: 16500, bank_account: {account_number: "60100200300101", ifsc: "HDFC0001234"}}
+  expect:
+    - {status: VERIFIED, payee: Tarangini Freight Private Limited, account: "5110", says: "which is the vendor"}
+    - {status: VERIFIED, payee: Tarangini Freight Private Limited, says: "the bank confirmed"}
+
+- id: holder-someone-else
+  category: Account holder
+  about: >-
+    The invoice's bank details match the vendor master, but the bank says the account is a person's, not the
+    vendor's, although the vendor master and the invoice both call it Mekhala Roadlines' account.
+  accounts:
+    "70200300400102|SBIN0004567": {status: active, name: "RAJESH KUMAR SHARMA"}
+  lines:
+    - {kind: invoice, invoice_no: "MR-91", vendor_id: V102, date: "2026-10-21", description: "Mekhala Roadlines",
+       amount_inr: 21000, bank_account: {account_number: "70200300400102", ifsc: "SBIN0004567",
+       name: "MEKHALA ROADLINES LLP"}}
+  expect:
+    - {status: HELD_FRAUD, says: "not vendor V102"}
+
+- id: holder-vendor-master-edited
+  category: Account holder
+  about: >-
+    Someone changed the vendor's bank details in the vendor master to an account of their own, account name
+    included, and sent an invoice that matches. The bank's holder name matches that edited account name, but not
+    the vendor's legal name, which is what it is compared with.
+  vendor_master: evals/vendor_master_edited_bank.json
+  accounts:
+    "33300044400555|PUNB0123400": {status: active, name: "RAJESH KUMAR SHARMA"}
+  lines:
+    - {kind: invoice, invoice_no: "MR-94", vendor_id: V102, date: "2026-10-21", description: "Mekhala Roadlines",
+       amount_inr: 21000, bank_account: {account_number: "33300044400555", ifsc: "PUNB0123400",
+       name: "RAJESH KUMAR SHARMA"}}
+  expect:
+    - {status: HELD_FRAUD, says: "not vendor V102"}
+
+- id: holder-lookalike
+  category: Account holder
+  about: The account is held in a lookalike of the vendor's name (a zero for the letter O), as a mule account would be.
+  accounts:
+    "70200300400102|SBIN0004567": {status: active, name: "MEKHALA R0ADLINES LLP"}
+  lines:
+    - {kind: invoice, invoice_no: "MR-92", vendor_id: V102, date: "2026-10-21", description: "Mekhala Roadlines",
+       amount_inr: 21000, bank_account: {account_number: "70200300400102", ifsc: "SBIN0004567"}}
+  expect:
+    - {status: HELD_FRAUD, says: "look-alike"}
+
+- id: holder-other-legal-form
+  category: Account holder
+  about: The holder has the vendor's name with another legal form (an LLP, not the Private Limited company), so it is another entity.
+  accounts:
+    "60100200300101|HDFC0001234": {status: active, name: "TARANGINI FREIGHT LLP"}
+  lines:
+    - {kind: invoice, invoice_no: "TF-6103", vendor_id: V101, date: "2026-10-21", description: "Tarangini Freight",
+       amount_inr: 48000, bank_account: {account_number: "60100200300101", ifsc: "HDFC0001234"}}
+  expect:
+    - {status: HELD_FRAUD, says: "legal form"}
+
+- id: holder-name-cut-off
+  category: Account holder
+  about: >-
+    The bank's name is the start of the vendor's, cut short as some banks store names. It may be the vendor, so a
+    person compares the two before the first payment; it is neither paid nor blocked as fraud.
+  accounts:
+    "60100200300101|HDFC0001234": {status: active, name: "TARANGINI FREIGHT PRIV"}
+  lines:
+    - {kind: invoice, invoice_no: "TF-6104", vendor_id: V101, date: "2026-10-21", description: "Tarangini Freight",
+       amount_inr: 48000, bank_account: {account_number: "60100200300101", ifsc: "HDFC0001234"}}
+  expect:
+    - {status: CANNOT_VERIFY, says: "cut short"}
+
+- id: holder-account-cannot-be-paid
+  category: Account holder
+  about: >-
+    The account on file can't be paid: the bank reports it closed (line 1), or has no such account (line 2). The
+    vendor master needs new details, confirmed with the vendor; nothing is paid meanwhile.
+  accounts:
+    "70200300400102|SBIN0004567": {status: closed, name: "MEKHALA ROADLINES LLP"}
+  lines:
+    - {kind: invoice, invoice_no: "MR-93", vendor_id: V102, date: "2026-10-21", description: "Mekhala Roadlines",
+       amount_inr: 21000, bank_account: {account_number: "70200300400102", ifsc: "SBIN0004567"}}
+    - {kind: invoice, invoice_no: "PF-31", vendor_id: V103, date: "2026-10-21", description: "Parvati Fuels",
+       amount_inr: 7200, bank_account: {account_number: "80300400500103", ifsc: "ICIC0007890"}}
+  expect:
+    - {status: CANNOT_VERIFY, says: "as closed"}
+    - {status: CANNOT_VERIFY, says: "as not found"}
 
 - id: invoice-lookalike-swapped-letters
   category: Impersonation
