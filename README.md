@@ -19,7 +19,7 @@ https://github.com/user-attachments/assets/a1d209f6-e6ce-4db6-ba85-edde84dfbb30
 
 <sub>**In the video:** 0:00 an invoice from a lookalike vendor · 0:17 any bank export goes in · 0:25 finding the real payee, with the source · 0:40 fraud and duplicates held · 0:52 a person approves · 1:00 the worker is killed mid-payment and nothing is paid twice · 1:17 the results.</sub>
 
-<img src="docs/readme/stats.svg" width="100%" alt="₹12 a line, charged only when no person was needed. 94 of 95 hard evaluation lines right, none unsafe. 20 of 20 crash rounds with nothing posted, paid or charged twice. 274 tests and the evaluation suite on Linux and Windows CI.">
+<img src="docs/readme/stats.svg" width="100%" alt="₹12 a line, charged only when no person was needed. 103 of 104 hard evaluation lines right, none unsafe. 20 of 20 crash rounds with nothing posted, paid or charged twice. 274 tests and the evaluation suite on Linux and Windows CI.">
 
 > [!NOTE]
 > The [live demo](https://settlebot-demo.onrender.com) runs on recorded and invented data with a simulated payment provider, so nothing real is checked, spent or paid. Trying the demo or reading a file costs ₹0: no live calls, no AI. Free hosting sleeps when idle; the first visit can take a minute.
@@ -78,7 +78,7 @@ Mid-size Indian logistics firms pay outside accounting firms ₹50–200 an invo
 - **Fraud and duplicate holds.** Changed bank details, lookalike names (`VRL Logistlcs`) and sender domains (`vrlgr0up.in`), re-sent invoices (`INV-0101` is `INV-101`). The reason names the exact edit.
 - **GSTIN and PAN checks**, offline. A mistyped GSTIN fails its check character and is held; a valid GSTIN that carries a different PAN from the vendor on file is another company's invoice and is never paid. The same PAN registered in another state is the same vendor.
 - **Vendors matched on tax IDs, not just names.** An invoice with no vendor ID is matched to the vendor record its GSTIN fits (never when it fits two). A GSTIN that belongs to a different vendor record is pointed out, whether the invoice has a new vendor ID or another vendor's ID keyed in by mistake; an invoice whose GSTIN is on file for a different company is never paid, even when the vendor keyed in has no GSTIN of its own.
-- **Account-holder check before the first payment** to a vendor's bank details (`bank_name_check` in config). The bank's name for the account must be the vendor's legal name, so a vendor master edited to someone else's account is held. Behind a provider interface; only a fake provider exists until a live one is chosen, so it is off by default.
+- **Account-holder check before the first payment** to a vendor's bank details (`bank_name_check` in config). The bank's name for the account must be the vendor's legal name, so a vendor master edited to someone else's account is held. Behind a provider interface; only a fake provider exists until a live one is chosen, so it is off by default. Seven evaluation cases cover it, from a lookalike holder to a vendor master edited to someone else's account.
 - **Vendors re-checked on a schedule** (`python main.py recheck`, `rechecks` in config). A vendor found struck off, being wound up, without its GSTIN or under another name is put on hold: its invoices are held, and none is paid, not even one approved before the change, until a person clears the hold. Designed for a Crustdata Watch on the vendor list; only a fake provider exists, so it is off by default.
 
 </details>
@@ -180,7 +180,7 @@ Architecture, data sources, crash recovery and privacy in full: [How SettleBot w
 
 ## How we know it works
 
-- **Evaluation suite.** 52 hard cases (95 lines) an accounts clerk would recognise, scored +1 right, 0 for an honest "cannot verify" and −2 wrong. CI fails on any wrong or unsafe answer. [Results by category](evals/RESULTS.md).
+- **Evaluation suite.** 59 hard cases (104 lines) an accounts clerk would recognise, scored +1 right, 0 for an honest "cannot verify" and −2 wrong. CI fails on any wrong or unsafe answer. [Results by category](evals/RESULTS.md).
 - **Kill tests.** The worker is killed at random while checking and while paying; 20 of 20 rounds end with nothing posted, paid or charged twice.
 - **CI on Linux and Windows** runs 274 tests, the evaluation suite and both kill tests on every push and pull request.
 
