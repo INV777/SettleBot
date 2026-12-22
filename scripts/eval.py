@@ -83,6 +83,12 @@ def run_case(case: dict, base_cfg: dict, tmp: Path) -> list[dict]:
     cfg = merge(base_cfg, case.get("config", {}))
     cfg["vendor_master"] = str(ROOT / case["vendor_master"]) if case.get("vendor_master") \
         else str(EVALS / "vendor_master.json")
+    if case.get("accounts"):
+        # What the bank says about each account (the fake account-holder provider), written out for this case only:
+        # it switches the account-holder check on, as `bank_name_check.provider: fake` does.
+        names = tmp / f"{case['id']}.accounts.json"
+        names.write_text(json.dumps({"accounts": case["accounts"]}, ensure_ascii=False), encoding="utf-8")
+        cfg["bank_name_check"] = {**(cfg.get("bank_name_check") or {}), "provider": "fake", "fake_fixture": str(names)}
     read_problems: list[str] = []
     lines = case.get("lines")
     if case.get("file"):
