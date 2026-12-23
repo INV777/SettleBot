@@ -64,8 +64,24 @@ def _dl_edit(a: str, b: str) -> tuple[int, str]:
     return dist, kind
 
 
+# Second-level labels that belong to an ending (.co.in, .com.au), never someone's name.
+_ENDING_LABELS = {"co", "com", "net", "org", "gov", "ac", "edu", "gen", "firm", "ind", "nic"}
+
+
 def compare_domains(known: str, candidate: str) -> str | None:
-    """Return why `candidate` imitates `known`, or None if it is the same or unrelated."""
+    """Return why `candidate` imitates `known`, or None if it is the same or unrelated. A subdomain in front doesn't hide
+    an imitation: mail.vrll0gistics.com is compared as vrll0gistics.com too."""
+    why = _compare_domains(known, candidate)
+    labels = candidate.lower().strip().rstrip(".").split(".")
+    if why is None and not ("." + ".".join(labels)).endswith("." + known.lower().strip().rstrip(".")):
+        for i in range(1, len(labels) - 1):
+            why = None if labels[i] in _ENDING_LABELS else _compare_domains(known, ".".join(labels[i:]))
+            if why:
+                return why
+    return why
+
+
+def _compare_domains(known: str, candidate: str) -> str | None:
     known, candidate = known.lower().strip().rstrip("."), candidate.lower().strip().rstrip(".")
     if not known or not candidate or known == candidate or candidate.endswith("." + known):
         return None
