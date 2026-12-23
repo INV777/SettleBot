@@ -11,19 +11,21 @@
 from __future__ import annotations
 
 import json
+import re
 import sqlite3
 import time
 from collections.abc import Callable
+from datetime import date
 from functools import lru_cache
 from pathlib import Path
-from typing import Any
+from typing import Any, NamedTuple
 
 import requests
 
+from .bank_names import account_and_ifsc
 from .config import env
 from .ledger import Ledger
-from .models import LineItem
-from .normalize import financial_year, invoice_number_forms
+from .normalize import financial_year, invoice_number_runs
 from .registry_ids import compact, gstin_problem
 from .store import Store, now_iso
 
@@ -116,27 +118,55 @@ def receipt_for(cfg: dict[str, Any], item_key: str) -> str:
     return receipt
 
 
+class _Invoice(NamedTuple):
+    number: str
+    vendor: str
+    gstin: str
+    account: tuple[str, str]
+    amount: Any
+    day: date | None
+
+
 @lru_cache(maxsize=65536)
-def _invoice_identity(raw_json: str) -> tuple[frozenset[tuple[str, str, str]], int | None]:
-    """What makes an invoice the same one in two files: its number with its vendor ID, and with the GSTIN it shows; and
-    the financial year it is dated in, as a vendor may start its numbers again each year."""
+def _invoice(raw_json: str) -> _Invoice:
     raw = json.loads(raw_json)
-    numbers = invoice_number_forms(LineItem(line_no=0, kind="invoice", date="", description="", amount_inr=0.0, raw=raw,
-                                            invoice_no=raw.get("invoice_no")))
-    vendor, gstin = str(raw.get("vendor_id") or "").strip(), compact(raw.get("gstin"))
-    keys = set()
-    if vendor:
-        keys |= {("vendor", vendor, n) for n in numbers}
-    if gstin and not gstin_problem(gstin):
-        keys |= {("gstin", gstin, n) for n in numbers}
-    return frozenset(keys), financial_year(raw.get("date"))
+    gstin = compact(raw.get("gstin"))
+    try:
+        day = date.fromisoformat(str(raw.get("date"))[:10])
+    except ValueError:
+        day = None
+    return _Invoice(invoice_number_runs(raw.get("invoice_no")), str(raw.get("vendor_id") or "").strip(),
+                    gstin if gstin and not gstin_problem(gstin) else "", account_and_ifsc(raw.get("bank_account")),
+                    raw.get("amount_inr", raw.get("amount")), day)
 
 
-def _same_invoice(a: str, b: str) -> bool:
-    """Whether two invoice lines (as stored) are one invoice. A date that can't be read counts as the same year, so a
-    doubt stops a payment rather than sending it twice."""
-    (keys_a, year_a), (keys_b, year_b) = _invoice_identity(a), _invoice_identity(b)
-    return bool(keys_a & keys_b) and (year_a is None or year_b is None or year_a == year_b)
+def _same_invoice(a: _Invoice, b: _Invoice) -> bool:
+    """Whether two verified invoices in different files are one invoice: the same number from the same supplier. When both
+    show a GSTIN, that decides, as two registrations of one company number their invoices apart; otherwise the same
+    vendor ID or the same bank account does (a verified invoice's account is the vendor's own). A supplier may start its
+    numbers again each financial year, so across years only the same amount within 90 days counts (a copy sent again in
+    April). A date that can't be read counts as the same year: a doubt stops a payment rather than sending it twice."""
+    if not a.number or a.number != b.number:
+        return False
+    if a.gstin and b.gstin:
+        if a.gstin != b.gstin:
+            return False
+    elif not ((a.vendor and a.vendor == b.vendor) or (a.account[0] and a.account == b.account)):
+        return False
+    if a.day is None or b.day is None or financial_year(a.day) == financial_year(b.day):
+        return True
+    return a.amount == b.amount and abs((a.day - b.day).days) <= 90
+
+
+# Other runs' payments with their invoices, oldest first. instr() skips invoices whose number can't match before Python
+# reads them: a large books database is searched for every line.
+_PAID_INVOICES = ("SELECT p.*, i.raw_json AS invoice_json FROM payments p JOIN items i ON i.run_id = p.run_id "
+                  "AND i.item_key = p.item_key WHERE p.run_id <> ? AND i.kind = 'invoice' AND instr(i.raw_json, ?) "
+                  "ORDER BY p.created_at, p.run_id, i.line_no")
+
+
+def _payment(row: Any) -> dict:
+    return {k: v for k, v in dict(row).items() if k != "invoice_json"}
 
 
 def _other_run_payment(q: Callable[..., Any], run_id: str, item_key: str) -> dict | None:
@@ -148,16 +178,12 @@ def _other_run_payment(q: Callable[..., Any], run_id: str, item_key: str) -> dic
         return dict(row)
     mine = q("SELECT raw_json FROM items WHERE run_id=? AND item_key=? AND kind='invoice' AND status='VERIFIED'",
              (run_id, item_key)).fetchone()
-    if not mine or not _invoice_identity(mine["raw_json"])[0]:
+    if not mine or not _invoice(mine["raw_json"]).number:
         return None
-    for r in q(_PAID_INVOICES, (run_id,)):
-        if _same_invoice(mine["raw_json"], r["invoice_json"]):
-            return {k: r[k] for k in r.keys() if k != "invoice_json"}  # noqa: SIM118 (a sqlite3.Row)
-    return None
-
-
-_PAID_INVOICES = ("SELECT p.*, i.raw_json AS invoice_json FROM payments p JOIN items i ON i.run_id = p.run_id "
-                  "AND i.item_key = p.item_key WHERE p.run_id <> ? AND i.kind = 'invoice' ORDER BY p.created_at, p.run_id")
+    this = _invoice(mine["raw_json"])
+    digits = max(re.findall(r"[0-9]+", this.number), key=len, default="")
+    return next((_payment(r) for r in q(_PAID_INVOICES, (run_id, digits)) if _same_invoice(this, _invoice(r["invoice_json"]))),
+                None)
 
 
 def paid_in_another_run(store: Store, run_id: str, item_key: str) -> dict | None:
@@ -172,7 +198,7 @@ def paid_in_another_run(store: Store, run_id: str, item_key: str) -> dict | None
     it, and line_outcomes, settle_run, build_report and billing all say where it was paid or is being paid.
 
     The same invoice in another file (a corrected export, overlapping months) has another item key and receipt, so it is
-    matched on its number with its vendor ID or GSTIN, in one financial year (_same_invoice). Only a verified line could be
+    matched on its number and its supplier (_same_invoice). Only a verified line could be
     paid, so only a verified line is matched that way: one held for a reason of its own keeps saying so."""
     if store.one("SELECT 1 FROM payments WHERE run_id=? AND item_key=?", (run_id, item_key)):
         return None
@@ -187,19 +213,16 @@ def paid_in_other_runs(store: Store, run_id: str) -> dict[str, dict]:
                      "WHERE p.run_id <> ? ORDER BY p.created_at, p.run_id", (run_id, run_id)):
         if r["item_key"] not in own:
             out.setdefault(r["item_key"], dict(r))
-    paid: dict[tuple[str, str, str], list[Any]] = {}
-    for r in store.q(_PAID_INVOICES, (run_id,)):
-        for k in _invoice_identity(r["invoice_json"])[0]:
-            paid.setdefault(k, []).append(r)
+    paid: dict[str, list[Any]] = {}
+    for r in store.q(_PAID_INVOICES, (run_id, "")):
+        paid.setdefault(_invoice(r["invoice_json"]).number, []).append(r)
     for it in store.q("SELECT item_key, raw_json FROM items WHERE run_id=? AND kind='invoice' AND status='VERIFIED'",
                       (run_id,)) if paid else []:
-        if it["item_key"] in own or it["item_key"] in out:
-            continue
-        same = [r for k in _invoice_identity(it["raw_json"])[0] for r in paid.get(k, [])
-                if _same_invoice(it["raw_json"], r["invoice_json"])]
-        if same:
-            first = min(same, key=lambda r: (r["created_at"], r["run_id"]))
-            out[it["item_key"]] = {k: first[k] for k in first.keys() if k != "invoice_json"}  # noqa: SIM118 (sqlite3.Row)
+        this = _invoice(it["raw_json"])
+        if it["item_key"] not in own and it["item_key"] not in out:
+            same = next((r for r in paid.get(this.number, []) if _same_invoice(this, _invoice(r["invoice_json"]))), None)
+            if same:
+                out[it["item_key"]] = _payment(same)
     return out
 
 

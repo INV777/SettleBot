@@ -46,15 +46,21 @@ def invoice_number(item: LineItem) -> str | None:
     return re.sub(r"(?<!\d)0+(?=\d)", "", inv)  # INV-0101 == INV-101, but INV-1001 stays distinct
 
 
+def invoice_number_runs(value: Any) -> str:
+    """An invoice number as its runs of letters and of digits, each without leading zeros: 2026-27/045 and 2026-27/45 are
+    2026-27-45, while 1/12 and 11/2 stay apart. Empty when there is no letter or digit."""
+    if isinstance(value, float) and value.is_integer():  # 101.0, from a file that keeps numbers as decimals
+        value = int(value)
+    text = "".join(str(unicodedata.digit(ch)) if ch.isdecimal() else ch
+                   for ch in unicodedata.normalize("NFKC", "" if value is None else str(value)).upper())
+    return "-".join(r.lstrip("0") or "0" if r.isdigit() else r for r in re.findall(r"[^\W\d_]+|[0-9]+", text))
+
+
 def invoice_number_forms(item: LineItem) -> frozenset[str]:
-    """Every way an invoice's number is compared: two invoices share a number when they share a form. Besides
-    invoice_number, its runs of letters and of digits, each without leading zeros, so 2026-27/045 == 2026-27/45 (joined
-    first, the zero follows a digit and is kept). Empty when the number has no letter or digit."""
+    """Both ways an invoice's number is compared inside one run (invoice_number and invoice_number_runs): two invoices
+    share a number when they share a form. A false match there is held for a person with the reason shown."""
     plain = invoice_number(item)
-    if plain is None:
-        return frozenset()
-    runs = re.findall(r"[A-Z]+|[0-9]+", unicodedata.normalize("NFKC", str(item.invoice_no)).upper())
-    return frozenset({plain, "-".join(r.lstrip("0") or "0" if r.isdigit() else r for r in runs)} - {""})
+    return frozenset() if plain is None else frozenset({plain, invoice_number_runs(item.invoice_no)} - {""})
 
 
 def invoice_number_key(item: LineItem) -> str | None:

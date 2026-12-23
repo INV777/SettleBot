@@ -66,7 +66,8 @@ def test_the_same_invoice_in_a_second_file_is_not_paid_again(env):
     ({"date": "2026-10-20", "amount_inr": 47000}, False),                    # a corrected copy, dated and priced again
     ({"date": "not a date"}, False),                                         # a doubt stops it
     ({"invoice_no": "ANOTHER-1"}, True),
-    ({"date": "2028-10-03"}, True)])                                         # numbers may start again each year
+    ({"date": "2028-10-03"}, True),                                          # numbers may start again each year
+    ({"invoice_no": 101}, True)])
 def test_what_counts_as_the_same_invoice(env, changes, paid_again):
     cfg, store, provider, run = env
     settle_run(run("a", [invoice(date="2026-10-03")]), provider)
@@ -75,6 +76,39 @@ def test_what_counts_as_the_same_invoice(env, changes, paid_again):
     row = settle(store, second.ledger, provider, cfg, "b", key, 4800000, {})
     assert row is not None and row["run_id"] == ("b" if paid_again else "a")
     assert orders(provider) == (2 if paid_again else 1)
+
+
+OTHER_STATE = "27AAECT4821K1Z5"   # the same company's registration in another state
+BANK = {"account_number": "99887766554433", "ifsc": "HDFC0001234"}
+
+
+@pytest.mark.parametrize("a, b, same", [
+    ({"vendor_id": "V901"}, {}, True),                                              # a second vendor record, same account
+    ({"vendor_id": "V901", "bank_account": BANK}, {}, False),                       # another supplier's INV-101
+    ({"gstin": GSTIN}, {"vendor_id": None}, True),                                  # one copy shows its GSTIN, one doesn't
+    ({"gstin": GSTIN}, {"gstin": OTHER_STATE}, False),                              # two registrations number apart
+    ({"invoice_no": "1/12"}, {"invoice_no": "11/2"}, False),                        # joined, both are 112
+    ({"invoice_no": "VRL-\u096a\u096b"}, {"invoice_no": "VRL-\u096a\u096c"}, False),   # 45 and 46 in Devanagari digits
+    ({"invoice_no": "VRL-\u096a\u096b"}, {"invoice_no": "VRL-45"}, True),
+    ({"invoice_no": 101}, {"invoice_no": 101.0}, True),
+    ({"date": "2026-03-31"}, {"date": "2026-04-02"}, True),                         # sent again after the year ended
+    ({"date": "2026-03-31"}, {"date": "2026-04-02", "amount_inr": 9000}, False),
+    ({"invoice_no": ""}, {"invoice_no": ""}, False)])
+def test_which_invoices_are_one(a, b, same):
+    from settlebot.payments import _invoice, _same_invoice
+    x, y = (_invoice(json.dumps(invoice(**{"invoice_no": "INV-101", **c}))) for c in (a, b))
+    assert _same_invoice(x, y) is _same_invoice(y, x) is same
+
+
+def test_every_lookup_names_the_same_payment(env):
+    from settlebot.payments import paid_in_another_run, paid_in_other_runs
+    cfg, store, provider, run = env
+    settle_run(run("a", [invoice(), invoice(invoice_no="A-2")]), provider)
+    settle_run(run("b", [invoice(invoice_no="A-3")]), provider)
+    run("c", [invoice(invoice_no="A-3"), invoice(invoice_no="A-02"), invoice(invoice_no="A-4"), invoice()])
+    every = paid_in_other_runs(store, "c")
+    one = {it["item_key"]: paid_in_another_run(store, "c", it["item_key"]) for it in store.items("c")}
+    assert every == {k: v for k, v in one.items() if v} and len(every) == 3
 
 
 def test_one_gstin_and_number_is_one_invoice_with_or_without_a_vendor_id(env, tmp_path):
@@ -131,16 +165,6 @@ def test_one_invoice_number_typed_two_ways_is_held(env, first, second):
     assert "Same vendor, invoice number and amount as line 1" in lines[1]["explanation"]
     settle_run(runner, provider)
     assert orders(provider) == 1
-
-
-@pytest.mark.parametrize("first, second", [("INV-101", "INV-1001"), ("2026-27/45", "2026-27/450"), ("10-01", "101"),
-                                           ("A-1/12", "A-11/2")])
-def test_numbers_that_differ_stay_apart(first, second):
-    from settlebot.models import LineItem
-    from settlebot.normalize import invoice_number_forms
-    a, b = (invoice_number_forms(LineItem.from_dict(1, invoice(invoice_no=n, kind="invoice"))) for n in (first, second))
-    # Joined digits still compare equal, as they always have (A-1/12 and A-11/2); the new form adds no such match.
-    assert {x for x in a if "-" in x} != {x for x in b if "-" in x}
 
 
 @pytest.mark.parametrize("number", [None, "", " - "])
