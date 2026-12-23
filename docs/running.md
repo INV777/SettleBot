@@ -30,9 +30,13 @@ When you upload a file with Recorded responses chosen, the preview says which li
 
 Runs and their database live in `console_data/` (git-ignored). Payments go to a simulated provider unless the run is live and Razorpay test keys are set.
 
-The list of runs shows where each run's lines ended up (paid, paid in another run, verified, released, held, payment rejected, cannot verify), and marks a run "Waiting for you" when it has decisions to make, approved invoices to pay or approved releases to post.
+Choose **Bank statement** to replay four recorded transactions or **Freight invoices** to test invoice checks with fictional vendors. **Upload file** includes sample exports you can download and inspect. The public demo uses simulated payments. Sample decisions are shared, so choose a fictional approver name.
 
-On a run's page, each line's stamp says where it ended up in the same way: a payment a person rejected reads "Rejected", an invoice whose vendor a re-check has put on hold reads "Held", and "Pay approved invoices" is offered only for what it would pay or post. The counts at the top of the page are the list's own: how many lines were paid, paid in another run, verified, released, held, had their payment rejected, cannot be verified, are being paid or are still to check.
+In **Recent runs**, search by batch, run ID or outcome. The status filter can isolate runs that need review, are in progress or have stopped. Open a run and select an outcome count to filter the ledger. Select it again or use **Show all lines** to clear the filter. The counts reflect the current state, including payments made in another run.
+
+For a suspected lookalike, open the description to compare the name or sender domain on the invoice with the one on file. The changed characters are highlighted. SettleBot uses the stored decision so an edit to the vendor master cannot change an earlier comparison.
+
+**Waiting for you** links to the pending decisions. Enter a name in **Approving as** and review the line before approving or rejecting it. The final action reflects the approved items. **Post released lines** only records ledger entries. **Pay approved invoices** places orders, and **Pay invoices and post releases** handles a mix.
 
 The same file run again, as a new run, has the same lines, and each line of a file is paid at most once. So an invoice another run already paid is stamped "Paid, in another run": nobody is asked to approve it, "Pay approved invoices" never pays it, and its details say which run paid it, with which provider, the order and the receipt. One whose payment another run started and hasn't confirmed reads "Paying, in another run"; that run finishes it. In the public demo, where every visitor's runs share one simulated provider, another visitor's run is not named. The terminal says the same (`[paid in another run (order_…); never paid again]`, "After settling: 1 invoice already paid in another run."), and `report.json` gives the run in each line's `paid_in`.
 
