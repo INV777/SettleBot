@@ -49,6 +49,29 @@ def test_a_limit_that_would_never_stop_a_run_is_refused(tmp_path, value):
         load_config(written(tmp_path, limits={"max_cost_inr": value}))
 
 
+@pytest.mark.parametrize("old, new, says", [
+    ("max_cost_inr: 50.0", "max_cost: 5", "limits has 'max_cost'"),                       # was: the default of 50, silently
+    ("approvers: 2}", "approvers: 2, approvers: 1}", "gives 'approvers' twice"),          # was: 1
+    ("min_amount_inr: 100000, approvers: 2", "min_amount_inr: 0, approvers: 2", "rules 1 and 2 are for the same"),
+    ("action: PAY", "action: RELEASE_HOLD", "no rule for PAY"),
+    ("  rules:\n", "  rule: []\n  rules:\n", "approvals has 'rule'"),
+    ("limits:\n", "limits:\nlimits_:\n", "needs settings such as limits"),
+    ("limits:\n", "limits: [\n", "not valid YAML")])
+def test_a_slip_in_the_file_is_refused(tmp_path, old, new, says):
+    text = (ROOT / "config.yaml").read_text(encoding="utf-8")
+    assert old in text
+    (tmp_path / "config.yaml").write_text(text.replace(old, new), encoding="utf-8")
+    with pytest.raises(ConfigError) as e:
+        load_config(tmp_path / "config.yaml")
+    assert says in str(e.value)
+
+
+def test_a_missing_file_and_the_console_say_it_in_one_line(tmp_path, capsys):
+    assert main.main(["console", "--config", str(tmp_path / "none.yaml"), "--data-dir", str(tmp_path / "d")]) == 2
+    err = capsys.readouterr().err
+    assert err.startswith("error: the config file can't be read") and "Traceback" not in err
+
+
 def test_good_configs_load_and_a_bad_one_stops_the_command_in_one_line(tmp_path, capsys):
     assert load_config(ROOT / "config.yaml")["approvals"] == GOOD["approvals"]
     assert load_config(written(tmp_path, limits={"max_cost_inr": 0}))["limits"]["max_time_seconds"] == 600

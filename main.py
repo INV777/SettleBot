@@ -109,9 +109,9 @@ def main(argv: list[str] | None = None) -> int:
 
     args = ap.parse_args(argv)
     load_dotenv()
-    if args.cmd == "console":
-        return _console(args)
     try:
+        if args.cmd == "console":
+            return _console(args)
         cfg = load_config(args.config)
     except ConfigError as e:
         print(f"error: {e}", file=sys.stderr)
