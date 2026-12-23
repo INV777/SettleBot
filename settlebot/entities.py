@@ -65,6 +65,26 @@ def corroborates(merchant: str, legal_name: str, passage: str) -> bool:
     return all(t in nt for t in tokens(merchant))
 
 
+_LEGAL_FORM = re.compile(rf"(?:^|\s)(?:{SUFFIX}|Berhad|Company|Co\.?|Trust|Society)$", re.IGNORECASE)
+_SMALL_WORDS = {"of", "and", "the", "for", "de"}
+_SENTENCE_WORDS = {"IS", "WAS", "ARE", "WERE", "HAS", "HAVE", "NOT", "BY"}
+
+
+def reads_as_company(name: str) -> bool:
+    """Whether a name reads as a company's legal name and not as part of a sentence: it ends in a legal form, and holds
+    no verb or word in small letters. The patterns above ignore case, because sources print names in any case, so
+    "Swiggy is owned by Bundl Technologies Private Limited" fits them whole."""
+    return bool(_LEGAL_FORM.search(name)) and not any(
+        t in _SENTENCE_WORDS for t in tokens(name)) and all(
+        w == w.upper() or not w.islower() or w in _SMALL_WORDS for w in name.split())
+
+
+def names_brand(descriptor_words: str, brand: str) -> bool:
+    """Whether the brand is written in the descriptor, as whole words however they are spaced (BIG BASKET, BIGBASKET)."""
+    ws, want = tokens(descriptor_words), "".join(tokens(brand))
+    return bool(want) and any("".join(ws[i:j]) == want for i in range(len(ws)) for j in range(i + 1, len(ws) + 1))
+
+
 def canonical(name: str) -> str:
     """Comparison key so 'Swiggy Ltd.' and 'SWIGGY LIMITED' count as one payee."""
     s = name.upper()

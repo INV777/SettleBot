@@ -11,7 +11,7 @@ from typing import Any
 
 from .accounts import map_account
 from .bank_names import account_and_ifsc, build_account_names, compare_holder
-from .entities import canonical, corroborates
+from .entities import canonical, corroborates, names_brand, reads_as_company, tokens
 from .grounding import name_in_passage, passage_in_body
 from .ledger import Guard, Ledger, LimitReached
 from .models import Citation, Decision, LineItem, Status, sha256
@@ -489,6 +489,21 @@ def ambiguous(groups: dict[str, list[dict]]) -> Decision:
                     explanation="More than one legal entity fits this descriptor. Held for a person.")
 
 
+def payee_doubt(hits: list[dict], merchant: str) -> str | None:
+    """Why the one name the sources agree on is still not good enough to post to, or None. Asked after every name has
+    been counted (ambiguous), so a doubtful name still counts as a second payee and only ever holds a line."""
+    name = hits[0]["legal_name"]
+    if not reads_as_company(name):
+        return f"'{name}' does not read as a company's legal name, so it is not taken as the payee."
+    for h in hits:
+        brand = ((h.get("extra") or {}).get("identify") or {}).get("name")
+        if (h.get("source") == "fake" or not brand or corroborates(merchant, name, h["passage"])
+                or names_brand(merchant, brand) or set(tokens(merchant)) <= set(tokens(h["passage"]))):
+            return None
+    return (f"'{merchant}' was matched to the brand '{brand}', which is not what the descriptor says, and no source "
+            f"ties '{merchant}' to {name}.")
+
+
 class RulesDecider:
     """No-LLM decision: one grounded legal name, account mapped by keyword."""
 
@@ -504,6 +519,10 @@ class RulesDecider:
         hits = next(iter(groups.values()))
         h = hits[0]
         cites = [citation_for(x) for x in hits[:2]]
+        doubt = payee_doubt(hits, norm["merchant"])
+        if doubt:
+            return Decision(status=Status.CANNOT_VERIFY, citations=cites, missing=[doubt],
+                            explanation="No source clearly names the payee. Held for a person.")
         acct = None
         hint = item.raw.get("account_code")
         if hint:
