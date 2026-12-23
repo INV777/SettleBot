@@ -37,7 +37,7 @@ from ..pii_guard import mask_account
 from ..report import build_report, line_outcomes, payments_to_resume, unit_economics
 from ..runner import STEP_LABELS, STEPS, load_items
 from ..sources.base import LABELS
-from ..sources.crustdata import DEFAULT_CASSETTE, ReplayClient
+from ..sources.crustdata import DEFAULT_CASSETTE, ReplayClient, search_name
 from ..store import Store
 from ..vendors import load_vendor_master
 from .workers import MODES, ROOT, Paths, Workers
@@ -227,7 +227,7 @@ def create_app(data_dir: str | Path | None = None, config_path: str | Path | Non
         for ln in res.lines:
             desc = str(ln.get("description") or "")
             merchant = normalize_descriptor(desc, cfg)["merchant"]
-            if not recorded.covers(merchant):
+            if not recorded.covers(search_name(desc, cfg)):
                 lines_left += 1
                 payee = re.sub(r"\d+", "", merchant)
                 if payee in examples:
