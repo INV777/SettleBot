@@ -52,6 +52,9 @@ def test_a_sentence_still_counts_as_a_second_name(tmp_path):
     ("UPI 412345 SWIGGY", "Swiggy", "Swiggy Limited is the listed food company.", "VERIFIED"),
     ("AIRTEL PREPAID", "Bharti Airtel", "Bharti Airtel Limited runs the network.", "VERIFIED"),
     ("SBI CARDS", "SBI Card", "SBI Card Limited issues them.", "VERIFIED"),
+    ("0LA", "Ola", "Ola Limited runs the app.", "CANNOT_VERIFY"),
+    ("MICROSOF", "Microsoft", "Microsoft Limited sells software.", "VERIFIED"),           # cut short by the bank
+    ("APOLLO DIAGNOSTIC CENTER", "Apollo Diagnostic Centre", "Apollo Diagnostic Centre Limited runs labs.", "VERIFIED"),
     ("ZOMATTO FOODS", "Zomato", "Zomato Limited, printed ZOMATTO on statements.", "VERIFIED")])   # the source says so
 def test_a_lookalike_of_the_brand_is_held(tmp_path, descriptor, brand, snippet, status):
     line = check(tmp_path, descriptor, [snippet], brand=brand)
@@ -59,8 +62,8 @@ def test_a_lookalike_of_the_brand_is_held(tmp_path, descriptor, brand, snippet, 
     assert status == "VERIFIED" or "but is not the same name" in line["missing"][0]
 
 
-def test_a_changed_bank_account_is_still_reported_as_fraud(tmp_path):
-    """The payee check comes after the bank check, so a doubt about the name never hides the stronger reason."""
+def test_an_invoice_is_checked_against_the_vendor_master_instead(tmp_path):
+    """Its payee must be the vendor's legal name on file, and a doubt never hides a changed bank account."""
     vendor = {"vendor_id": "V1", "legal_name": "Swiggy is Food Private Limited", "domains": [],
               "bank_account": {"account_number": "60100200300101", "ifsc": "HDFC0001234"}}
     (tmp_path / "vm.json").write_text(json.dumps({"vendors": [vendor]}), encoding="utf-8")
@@ -76,7 +79,7 @@ def test_a_changed_bank_account_is_still_reported_as_fraud(tmp_path):
     store, cfg = Store(tmp_path / "s.db"), {**load_config(ROOT / "config.yaml"), "vendor_master": str(tmp_path / "vm.json")}
     Runner(store, cfg, "r", tmp_path / "b.json",
            {"replay": str(tmp_path / "answers.json"), "no_llm": True, "out_dir": str(tmp_path / "o")}).run()
-    assert [ln["status"] for ln in build_report(store, "r")["lines"]] == ["HELD_FRAUD", "CANNOT_VERIFY"]
+    assert [ln["status"] for ln in build_report(store, "r")["lines"]] == ["HELD_FRAUD", "VERIFIED"]
 
 
 def test_which_names_read_as_sentences():
@@ -85,11 +88,14 @@ def test_which_names_read_as_sentences():
                    Jack in the Box Inc.|Farm to Table Foods Private Limited|Rock n Roll Foods LLP|Banco do Brasil S.A.
                    Step by Step School Private Limited|Done By Deer LLP|Not Just Dairy Private Limited|Are Media Pty Ltd
                    HAS LIFESTYLE LIMITED|Life Is Good Corporation|State Bank of India|iD Fresh Food (India) Pvt. Ltd.
-                   Swiggy private limited|Larsen & Toubro Limited""".replace("\n", "|").split("|"):
+                   Swiggy private limited|Larsen & Toubro Limited|Grab Singapore pte ltd|Canva pty ltd
+                   Siemens Healthcare gmbh|AWS EMEA sarl|Tata Consultancy services Limited|Made with Love Foods Private Limited
+                   Once upon a Time LLP""".replace("\n", "|").split("|"):
         assert not reads_as_sentence(name.strip()), name
     for name in """Swiggy is owned by Bundl Technologies Private Limited|Swiggy competes with Zomato Limited
                    SWIGGY IS NOT PART OF ZOMATO LIMITED|swiggy is owned by bundl technologies private limited
-                   Swiggy isn’t Zomato Limited|Swiggy rival Zomato Limited""".replace("\n", "|").split("|"):
+                   Swiggy isn’t Zomato Limited|Swiggy rival Zomato Limited|Swiggy Is Owned By Bundl Technologies Private Limited
+                   SWIGGY OWNED BY BUNDL TECHNOLOGIES PRIVATE LIMITED|swiggy rival zomato limited|Swiggy Acquired By Zomato Limited""".replace("\n", "|").split("|"):
         assert reads_as_sentence(name.strip()), name
     assert reads_as_sentence("") is False
     assert imitated_word("Swiggy", "SW1GGY", "") and imitated_word("Swiggy", "SWIGGY FOOD", "") is None

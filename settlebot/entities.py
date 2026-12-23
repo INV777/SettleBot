@@ -66,11 +66,10 @@ def corroborates(merchant: str, legal_name: str, passage: str) -> bool:
 
 
 _LEGAL_FORM = re.compile(rf"(?:^|\s)(?:{SUFFIX}|Berhad|Bhd\.?|Company|Co\.?|Trust|Society)$", re.IGNORECASE)
-_VERBS = {"is", "isn't", "was", "were", "are", "has", "have", "owns", "owned", "acquires", "acquired", "competes"}
-# Words that company names print in small letters: joining words, and the legal form itself.
-_SMALL_WORDS = {"of", "and", "the", "for", "in", "to", "on", "by", "at", "n", "de", "do", "da", "di", "du", "del", "la", "le",
-                "van", "von", "der", "den", "und", "et", "e", "y", "private", "pvt", "limited", "ltd", "plc", "llp", "llc",
-                "inc", "corporation", "corp", "company", "co"}
+# Words that show a "name" is a sentence, at any place but the first (Not Just Dairy). "is" and its like count only in small
+# letters or in a name all in capitals, since names use them too (Life Is Good Corporation).
+_SENTENCE = {"owned", "owns", "acquired", "acquires", "competes", "rival", "rivals", "sued", "sues", "isn't", "wasn't"}
+_TO_BE = {"is", "was", "were"}
 
 
 def has_legal_form(name: str) -> bool:
@@ -79,16 +78,12 @@ def has_legal_form(name: str) -> bool:
 
 def reads_as_sentence(name: str) -> bool:
     """Whether a "name" is part of a sentence. The patterns above ignore case, because sources print names in any case,
-    so "Swiggy is owned by Bundl Technologies Private Limited" fits them whole. In a name with capitals, a word in small
-    letters after the first that company names don't use gives it away (Swiggy competes with Zomato Limited); in one
-    printed all in one case, only a verb does. Title-case headlines are not caught."""
-    ws = [w.strip(".,;:()\"").replace("’", "'") for w in name.split()][1:]   # the first may be a brand such as ixigo
-    if any(w.islower() and w in _VERBS for w in ws):
-        return True
-    if name.isupper():
-        return any(w in ("IS", "ISN'T", "WAS", "WERE") for w in ws)
-    mixed = any(not w.islower() and w.casefold() not in _SMALL_WORDS for w in name.split())
-    return mixed and any(w.isalpha() and w.islower() and w not in _SMALL_WORDS for w in ws)
+    so "Swiggy is owned by Bundl Technologies Private Limited" fits them whole. Only clear verbs count: small letters
+    alone prove nothing (Canva pty ltd, Made with Love Foods), so "Swiggy and Zomato Limited" is not caught."""
+    for w in [w.strip(".,;:()\"").replace("’", "'") for w in name.split()][1:]:
+        if w.casefold() in _SENTENCE or (w.casefold() in _TO_BE and (w.islower() or name.isupper())):
+            return True
+    return False
 
 
 def canonical(name: str) -> str:

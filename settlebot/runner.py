@@ -268,8 +268,9 @@ class Runner:
             twin = self._same_invoice(item)
             if twin:
                 d = same_invoice_hold(d, twin, item)
+        # Bank lines only: a verified invoice's payee has just been matched to the vendor master's legal name.
         doubt = d.extra.get("payee_doubt")
-        if doubt and d.status == Status.VERIFIED:  # after every check that could say something stronger, such as fraud
+        if doubt and d.status == Status.VERIFIED and item.kind != "invoice":
             d = Decision(status=Status.CANNOT_VERIFY, citations=d.citations, missing=[doubt], extra=d.extra,
                          explanation="No source clearly names the payee. Held for a person.")
         effects.append(("UPDATE items SET status=?, decision_json=?, updated_at=datetime('now') WHERE run_id=? "
@@ -510,7 +511,7 @@ class RulesDecider:
         h = hits[0]
         cites = [citation_for(x) for x in hits[:2]]
         doubt = payee_doubt(hits, norm["merchant"])
-        extra = {"payee_doubt": doubt} if doubt else {}   # step_bank_check holds the line, after its fraud checks
+        extra = {"payee_doubt": doubt} if doubt else {}   # step_bank_check holds a bank line for it
         acct = None
         hint = item.raw.get("account_code")
         if hint:

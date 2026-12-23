@@ -86,16 +86,18 @@ def compare_domains(known: str, candidate: str) -> str | None:
 
 
 def imitated_word(brand: str, descriptor_words: str, passage: str) -> tuple[str, str] | None:
-    """A descriptor word that looks like a word of the brand and isn't it (SW1GGY for Swiggy), with the brand's word; None
-    when there is none, or when the source itself uses the descriptor's spelling. A plural is not an imitation."""
-    said = set(canonical(passage).split())
-    ours, theirs = canonical(descriptor_words).split(), canonical(brand).split()
+    """A descriptor word that looks like the brand's first word and isn't it (SW1GGY for Swiggy), with that word; None when
+    there is none, or when the source itself uses the descriptor's spelling. A word cut short, as banks do (MICROSOF),
+    and a plural are not imitations."""
+    ours, theirs, said = canonical(descriptor_words).split(), canonical(brand).split(), set(canonical(passage).split())
+    if not theirs or theirs[0] in ours:
+        return None
+    b = theirs[0]
     for w in ours:
-        for b in theirs:
-            if min(len(w), len(b)) < 4 or w in theirs or w in said or b in ours or w.rstrip("S") == b.rstrip("S"):
-                continue
-            if skeleton(w) == skeleton(b) or _dl_edit(w.lower(), b.lower())[0] == 1:
-                return w, b
+        if w in theirs or w in said or w.startswith(b) or b.startswith(w) or len(b) < 3:
+            continue
+        if skeleton(w) == skeleton(b) or (len(b) >= 5 and _dl_edit(w.lower(), b.lower())[0] == 1):
+            return w, b
     return None
 
 
