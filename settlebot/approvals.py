@@ -3,6 +3,7 @@ so a pending approval survives a kill and is never asked twice."""
 from __future__ import annotations
 
 import json
+import unicodedata
 from typing import Any
 
 from .payments import paid_in_another_run
@@ -21,6 +22,16 @@ def required_approvers(cfg: dict[str, Any], action: str, amount_inr: float) -> i
     return int(best["approvers"]) if best else 1
 
 
+def person(name: str) -> str:
+    """One spelling per approver, for counting people: "Asha", "asha" and "Asha " are one. The name is stored as typed."""
+    return " ".join(unicodedata.normalize("NFKC", name).casefold().split())
+
+
+def has_decided(rows: list[dict], approver: str) -> bool:
+    """Whether this person has already answered, however they typed their name then."""
+    return any(person(r["approver"]) == person(approver) for r in rows)
+
+
 def record(store: Store, run_id: str, item_key: str, action: str, approver: str, approve: bool,
            reason: str | None = None) -> None:
     with store.tx() as c:
@@ -37,7 +48,7 @@ def state(store: Store, cfg: dict[str, Any], run_id: str, item_key: str, action:
     if any(r["decision"] == "REJECT" for r in rows):
         return "REJECTED", rows
     need = required_approvers(cfg, action, amount_inr)
-    distinct = {r["approver"] for r in rows if r["decision"] == "APPROVE"}
+    distinct = {person(r["approver"]) for r in rows if r["decision"] == "APPROVE"}
     return ("APPROVED" if len(distinct) >= need else "PENDING"), rows
 
 

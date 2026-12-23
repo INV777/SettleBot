@@ -210,6 +210,24 @@ def test_two_approvers_above_threshold(env):
     assert settle_run(runner, provider)["paid"] == 1 and orders(provider) == 1
 
 
+def test_one_person_is_not_two_approvers(env):
+    """Names were compared letter for letter, so Asha approving again as "asha" made up the two approvers a large
+    payment needs."""
+    cfg, store, runner, provider, key = env
+    cfg["approvals"] = {"rules": [{"action": "PAY", "min_amount_inr": 0, "approvers": 2}]}
+    for name in ("Asha Rao", "asha rao", " Asha  RAO "):
+        approvals.record(store, "p1", key, "PAY", name, True)
+    assert approvals.state(store, cfg, "p1", key, "PAY", 48000)[0] == "PENDING"
+    settle_run(runner, provider)
+    assert orders(provider) == 0
+    # Nor are they asked again: the card waits for somebody else.
+    asked = []
+    settle_run(runner, provider, ask=lambda card: asked.append(card), approver="ASHA RAO")
+    assert not any(card.startswith("=" * 72 + "\nPAY") for card in asked)
+    approvals.record(store, "p1", key, "PAY", "Ravi", True)
+    assert settle_run(runner, provider)["paid"] == 1 and orders(provider) == 1
+
+
 def test_rejection_blocks_payment(env):
     cfg, store, runner, provider, key = env
     approvals.record(store, "p1", key, "PAY", "asha", False, "wrong PO")

@@ -542,7 +542,7 @@ def settle_run(runner: Runner, provider, ask=None, approver: str | None = None) 
               "held": 0}
     if ask and approver:
         for p in approvals.pending_actions(store, cfg, run_id):
-            if any(h["approver"] == approver for h in p["have"]):
+            if approvals.has_decided(p["have"], approver):
                 continue
             answer = ask(approvals.decision_card(p))
             if answer is None:  # nobody answered: leave this and the rest pending

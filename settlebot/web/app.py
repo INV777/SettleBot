@@ -503,7 +503,7 @@ def create_app(data_dir: str | Path | None = None, config_path: str | Path | Non
             raise HTTPException(409, f"Line {body.line} has no {body.action} waiting for a decision.")
         p = match[0]
         name = body.approver.strip()
-        if any(h["approver"] == name for h in p["have"]):
+        if approvals.has_decided(p["have"], name):
             raise HTTPException(409, f"{name} has already decided this. A second approval must come from "
                                      "someone else.")
         approvals.record(store, run_id, p["item"]["item_key"], p["action"], name, body.approve,
