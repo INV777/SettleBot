@@ -13,7 +13,7 @@ from .accounts import map_account
 from .bank_names import account_and_ifsc, build_account_names, compare_holder
 from .entities import canonical, corroborates
 from .grounding import name_in_passage, passage_in_body
-from .ledger import Guard, Ledger, LimitReached
+from .ledger import Guard, Ledger, LimitReached, is_limit_note
 from .models import Citation, Decision, LineItem, Status, sha256
 from .normalize import fingerprint, invoice_number, invoice_number_key, normalize_descriptor
 from .pii_guard import mask_account
@@ -97,10 +97,17 @@ class Runner:
                 if self.options.get("pace"):  # demos only: let a viewer watch each step land
                     time.sleep(float(self.options["pace"]))
             self.store.export_ledger_jsonl(self.run_id, self.ledger_path())
-        status = "LIMIT_REACHED" if self.limit_hit else "DONE"
+        status = "LIMIT_REACHED" if self.limit_hit or self._cut_off_earlier() else "DONE"
         self.store.set_run_status(self.run_id, status)
         self.store.export_ledger_jsonl(self.run_id, self.ledger_path())
         return status
+
+    def _cut_off_earlier(self) -> bool:
+        """Whether a limit cut off any of the run's lines in an earlier pass. Repeating the run command skips those
+        lines (their decision is a finished step), so this process never hits the limit itself, and the run read as
+        finished although they were never verified."""
+        return any(is_limit_note(note) for it in self.store.items(self.run_id)
+                   for note in json.loads(it["decision_json"] or "{}").get("missing", []))
 
     def ledger_path(self) -> Path:
         p = Path(self.options.get("out_dir", "out")) / self.run_id
