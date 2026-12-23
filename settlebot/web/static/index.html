@@ -3,37 +3,59 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#0b0e17">
+  <meta name="color-scheme" content="dark">
   <title>SettleBot console</title>
-  <meta name="description" content="Checks bank lines and invoices against company data, holds what it cannot prove, and pays each approved invoice exactly once.">
-  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect x='3' y='3' width='26' height='26' rx='3' fill='none' stroke='%234B3CA7' stroke-width='3'/%3E%3Cpath d='M9 17l5 5 9-11' fill='none' stroke='%234B3CA7' stroke-width='3.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
+  <meta name="description" content="Check bank lines and invoices, review evidence and holds, and approve payments in the SettleBot console.">
+  <link rel="icon" href="/static/mark.svg" type="image/svg+xml">
   <link rel="stylesheet" href="/static/style.css">
 </head>
 <body>
   <a class="skip" href="#main">Skip to content</a>
   <header class="masthead">
-    <div class="masthead__inner">
-      <a class="wordmark" href="#/">SettleBot</a>
-      <p class="tagline">Checks each bank line and invoice against company records, holds what it can’t prove, and pays each approved invoice exactly once.</p>
-      <label class="approver">
-        <span>Approving as</span>
-        <input id="approver" name="approver" autocomplete="name" placeholder="Your name" maxlength="60">
-      </label>
+    <div class="wrap bar">
+      <a class="wordmark" href="#/"><img src="/static/mark.svg" alt="" width="36" height="36">SettleBot</a>
+      <span class="product">Payables console</span>
+      <div class="environment" id="demo-note" hidden>
+        <button type="button" popovertarget="demo-details" class="demo-info" aria-label="Public demo details">
+          <span class="dot"></span> Public demo
+          <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v5m0-9v.5"/></svg>
+        </button>
+        <div id="demo-details" popover>
+          <strong>Public demo</strong>
+          <p>Runs use recorded or invented data. No paid lookups or real payments are made.</p>
+          <p>Sample runs and decisions are shared. Use a fictional approver name. Runs from uploads are visible only in this browser and expire after an hour. Never upload real bank details.</p>
+        </div>
+        <span>Simulated payments</span>
+      </div>
+      <a class="source" href="https://github.com/INV777/Settlebot" aria-label="SettleBot on GitHub">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 21v-3.5c-3.5 1-3.7-1.8-5.4-2.4M15 21v-3.5c0-1-.3-1.6-.8-2.1 3.3-.4 6.1-1.6 6.1-6a4.7 4.7 0 0 0-1.4-3.5 4.9 4.9 0 0 0-.2-3.4c-1.8-.1-3.8 1.4-3.8 1.4a12 12 0 0 0-5.8 0S7.1 2.4 5.3 2.5a4.9 4.9 0 0 0-.2 3.4 4.7 4.7 0 0 0-1.4 3.5c0 4.4 2.8 5.6 6.1 6-.5.5-.8 1.1-.8 2.1"/></svg>
+        <span>GitHub</span>
+      </a>
     </div>
-    <p class="demo-note" id="demo-note" hidden>Public demo, free to use: runs use recorded or invented data and payments go to a simulated provider, so nothing here is looked up live or costs anything. The sample runs are shared with other visitors. Runs from your own file open only in this browser and are deleted after an hour. Please don’t upload real bank details.</p>
   </header>
-
-  <main id="main" tabindex="-1"></main>
-
+  <main id="main" class="wrap" tabindex="-1">
+    <div class="loading" role="status">Loading the console…</div>
+  </main>
+  <div id="identity" hidden>
+    <label class="approver">
+      <span>Approving as</span>
+      <input id="approver" name="approver" autocomplete="off" placeholder="Your name" maxlength="60">
+    </label>
+  </div>
+  <div class="sr-only" id="announcement" role="status"></div>
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
-
   <dialog id="evidence" aria-labelledby="evidence-title">
-    <form method="dialog" class="dialog__close"><button aria-label="Close">Close</button></form>
-    <h2 id="evidence-title">Stored response</h2>
+    <div class="dialog-head">
+      <h2 id="evidence-title">Stored response</h2>
+      <form method="dialog"><button aria-label="Close">Close</button></form>
+    </div>
     <div id="evidence-body"></div>
   </dialog>
-
-  <footer class="foot">
-    <p>Built at ContextCon 05, BITS Pilani. <a href="https://github.com/INV777/Settlebot">Source on GitHub</a>. <a href="/api/docs">API</a>.</p>
+  <footer class="foot wrap">
+    <span>Built at ContextCon 05, BITS Pilani</span>
+    <a href="https://github.com/INV777/Settlebot/blob/main/docs/running.md">User guide</a>
+    <a href="/api/docs">API docs</a>
   </footer>
   <script src="/static/app.js" defer></script>
 </body>

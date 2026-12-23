@@ -1,0 +1,90 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 560 380" fill="none">
+  <title>Verified ledger</title>
+  <defs>
+    <radialGradient id="haze">
+      <stop stop-color="#525edf" stop-opacity=".46"/>
+      <stop offset="1" stop-color="#4246ce" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="edge" x1="0" y1="0" x2="1" y2=".35">
+      <stop stop-color="#6b78fe"/><stop offset=".28" stop-color="#242372"/>
+      <stop offset=".63" stop-color="#5767c8"/><stop offset="1" stop-color="#121243"/>
+    </linearGradient>
+    <linearGradient id="base" x2=".9" y2=".65">
+      <stop stop-color="#27246b"/><stop offset="1" stop-color="#171b40"/>
+    </linearGradient>
+    <linearGradient id="paper" x1=".1" y1="1" x2=".77" y2="0">
+      <stop stop-color="#33358d"/><stop offset=".44" stop-color="#4c55c1"/>
+      <stop offset="1" stop-color="#929dff"/>
+    </linearGradient>
+    <linearGradient id="foil" x2=".4" y2="1">
+      <stop stop-color="#f2f4ff"/><stop offset=".65" stop-color="#97a4ff"/><stop offset="1" stop-color="#6369ed"/>
+    </linearGradient>
+    <linearGradient id="enamel" x2=".85" y2="1">
+      <stop stop-color="#b5ffee"/><stop offset=".3" stop-color="#55edc5"/><stop offset="1" stop-color="#15a99f"/>
+    </linearGradient>
+    <linearGradient id="rim" x2="0" y2="1">
+      <stop stop-color="#ddfffc"/><stop offset=".32" stop-color="#46ecc3"/>
+      <stop offset=".74" stop-color="#057676"/><stop offset="1" stop-color="#05383d"/>
+    </linearGradient>
+    <pattern id="grid" width="72" height="36" patternUnits="userSpaceOnUse">
+      <path d="M0 18 36 0l36 18-36 18z" stroke="#909dff" stroke-width=".65" stroke-opacity=".48"/>
+      <circle cx="36" r="1.5" fill="#bdc9ff"/>
+    </pattern>
+    <radialGradient id="falloff">
+      <stop stop-color="white"/><stop offset=".62" stop-color="white"/><stop offset="1"/>
+    </radialGradient>
+    <mask id="fade"><ellipse cx="280" cy="200" rx="282" ry="195" fill="url(#falloff)"/></mask>
+    <g id="sheet">
+      <rect y="10" width="180" height="244" rx="14" fill="url(#edge)" stroke="#6774fd"/>
+      <rect width="180" height="244" rx="14" fill="url(#base)" stroke="#8496ff" stroke-width="1.5"/>
+      <rect x="6" y="6" width="168" height="232" rx="10" stroke="#6168ca" stroke-width="1"/>
+    </g>
+    <path id="shield" d="M0-67c16 9 31 15 52 18 4 1 6 4 6 8v41c0 34-23 58-58 74C-35 58-58 34-58 0v-41c0-4 2-7 6-8 21-3 36-9 52-18Z"/>
+    <g id="pin">
+      <circle r="8" fill="#8794ff" opacity=".23"/><circle r="3" fill="#bdc9ff"/>
+    </g>
+    <g id="tick" stroke="#b2befd" stroke-width="1.2"><path d="M0-4v8M-4 0h8"/></g>
+    <g id="item" stroke-linecap="round">
+      <rect width="10" height="10" rx="2" fill="#d2d7ff"/>
+      <path d="M19 5h47m38 0h24" stroke="#b9c4ff" stroke-width="5"/>
+    </g>
+  </defs>
+  <ellipse cx="280" cy="194" rx="278" ry="188" fill="url(#haze)"/>
+  <g mask="url(#fade)">
+    <path fill="url(#grid)" opacity=".55" d="M0 0h560v380H0z"/>
+    <path stroke="#8993ff" stroke-width="1.4" d="m-20 244 128-64 72 36 252-126 74 37 82-41M0 54l144 72m36 162 108 54 180-90h48l61-31"/>
+    <path stroke="#aeb7ff" stroke-dasharray="3 4" d="M108 180v-56m360 128V119m-72-47V38M180 288v-98"/>
+  </g>
+  <use xlink:href="#pin" x="108" y="180"/><use xlink:href="#pin" x="432" y="90"/>
+  <use xlink:href="#pin" x="468" y="252"/><use xlink:href="#pin" x="180" y="288"/>
+  <use xlink:href="#tick" x="162" y="65"/><use xlink:href="#tick" x="487" y="176"/>
+  <use xlink:href="#tick" x="72" y="234"/><use xlink:href="#tick" x="284" y="315"/>
+  <g transform="matrix(.9 .45 -.9 .45 298 43)">
+    <rect x="101" y="101" width="180" height="244" rx="15" fill="#03051d" opacity=".6"/>
+    <use xlink:href="#sheet" x="85" y="85"/>
+    <use xlink:href="#sheet" x="57" y="57"/>
+    <use xlink:href="#sheet" x="28" y="28"/>
+    <path d="M14 2h152q14 0 14 14v214q0 16-14 16H14q-14 0-14-16V16Q0 2 14 2" stroke="#8b97ff" stroke-width="6"/>
+    <rect width="180" height="244" rx="14" fill="url(#paper)" stroke="url(#foil)" stroke-width="2.6"/>
+    <rect x="7" y="7" width="166" height="230" rx="10" stroke="#cfdaff" stroke-opacity=".54"/>
+    <path fill="#ebefff" d="M24 35 41 23l17 12v3H24zm0 21h34v4H24zm3-15h5v12h-5zm11 0h5v12h-5zm11 0h5v12h-5z"/>
+    <path d="M74 35h76m-76 13h47" stroke="#f5f6ff" stroke-width="6" stroke-linecap="round"/>
+    <path d="M24 76h132M24 176h132" stroke="#c1caff" stroke-width="1.5"/>
+    <use xlink:href="#item" x="25" y="89"/><use xlink:href="#item" x="25" y="111"/>
+    <use xlink:href="#item" x="25" y="133"/><use xlink:href="#item" x="25" y="155"/>
+    <path d="M27 194h31m40 0h54" stroke="#f5f6ff" stroke-width="7" stroke-linecap="round"/>
+    <path d="M27 216h58m6 0h7m6 0h15" stroke="#818be9" stroke-width="4"/>
+    <path fill="url(#foil)" opacity=".15" d="M16 1h100L47 244H15Q1 244 1 230V16Q1 1 16 1"/>
+  </g>
+  <g class="approval">
+  <g transform="translate(374 231) skewY(-12)">
+    <use xlink:href="#shield" x="-14" y="10" fill="#070d32" opacity=".45"/>
+    <use xlink:href="#shield" x="-9" y="-4" fill="url(#rim)" stroke="#80dbc9"/>
+    <use xlink:href="#shield" fill="url(#enamel)" stroke="#bdfff0" stroke-width="2"/>
+    <use xlink:href="#shield" transform="scale(.86)" stroke="#096c6d" stroke-width="1.5" opacity=".65"/>
+    <path d="M0-58v121Q-50 36-50-3v-39Q-24-46 0-58" fill="#defff7" opacity=".18"/>
+    <path d="m-24-1 16 17 33-35" stroke="#c8fff2" stroke-width="12" stroke-linejoin="round" stroke-linecap="round"/>
+    <path d="m-24-3 16 17 33-35" stroke="#073f48" stroke-width="12" stroke-linejoin="round" stroke-linecap="round"/>
+  </g>
+  </g>
+</svg>
