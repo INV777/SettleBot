@@ -173,45 +173,71 @@ def paid(r):
     return [(ln["invoice_no"], ln["amount_inr"]) for ln in r.lines]
 
 
-def test_a_debit_note_in_a_list_of_bills_is_not_a_bill():
-    """The Dr or Cr on the amount was thrown away, so a debit note, which reduces what is owed, was payable as a bill."""
-    head = "Bill No,Bill Date,Party Name,Amount\n"
-    r = bills(head + 'B-1,13/10/2026,VRL Logistics,"48,000.00 Cr"\nB-2,13/10/2026,VRL Logistics,900.00 Cr\n'
-              'DN-7,14/10/2026,VRL Logistics,"5,000.00 Dr"\n')
-    assert paid(r) == [("B-1", 48000.0), ("B-2", 900.0)]
-    assert [s["reason"] for s in r.skipped] == ["Marked Dr, so not a bill"] and any("debit notes" in n for n in r.notes)
-    # The marker in a column of its own, in a purchase register, where the bills are Dr and the returns Cr.
-    r = bills("Voucher No,Date,Supplier,Amount,Dr/Cr\n1,13/10/2026,A,100,Dr\n2,13/10/2026,B,200,Dr\n3,14/10/2026,B,50,Cr\n")
-    assert paid(r) == [("1", 100.0), ("2", 200.0)]
-    # One marker on every row says nothing about which are bills; as many of each can't be told apart.
-    assert len(bills(head + "B-1,13/10/2026,V,10 Dr\nB-2,13/10/2026,V,20 Dr\n").lines) == 2
-    r = bills(head + "B-1,13/10/2026,V,10 Dr\nB-2,13/10/2026,V,20 Cr\n")
-    assert not r.lines and "can't tell the bills" in r.problems[0]
+HEAD = "Bill No,Bill Date,Party Name,"
+
+
+def test_debit_notes_are_told_from_bills_by_a_person():
+    """The Dr or Cr on the amount was thrown away, so a debit note, which reduces what is owed, was payable as a bill.
+    Bills are Cr in a supplier's account and Dr in a purchase register, so SettleBot asks which they are here."""
+    ledger = (HEAD + 'Amount\nB-1,13/10/2026,VRL Logistics,"48,000.00 Cr"\nDN-7,14/10/2026,VRL Logistics,"5,000.00 Dr"\n'
+              "DN-8,14/10/2026,VRL Logistics,10 Dr\n,,Total,47990 Cr\n")
+    r = bills(ledger)
+    assert not r.lines and "Choose which rows are the bills" in r.problems[0] and r.amount_mode == "bills_ask"
+    r = bills(ledger, {"amount_mode": "bills_cr"})
+    assert paid(r) == [("B-1", 48000.0)] and not r.problems
+    assert [x["reason"] for x in r.skipped].count("Marked Dr, so not a bill") == 2
+    # In a column of its own, in a purchase register; a row without a marker is a bill.
+    register = "Voucher No,Date,Supplier,Amount,Dr/Cr\n1,13/10/2026,A,100,Dr\n2,13/10/2026,B,200,\n3,14/10/2026,B,50,Cr\n"
+    assert not bills(register).lines
+    assert paid(bills(register, {"amount_mode": "bills_dr"})) == [("1", 100.0), ("2", 200.0)]
+    # The same marker on every bill leaves nothing to ask, whatever the total row says.
+    r = bills(HEAD + "Amount\nB-1,13/10/2026,V,10 Dr\nB-2,13/10/2026,V,20 Dr\n,,Total,30 Cr\n")
+    assert len(r.lines) == 2 and not r.problems and r.amount_mode is None
     # A "Type" column that says something else is not a marker.
     assert bills("Bill No,Type,Bill Date,Party Name,Amount\nB-1,Regular,13/10/2026,V,10\n").mapping["drcr"] is None
 
 
-@pytest.mark.parametrize("columns, pays", [
-    ("Amount,CGST,SGST,Total", 4), ("Value,Input CGST,Input SGST,Gross Total", 4), ("Gross Amount,TDS,Other,Net Payable", 4),
-    ("Taxable Value,Tax Amount,Total GST,Invoice Value", 4), ("Net Amount,GST,Cess,Grand Total", 4),
-    ("Bill Amount,Paid,TDS,Balance Due", 4), ("Total Tax,Qty,Rate,Amount", 4), ("Total (incl. GST),Amount,GST,Tax", 1),
-    ("Amount (excl. GST),Total Amount,GST,Tax", 2), ("Amount,Amount incl. tax,GST,Tax", 2),
+@pytest.mark.parametrize("columns, values, pays", [
+    ("Amount,CGST,SGST,Total", "100,9,9,118", 118), ("Value,Input CGST,Input SGST,Gross Total", "100,9,9,118", 118),
+    ("Sub Total,GST,Invoice Amt", "100,18,118", 118), ("Amount,GST,Total with GST", "100,18,118", 118),
+    ("Taxable Value,Tax Amount,Total GST,Invoice Value", "100,18,18,118", 118),
+    ("Taxable Value,IGST,Round Off,Bill Amount", "100,17.6,0.4,118", 118),
+    # Not amounts, or the same amount twice.
+    ("Total Items,Bill Amt", "3,118", 118), ("Bill Amt,Outstanding Days", "118,45", 118), ("Amount,Total", "118,118", 118),
+    ("Invoice Amount,Paid", "118,0", 118), ("Amount with GST", "118", 118), ("Total Amount (GST Incl.)", "118", 118),
 ])
-def test_the_whole_bill_is_paid_not_the_amount_before_tax(columns, pays):
-    """A plain "Amount" beat "Total", so a bill was paid without its GST, or before TDS was taken off."""
-    r = bills(f"Bill No,Bill Date,Party Name,{columns}\nB-1,13/10/2026,VRL Logistics,1,2,3,4\n")
-    assert paid(r) == [("B-1", float(pays))]
+def test_the_whole_bill_is_paid_when_the_sums_prove_it(columns, values, pays):
+    """A plain "Amount" beat "Total", so a bill was paid without its GST."""
+    r = bills(f"{HEAD}{columns}\nB-1,13/10/2026,VRL Logistics,{values}\n")
+    assert paid(r) == [("B-1", float(pays))] and not r.problems
 
 
-def test_a_note_says_which_amount_is_paid_when_the_file_has_others():
-    text = "Bill No,Bill Date,Party Name,Amount,Total\nB-1,13/10/2026,V,100,118\nB-2,13/10/2026,V,50,50\n"
-    note = next(n for n in bills(text).notes if "amount to pay" in n)
-    assert "'Total'" in note and "'Amount' is different on 1 row" in note
+@pytest.mark.parametrize("columns, values, names", [
+    ("Bill Amount,TDS,Net Payable", "1000,20,980", "'Bill Amount', 'Net Payable'"),
+    ("Bill Amount,TDS,Net Amount after TDS", "1000,20,980", "'Net Amount after TDS'"),
+    ("Currency,Invoice Amount,Amount (INR)", "USD,1200,112015", "'Amount (INR)'"),
+    ("Invoice Amount,Total Paid", "118,50", "'Total Paid'"), ("Total,Balance", "118,0", "'Balance'"),
+    ("Amount,CGST,SGST,Total", "100,9,9,120", "'Total'"), ("Amount,Discount,Total", "100,10,90", "'Total'"),
+    ("Taxable Value,CGST", "100,9", "'Taxable Value', is before tax"),
+])
+def test_a_person_chooses_when_the_file_has_several_amounts(columns, values, names):
+    """TDS, part payments or two currencies: a wrong guess would pay the wrong amount, so nothing is guessed."""
+    text = f"{HEAD}{columns}\nB-1,13/10/2026,VRL Logistics,{values}\n"
+    r = bills(text)
+    assert not r.lines and len(r.problems) == 1 and names in r.problems[0] and r.mapping["amount"] is None
+    last = len(columns.split(",")) + 2
+    r = bills(text, {"mapping": {"invoice_no": 0, "date": 1, "vendor_name": 2, "amount": last}})
+    assert not r.problems or values.endswith(",0")     # a zero balance leaves nothing to pay
+
+
+def test_a_persons_choice_of_amount_stands_with_a_note():
+    text = HEAD + "Bill Amount,Net Payable\nB-1,13/10/2026,V,1000,980\nB-2,13/10/2026,V,500,500\n"
     chosen = bills(text, {"mapping": {"invoice_no": 0, "date": 1, "vendor_name": 2, "amount": 3}})
-    assert paid(chosen)[0] == ("B-1", 100.0) and not any("amount to pay" in n for n in chosen.notes)
-    # Only the amount before tax in the file: a person chooses.
-    r = bills("Bill No,Bill Date,Party Name,Taxable Value,CGST\nB-1,13/10/2026,V,100,9\n")
-    assert not r.lines and "Choose the column for amount" in r.problems[0]
+    assert paid(chosen) == [("B-1", 1000.0), ("B-2", 500.0)]
+    assert any("read from 'Bill Amount'. 'Net Payable' is different on 1 row" in n for n in chosen.notes)
+    # A blank in the other column is no difference; a blank in the chosen one is.
+    assert len(bills(HEAD + "Bill Amount,Balance Due\nB-1,13/10/2026,V,1000,\n").lines) == 1
+    assert bills(HEAD + "Bill Amount,Net Payable\nB-1,13/10/2026,V,,980\n").problems
 
 
 def test_a_reversed_payment_is_money_coming_back():
@@ -221,16 +247,19 @@ def test_a_reversed_payment_is_money_coming_back():
     assert [ln["date"] for ln in r.lines] == ["2026-10-01"] and r.money_in == 1
     r = bills("Date,Narration,Amount,Dr/Cr\n01/10/26,SWIGGY,1240,Dr\n13/10/26,SWIGGY,-1240,Dr\n14/10/26,AWS,9,Dr\n")
     assert [ln["amount_inr"] for ln in r.lines] == [1240.0, 9.0] and r.money_in == 1
-    # A file that writes every withdrawal with a minus still means payments by it.
-    r = bills(head + "01/10/26,RAZ*SWIGGY BLR,-1240,,52000\n13/10/26,AWS EMEA,-500,,51500\n")
-    assert [ln["amount_inr"] for ln in r.lines] == [1240.0, 500.0]
+    # A file that writes every payment with a minus still means payments by it, whatever its total row or a reversal says.
+    r = bills(head + "01/10/26,SWIGGY,-1240,,9\n13/10/26,AWS,-500,,8\n14/10/26,AWS REVERSAL,500,,7\n,Total,1740,,\n"
+              "14/10/26,Total withdrawals for October 2026,1740,,\n")
+    assert [ln["amount_inr"] for ln in r.lines] == [1240.0, 500.0] and r.money_in == 1
 
 
 def test_a_payee_called_total_is_not_a_total_row():
     r = bills("Date,Narration,Withdrawal Amt.,Deposit Amt.\n01/10/26,TOTAL ENERGIES MUMBAI,500,\n02/10/26,BF UTILITIES,700,\n"
-              "03/10/26,B/F,900,\n03/10/26,Total withdrawals,2100,\n03/10/26,Opening Balance,5,\n,TOTAL ENERGIES,1200,\n")
+              "03/10/26,B/F from previous page,900,\n03/10/26,Total Debits in this statement,2100,\n03/10/26,Opening Balance,5,\n"
+              ",TOTAL ENERGIES,1200,\n03/10/26,Total carried forward to next page,7,\n")
     assert [ln["description"] for ln in r.lines] == ["TOTAL ENERGIES MUMBAI", "BF UTILITIES"]
-    assert len(r.skipped) == 4
+    assert len(r.skipped) == 5
+    assert paid(bills(HEAD + "Amount\nB-1,13/10/2026,VRL,5\nTotal VRL,13/10/2026,VRL,5\n")) == [("B-1", 5.0)]
 
 
 def test_rows_past_the_limit_stop_the_run(monkeypatch):

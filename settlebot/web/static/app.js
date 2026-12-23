@@ -263,6 +263,7 @@ async function showHome() {
 const KIND_NAMES = { bank_line: "A bank statement", invoice: "A list of bills" };
 const AMOUNT_MODES = { debit_column: "Separate money-out and money-in columns", drcr: "One amount column with a Dr/Cr marker",
   signed: "One amount column, minus means money out", unsigned: "One amount column, all money out" };
+const BILL_SIDES = { bills_ask: "Choose…", bills_cr: "Cr or unmarked (a supplier’s account)", bills_dr: "Dr or unmarked (a purchase register)" };
 
 function clearImport() {
   state.imp = null;
@@ -415,6 +416,7 @@ function renderImport(error) {
           ${imp.mapping.date != null ? sel("day_first", "A date like 03/04 means", opts([["1", "3 April"], ["0", "March 4"]], imp.day_first ? "1" : "0"),
             imp.day_first_certain ? "" : "Every date here could be read either way. Check one you know.") : ""}
           ${imp.kind === "bank_line" ? sel("amount_mode", "Money going out is shown as", opts(Object.entries(AMOUNT_MODES), imp.amount_mode)) : ""}
+          ${imp.kind === "invoice" && imp.amount_mode ? sel("amount_mode", "The bills are the rows marked", opts(Object.entries(BILL_SIDES), imp.amount_mode)) : ""}
         </div>
       </div>
       <div>
