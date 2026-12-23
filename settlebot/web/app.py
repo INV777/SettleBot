@@ -402,13 +402,23 @@ def create_app(data_dir: str | Path | None = None, config_path: str | Path | Non
             steps.setdefault(r["item_key"], {})[r["step"]] = {"status": r["status"], "attempts": r["attempts"]}
         items = store.items(run_id)
         keys = {it["line_no"]: it["item_key"] for it in items}
-        raws = {it["line_no"]: json.loads(it["raw_json"]) for it in items}
+        by_line = {it["line_no"]: it for it in items}
         # Where each line ended up and what it waits for, as the list of runs counts them. The page stamps each line and
         # lists "ready" items from these, rather than working them out again from the approvals.
         outcomes = line_outcomes(store, cfg, run_id, items)
         lines = []
         for row in report["lines"]:
-            raw = raws[row["line"]]
+            item = by_line[row["line"]]
+            raw = json.loads(item["raw_json"])
+            if row["status"] == "HELD_FRAUD":
+                # Only the two strings behind a lookalike warning belong in the comparison.
+                # Other decision metadata can contain private vendor details.
+                extra = json.loads(item["decision_json"] or "{}").get("extra", {})
+                for kind, received, known in (("domain", "lookalike_domain", "domain_on_file"),
+                                               ("name", "invoice_name", "name_on_file")):
+                    if extra.get(received) and extra.get(known):
+                        row["comparison"] = {"kind": kind, "received": extra[received], "known": extra[known]}
+                        break
             st = steps.get(keys[row["line"]], {})
             outcome, waiting = outcomes[row["line"]]
             if row["paid_in"]:

@@ -3,7 +3,7 @@
 
 const $ = (sel, el = document) => el.querySelector(sel);
 const main = $("#main");
-const state = { info: null, timer: null, runId: null, lastJson: "", expanded: new Set(), stamps: new Map(), busy: false,
+const state = { pollSeq: 0, info: null, timer: null, runId: null, lastJson: "", expanded: new Set(), stamps: new Map(), busy: false,
   imp: null, impChoices: {}, impSeq: 0 };
 
 const inr = new Intl.NumberFormat("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -46,7 +46,7 @@ const OWNER = (() => {
     let t = localStorage.getItem("settlebot.owner");
     if (!t) { t = fresh(); localStorage.setItem("settlebot.owner", t); }
     return t;
-  } catch { return fresh(); /* storage blocked: private to this tab instead */ }
+  } catch { state.storageBlocked = true; return fresh(); }
 })();
 
 async function api(path, opts = {}) {
@@ -62,6 +62,11 @@ async function api(path, opts = {}) {
 }
 
 let toastTimer;
+function announce(msg) {
+  const region = $("#announcement");
+  if (region.textContent !== msg) region.textContent = msg;
+}
+
 function toast(msg, isError = false) {
   const t = $("#toast");
   t.textContent = msg;
@@ -73,6 +78,7 @@ function toast(msg, isError = false) {
 
 /* ---- approver name (kept in this browser only) ---- */
 const approverInput = $("#approver");
+const identity = $("#identity");
 try { approverInput.value = localStorage.getItem("settlebot.approver") || ""; } catch { /* storage blocked */ }
 approverInput.addEventListener("input", () => {
   try { localStorage.setItem("settlebot.approver", approverInput.value.trim()); } catch { /* storage blocked */ }
@@ -90,6 +96,14 @@ function approverName() {
 function stopPolling() { clearTimeout(state.timer); state.timer = null; }
 function route() {
   stopPolling();
+  state.impSeq++;
+  state.costsOpen = false;
+  state.stamps.clear();
+  state.run = null;
+  state.focusAfter = null;
+  state.evidenceSeq = (state.evidenceSeq || 0) + 1;
+  if ($("#evidence").open) $("#evidence").close();
+  window.scrollTo(0, 0);
   state.lastJson = "";
   const m = location.hash.match(/^#\/run\/([\w-]+)/);
   if (m) showRun(m[1]); else showHome();
@@ -97,80 +111,151 @@ function route() {
 window.addEventListener("hashchange", route);
 
 /* ================= home: start a run + recent runs ================= */
+/* Simple stroked symbols kept local so the console also works without a network. */
+const ICONS = {
+  bank: "M2 9l10-6 10 6H2Zm3 3v6m7-6v6m7-6v6M2 21h20",
+  invoices: "M5 3h14v18l-3.5-2-3.5 2-3.5-2L5 21Zm4 5h6m-6 4h4",
+  upload: "M12 16V3m-5 5 5-5 5 5M4 15v5h16v-5",
+  arrow: "M4 12h16m-6-6 6 6-6 6",
+  back: "M20 12H4m6-6-6 6 6 6",
+  next: "m9 6 6 6-6 6",
+  check: "m5 12 4 4 10-10",
+  cross: "m6 6 12 12M18 6 6 18",
+  held: "M9 7v10m6-10v10",
+  help: "M9 9a3 3 0 1 1 5 2.2c-1 .8-2 1-2 2.4m0 3.4v.1",
+  search: "M17 17l4 4M18 10.5a7.5 7.5 0 1 1-15 0 7.5 7.5 0 0 1 15 0Z",
+  clock: "M12 6v6l4 2M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0Z",
+  down: "m6 9 6 6 6-6",
+  file: "M5 3h9l5 5v13H5Zm9 0v6h5M9 13h6m-6 4h4",
+  restart: "M4 10a8 8 0 1 1 1 7M4 4v6h6",
+  shield: "m12 2 8 3v6c0 5-4 9-8 11-4-2-8-6-8-11V5Zm-4 9 3 3 5-5",
+};
+function icon(name) {
+  return `<svg aria-hidden="true" viewBox="0 0 24 24"><path d="${ICONS[name]}"/></svg>`;
+}
+
+const batchNames = { "bank-lines": "Bank statement", invoices: "Freight invoices", upload: "Upload file" };
+function sampleTitle(label) {
+  const match = Object.entries(state.info.samples).find(([, s]) => s.title === label);
+  return (match && batchNames[match[0]]) || label;
+}
+
+function sourceHint(mode) {
+  if (mode === "replay") return "Crustdata recordings cover only the payees in the bank sample.";
+  if (mode === "fixtures") return "Fictional vendors and bank details for testing invoice holds.";
+  return state.info.modes[mode].about;
+}
+
 async function showHome() {
   state.runId = null;
+  state.imp = null;
+  state.impChoices = {};
+  state.runs = [];
+  state.limit = 6;
   document.title = "SettleBot console";
   const info = state.info;
-  const samples = Object.entries(info.samples);
+  const samples = [...Object.entries(info.samples), ["upload", { title: "Upload file" }]];
+  const choices = samples.map(([key, s], i) => `
+    <label class="batch">
+      <input type="radio" name="batch" value="${esc(key)}" data-mode="${esc(s.mode || "")}" ${i === 0 ? "checked" : ""}>
+      ${icon(key === "bank-lines" ? "bank" : key === "upload" ? "upload" : "invoices")}
+      <span>${esc(batchNames[key] || s.title)}</span>
+    </label>`).join("");
   main.innerHTML = `
-    <section class="start" aria-labelledby="start-title">
+    <section class="start panel" aria-labelledby="start-title">
       <form id="start" novalidate>
         <h1 id="start-title">Start a run</h1>
-        <p class="muted">Pick a batch, watch each line get checked, then approve what should be paid.</p>
-        <fieldset>
-          <legend>Batch</legend>
-          ${samples.map(([key, s], i) => `
-            <label class="choice"><input type="radio" name="batch" value="${esc(key)}" data-mode="${esc(s.mode)}" ${i === 0 ? "checked" : ""}>
-              <strong>${esc(s.title)}</strong><span>${esc(s.about)}</span></label>`).join("")}
-          <label class="choice"><input type="radio" name="batch" value="upload">
-            <strong>Your own file</strong><span>A bank statement or a list of bills, exactly as your bank or accounts
-            software exports it: Excel (.xlsx, .xls), CSV or text. SettleBot finds the table and the columns itself and
-            shows you what it read before anything runs.
-            <input type="file" id="file" accept=".xlsx,.xlsm,.xls,.csv,.tsv,.txt,.json" aria-label="Your file"></span></label>
-          ${(info.sample_files || []).length ? `<p class="small muted samples">No file to hand? Download one to try:
-            ${info.sample_files.map((f) => `<a href="/api/sample-files/${encodeURIComponent(f.name)}" download>${esc(f.title)}</a>`).join("; ")}.</p>` : ""}
+        <p class="intro">Check bank lines and invoices before approving payments.</p>
+        <fieldset aria-describedby="batch-hint">
+          <legend class="sr-only">Choose a batch</legend>
+          <div class="batches">${choices}</div>
         </fieldset>
-        <fieldset>
-          <legend>Data</legend>
-          ${Object.entries(info.modes).map(([key, m]) => `
-            <label class="choice ${m.available ? "" : "is-off"}"><input type="radio" name="mode" value="${esc(key)}" ${m.available ? "" : "disabled"}>
-              <strong>${esc(MODE_NAMES[key])}</strong><span>${esc(m.about)}${m.available ? "" : key === "live" && info.demo ? " Not available in the public demo." : " Needs CRUSTDATA_API_KEY in your .env file."}</span></label>`).join("")}
-        </fieldset>
-        <label class="check"><input type="checkbox" id="slow" checked>
-          <span>Slow motion: each lookup takes about a second, so you can crash the worker halfway through and watch it recover.</span></label>
+        <p class="hint" id="batch-hint"></p>
+        <div id="upload" hidden>
+          <label for="file" class="field">Choose a file up to ${info.upload_max_mb} MB</label>
+          <input type="file" id="file" accept=".xlsx,.xlsm,.xls,.csv,.tsv,.txt,.json">
+          ${info.demo ? `<p class="privacy">Use fictional bank details only. ${state.storageBlocked ? "Storage is blocked. Reloading this tab will lose access to the run." : "Only this browser can open the run."} Uploaded runs expire after an hour.</p>` : ""}
+          ${info.sample_files?.length ? `<div class="samples">Try a sample
+          ${info.sample_files.map((f) => `<a href="/api/sample-files/${encodeURIComponent(f.name)}" download title="${esc(f.title)}">${esc(f.name.startsWith("invoice") ? "Bills" : "Statement")} (.${esc(f.name.split(".").pop())})</a>`).join("")}</div>` : ""}
+        </div>
+        <div class="settings">
+          <label class="field" for="mode"><span>Data source</span>
+            <select name="mode" id="mode" aria-describedby="mode-hint">
+              ${Object.entries(info.modes).map(([key, m]) => `<option value="${esc(key)}" ${m.available ? "" : "disabled"}>${esc(MODE_NAMES[key])}${m.available ? "" : info.demo ? " (unavailable in demo)" : " (needs API key)"}</option>`).join("")}
+            </select>
+          </label>
+          <label class="slow"><input type="checkbox" role="switch" id="slow" aria-describedby="speed-hint" checked>
+            <span>Slow motion</span></label>
+        </div>
+        <p class="hint" id="mode-hint"></p>
         <p class="form-error" id="start-error" role="alert"></p>
-        <button class="primary" type="submit" id="start-button">Start run</button>
+        <div class="launch">
+          <button class="primary" type="submit" id="start-button">Start run</button>
+          <span class="hint" id="speed-hint"></span>
+        </div>
       </form>
-      <div>
-        <h2 id="runs-title" style="margin-top:0">Recent runs</h2>
-        <div id="runs"><p class="muted">Loading…</p></div>
-      </div>
+      <div class="art" aria-hidden="true"><img src="/static/ledger.svg" alt="" width="560" height="380"></div>
     </section>
-    <section class="import" id="import" aria-labelledby="import-title" hidden></section>`;
+    <section class="import panel" id="import" aria-labelledby="import-title" hidden></section>
+    <section aria-labelledby="runs-title" class="history">
+      <div class="section-head">
+        <h2 id="runs-title">Recent runs</h2>
+        <div class="filters">
+          <label class="search">${icon("search")}<input type="search" id="search" aria-label="Search runs" placeholder="Search runs"></label>
+          <select id="filter" aria-label="Filter by status">
+            <option value="all">All runs</option><option value="review">Needs review</option>
+            <option value="active">In progress</option><option value="stopped">Stopped</option>
+          </select>
+        </div>
+      </div>
+      ${info.demo ? `<p class="hint shared">Sample runs are shared with other visitors.</p>` : ""}
+      <div id="runs" class="panel"><p class="empty">Loading runs…</p></div>
+      <button id="more" hidden>Show more runs</button>
+    </section>`;
   const form = $("#start");
-  const pickMode = () => {
-    const b = form.querySelector('input[name="batch"]:checked');
-    const want = b && b.dataset.mode;
-    const r = want && form.querySelector(`input[name="mode"][value="${want}"]:not(:disabled)`);
-    if (r) r.checked = true;
-    else if (!form.querySelector('input[name="mode"]:checked')) form.querySelector('input[name="mode"]:not(:disabled)').checked = true;
+  const mode = $("#mode");
+  const update = (pickMode) => {
+    const batch = $('input[name="batch"]:checked').value;
+    const sample = info.samples[batch];
+    const upload = batch === "upload";
+    $("#upload").hidden = !upload;
+    $("#import").hidden = !upload || !$("#import").hasChildNodes();
+    $("#batch-hint").textContent = upload
+      ? "Preview an Excel, CSV or text export, or run a JSON batch directly."
+      : sample.about;
+    if (pickMode && sample && info.modes[sample.mode]?.available) mode.value = sample.mode;
+    $("#mode-hint").textContent = sourceHint(mode.value);
+    $("#slow").disabled = mode.value === "live";
+    $(".slow").hidden = mode.value === "live";
+    $("#speed-hint").textContent = !$("#slow").disabled && $("#slow").checked
+      ? "Watch each check and try crash recovery." : "Checks will run at full speed.";
+    $("#start-error").textContent = "";
+    replayNote();
+    startLabel();
   };
   form.addEventListener("change", (e) => {
-    if (e.target.name === "batch") { pickMode(); startLabel(); }
-    if (e.target.name === "batch" || e.target.name === "mode") replayNote();
+    if (["batch", "mode", "slow"].includes(e.target.name || e.target.id)) update(e.target.name === "batch");
   });
   $("#file").addEventListener("change", () => {
-    form.querySelector('input[value="upload"]').checked = true;
-    pickMode();
     const f = $("#file").files[0];
     if (f && !/\.json$/i.test(f.name)) uploadFile(f);
     else clearImport();
   });
   $("#import").addEventListener("change", changeImport);
-  $("#import").addEventListener("click", (e) => {  // "Use test fixtures" in the recorded-responses note
+  $("#import").addEventListener("click", (e) => {
     const b = e.target.closest("button[data-use-mode]");
-    const r = b && form.querySelector(`input[name="mode"][value="${b.dataset.useMode}"]:not(:disabled)`);
-    if (!r) return;
-    r.checked = true;
-    replayNote();  // the note, and the button that had focus, go away: focus moves on to starting the run
-    toast(`Data: ${MODE_NAMES[r.value]}.`);
-    const start = $("#import button.primary");
-    if (start) start.focus();
+    if (!b || !info.modes[b.dataset.useMode]?.available) return;
+    mode.value = b.dataset.useMode;
+    update(false);
+    toast(`Data source changed to ${MODE_NAMES[mode.value]}.`);
+    $("#import button.primary")?.focus();
   });
-  pickMode();
+  update(true);
   form.addEventListener("submit", startRun);
-  state.imp = null;
-  state.impChoices = {};
+  for (const input of [$("#search"), $("#filter")]) {
+    input.addEventListener("input", () => { state.limit = 6; renderHistory(); });
+  }
+  $("#more").addEventListener("click", () => { state.limit += 12; renderHistory(); });
   loadRuns();
 }
 
@@ -184,7 +269,7 @@ function clearImport() {
   state.impChoices = {};
   state.impSeq++;
   const box = $("#import");
-  if (box) { box.hidden = true; box.innerHTML = ""; }
+  if (box) { box.removeAttribute("aria-busy"); box.classList.remove("invalid"); box.hidden = true; box.innerHTML = ""; }
   startLabel();
 }
 
@@ -193,9 +278,10 @@ function startLabel() {
   if (!btn) return;
   const upload = document.querySelector('input[name="batch"][value="upload"]:checked');
   const imp = upload && state.imp;
-  btn.textContent = imp && imp.line_count && !imp.problems.length ? `Start run with ${plural(imp.line_count, "line", "lines")}` : "Start run";
-  btn.disabled = Boolean(upload && $("#file").files[0] && !/\.json$/i.test($("#file").files[0].name) &&
-    (!imp || imp.problems.length || !imp.line_count));
+  const title = imp && imp.line_count && !imp.problems.length ? `Start run with ${plural(imp.line_count, "line", "lines")}` : "Start run";
+  btn.innerHTML = title + icon("arrow");
+  btn.disabled = state.busy || Boolean(upload && $("#file").files[0] && !/\.json$/i.test($("#file").files[0].name) &&
+    (!imp || imp.problems.length || !imp.line_count || $("#import").matches("[aria-busy], .invalid")));
 }
 
 async function uploadFile(f) {
@@ -216,7 +302,7 @@ async function uploadFile(f) {
     if (seq !== state.impSeq) return;
     state.imp = imp;
     renderImport();
-    $("#import-title").focus();
+    if (!box.hidden) $("#import-title").focus();
   } catch (x) {
     if (seq !== state.impSeq) return;
     box.innerHTML = `<h2 id="import-title">${esc(f.name)}</h2><p class="form-error">${esc(x.message)}</p>`;
@@ -241,6 +327,8 @@ async function changeImport(e) {
   else return;
   const seq = ++state.impSeq, focusId = t.id;
   $("#import").setAttribute("aria-busy", "true");
+  $("#import button.primary").disabled = true;
+  startLabel();
   try {
     const next = await api(`/api/imports/${imp.import_id}/preview`, { method: "POST", body: JSON.stringify(c) });
     if (seq !== state.impSeq) return;
@@ -248,7 +336,10 @@ async function changeImport(e) {
     renderImport();
   } catch (x) {
     if (seq !== state.impSeq) return;
-    renderImport(x.message);  // the last good reading stays on screen
+    renderImport(x.message);  // The last good reading stays visible, but stale choices cannot be submitted.
+    $("#import").removeAttribute("aria-busy");
+    $("#import").classList.add("invalid");
+    $("#import button.primary").disabled = true;
   }
   const el = focusId && document.getElementById(focusId);
   if (el) el.focus();
@@ -302,8 +393,9 @@ function renderImport(error) {
   const opts = (pairs, current) => pairs.map(([v, t]) => `<option value="${esc(v)}" ${String(current) === String(v) ? "selected" : ""}>${esc(t)}</option>`).join("");
   const skipped = imp.skipped || [];
   const skippedTotal = Object.values(imp.skipped_by_reason || {}).reduce((a, b) => a + b, 0);
-  box.hidden = false;
+  box.hidden = !$('input[name="batch"][value="upload"]').checked;
   box.removeAttribute("aria-busy");
+  box.classList.remove("invalid");
   box.innerHTML = `
     <h2 id="import-title" tabindex="-1">What SettleBot read from ${esc(imp.filename)}</h2>
     <p class="import-summary">${esc(importSummary(imp))}</p>
@@ -349,7 +441,7 @@ function renderImport(error) {
 function replayNote() {
   const el = $("#replay-note"), imp = state.imp;
   if (!el || !imp) return;
-  const mode = document.querySelector('input[name="mode"]:checked');
+  const mode = $("#mode");
   const upload = document.querySelector('input[name="batch"][value="upload"]:checked');
   const gap = imp.not_recorded || {};
   const show = Boolean(upload && mode && mode.value === "replay" && gap.lines && imp.line_count && !imp.problems.length);
@@ -376,10 +468,11 @@ async function startRun(e) {
   const err = $("#start-error");
   err.textContent = "";
   const batch = form.querySelector('input[name="batch"]:checked').value;
-  const mode = form.querySelector('input[name="mode"]:checked').value;
-  const body = { mode, slow: $("#slow").checked };
+  const mode = $("#mode").value;
+  const body = { mode, slow: mode !== "live" && $("#slow").checked };
   const f = $("#file").files[0];
   if (batch === "upload" && f && !/\.json$/i.test(f.name)) {
+    if ($("#import").matches("[aria-busy], .invalid")) { err.textContent = "Wait for a valid preview before starting."; return; }
     if (!state.imp) { err.textContent = "SettleBot couldn’t read that file. Choose another, or pick one of the samples."; return; }
     if (state.imp.problems.length) { err.textContent = "Fix the choices under “What SettleBot read” first."; return; }
     body.import_id = state.imp.import_id;
@@ -392,21 +485,24 @@ async function startRun(e) {
       if (!Array.isArray(body.lines)) throw new Error("expected a list of lines");
       body.label = f.name.replace(/\.json$/i, "");
     } catch (x) {
-      err.textContent = `That file isn’t a batch SettleBot can read: ${x.message}.`;
+      err.textContent = "Couldn’t read the JSON batch. Check the file format and include an array of bank lines or invoices.";
       return;
     }
   } else {
     body.sample = batch;
   }
   state.busy = true;
+  startLabel();
+  $("#start-button").textContent = "Starting…";
   try {
     const r = await api("/api/runs", { method: "POST", body: JSON.stringify(body) });
-    toast("Run started.");
+    announce("Run started.");
     location.hash = `#/run/${r.run_id}`;
   } catch (x) {
     err.textContent = x.message;
   } finally {
     state.busy = false;
+    startLabel();
   }
 }
 
@@ -435,29 +531,77 @@ function workerText(r) {
   return r.status === "LIMIT_REACHED" ? "Stopped at a limit" : "Finished";
 }
 
+const tone = (key) => ({
+  verified: "good", released: "good", held: "bad", payment_rejected: "bad",
+  cannot_verify: "warn", paid: "good", paid_elsewhere: "good",
+})[key] || "neutral";
+
+function outcomeList(o) {
+  return OUTCOME_WORDS.filter(([k]) => o[k]).map(([k, one, many]) =>
+    `<span class="result ${tone(k)}">${plural(o[k], one, many)}</span>`).join("") || "Starting";
+}
+
+function statusLabel(status, waiting) {
+  return status === "Finished" && waiting ? "Checks complete" : status;
+}
+
+function renderHistory() {
+  const filter = $("#filter").value;
+  const q = $("#search").value.trim().toLowerCase();
+  const runs = state.runs.filter((r) => {
+    const waiting = waitingText(r.waiting || {});
+    if (filter === "review" && !waiting) return false;
+    if (filter === "active" && !r.worker.running) return false;
+    if (filter === "stopped" && !workerText(r).startsWith("Stopped")) return false;
+    return [sampleTitle(r.label), r.label, r.run_id, MODE_NAMES[r.mode], resultText(r.outcomes || {}), waiting,
+      statusLabel(workerText(r), waiting)].join(" ").toLowerCase().includes(q);
+  });
+  const box = $("#runs");
+  const focused = box.contains(document.activeElement) && document.activeElement.getAttribute("href");
+  $("#more").hidden = runs.length <= state.limit;
+  if (!runs.length) {
+    box.innerHTML = `<p class="empty">${state.runs.length ? "No matching runs. Try a different name or status." :
+      "No runs yet. Start with the bank statement to see the checks."}</p>`;
+    return;
+  }
+  box.innerHTML = `
+    <table class="ledger runs" aria-label="Recent runs">
+      <thead><tr><th scope="col">Batch</th><th scope="col">Started</th><th scope="col">Outcomes</th><th scope="col">Worker</th><th scope="col"><span class="sr-only">Open</span></th></tr></thead>
+      <tbody>${runs.slice(0, state.limit).map((r) => {
+        const waiting = waitingText(r.waiting || {});
+        const status = workerText(r);
+        const label = statusLabel(status, waiting);
+        return `<tr>
+          <td><div class="run-name"><span class="batch-icon">${icon(r.source || r.private ? "file" : r.mode === "fixtures" ? "invoices" : "bank")}</span>
+            <div><a href="#/run/${esc(r.run_id)}">${esc(sampleTitle(r.label))}</a>
+            <small>${esc(MODE_NAMES[r.mode])} · ${plural(r.lines, "line", "lines")}${r.private ? " · Private" : ""}</small></div></div></td>
+          <td class="when">${esc(fmtWhen(r.created_at))}</td>
+          <td class="outcomes"><div>${outcomeList(r.outcomes || {})}</div>
+            ${waiting ? `<small>${esc(waiting)}</small>` : ""}</td>
+          <td class="status"><span class="${r.worker.running ? "neutral" : status === "Finished" ? "good" : "warn"}">
+            ${icon(r.worker.running ? "clock" : status === "Finished" ? "check" : "restart")}${esc(label)}</span></td>
+          <td class="end">${icon("next")}</td>
+        </tr>`;
+      }).join("")}</tbody>
+    </table>`;
+  if (focused) [...box.querySelectorAll("a")].find((a) => a.getAttribute("href") === focused)?.focus({ preventScroll: true });
+}
+
 async function loadRuns() {
-  if (state.runId) return;
+  const box = $("#runs");
+  if (!box) return;
   try {
     const runs = await api("/api/runs");
-    const box = $("#runs");
-    if (!box) return;
+    if (!box.isConnected) return;
     const json = JSON.stringify(runs);
     if (json !== state.lastJson) {
       state.lastJson = json;
-      box.innerHTML = runs.length ? `
-        <table class="ledger runs">
-          <thead><tr><th scope="col">Started</th><th scope="col">Batch</th><th scope="col">Result</th><th scope="col">Worker</th></tr></thead>
-          <tbody>${runs.map((r) => {
-            const waiting = waitingText(r.waiting || {});
-            return `
-            <tr><td>${esc(fmtWhen(r.created_at))}</td>
-              <td><a href="#/run/${esc(r.run_id)}">${esc(r.label)}</a><br><span class="small muted">${esc(MODE_NAMES[r.mode])}, ${plural(r.lines, "line", "lines")}${r.private ? ", only in this browser" : ""}</span></td>
-              <td class="small">${esc(resultText(r.outcomes || {}))}${waiting ? `<br><strong class="waiting">${esc(waiting)}</strong>` : ""}</td>
-              <td class="small">${esc(workerText(r))}</td></tr>`;
-          }).join("")}</tbody>
-        </table>` : `<p class="muted">No runs yet. Start one with a sample batch: it takes a few seconds.</p>`;
+      state.runs = runs;
+      renderHistory();
     }
   } catch (x) {
+    if (!box.isConnected) return;
+    if (!state.runs.length) box.innerHTML = `<p class="empty">Couldn’t load recent runs. Retrying…</p>`;
     toast(x.message, true);
   }
   state.timer = setTimeout(loadRuns, 3000);
@@ -466,6 +610,8 @@ async function loadRuns() {
 /* ================= run page ================= */
 async function showRun(runId) {
   state.runId = runId;
+  state.reasons = new Map();
+  state.outcome = "";
   state.expanded = new Set();
   main.innerHTML = `<p class="muted">Loading run…</p>`;
   main.focus();
@@ -474,18 +620,27 @@ async function showRun(runId) {
 
 async function poll() {
   const runId = state.runId;
+  const seq = ++state.pollSeq;
   if (!runId) return;
   let data;
   try {
     data = await api(`/api/runs/${runId}`);
   } catch (x) {
+    if (runId !== state.runId || seq !== state.pollSeq) return;
     main.innerHTML = `<p><a class="back" href="#/">All runs</a></p><p>${esc(x.message)}</p>`;
     return;
   }
-  if (runId !== state.runId) return;
+  if (runId !== state.runId || seq !== state.pollSeq) return;
   const json = JSON.stringify(data);
   if (json !== state.lastJson) {
+    // A refresh must not dismiss an approver’s on-screen keyboard mid-entry.
+    // Bring the changed run back into view on the next poll after editing.
+    if (main.querySelector(".review input:focus") && state.lastJson) {
+      state.timer = setTimeout(poll, 750);
+      return;
+    }
     state.lastJson = json;
+    state.run = data;
     renderRun(data);
   }
   const live = data.worker.running || data.status === "STARTING";
@@ -495,39 +650,45 @@ async function poll() {
 /* A line's stamp says where it ended up (l.outcome, worked out by the server as the list of runs counts it), not
    only the verdict from checking: a verified invoice a person refused to pay, or whose vendor a re-check has put on
    hold, will not be paid, so it doesn't say "Verified". */
-function stampFor(l, running) {
+function stampFor(l) {
   const p = l.payment;
-  if (p && p.status === "CREATED") return { word: "Paid", note: p.provider === "fake" ? "simulated provider" : "Razorpay test", cls: "stamp--paid" };
+  if (p && p.status === "CREATED") return { word: "Paid", note: p.provider === "fake" ? "simulated provider" : "Razorpay test" };
   // The same line of the same file, paid (or being paid) by another run: this run never pays it.
   const o = l.paid_in;
-  if (o) return o.status === "CREATED" ? { word: "Paid", note: "in another run", cls: "stamp--paid" }
-    : { word: "Paying", note: "in another run", cls: "" };
-  if (l.outcome === "held" && l.vendor_hold) return { word: "Held", note: "vendor re-check", cls: "stamp--red" };
-  if (p && p.status === "IN_FLIGHT") return { word: "Paying", note: "order being placed", cls: "" };
+  if (o) return o.status === "CREATED" ? { word: "Paid", note: "in another run" }
+    : { word: "Paying", note: "in another run" };
+  if (l.outcome === "held" && l.vendor_hold) return { word: "Held", note: "vendor re-check" };
+  if (p && p.status === "IN_FLIGHT") return { word: "Paying", note: "order being placed" };
   if (l.outcome === "payment_rejected") {
     const by = l.approvals.filter((a) => a.action === "PAY" && a.decision === "REJECT").map((a) => a.approver);
-    return { word: "Rejected", note: `payment${by.length ? `, by ${by.join(", ")}` : ""}`, cls: "stamp--red" };
+    return { word: "Rejected", note: `payment${by.length ? `, by ${by.join(", ")}` : ""}` };
   }
   switch (l.status) {
-    case "VERIFIED": return { word: "Verified", note: l.posted_entry ? "posted" : "", cls: "" };
+    case "VERIFIED": return { word: "Verified", note: l.posted_entry ? "posted" : "" };
     case "HELD_DUPLICATE":
-      if (l.posted_entry) return { word: "Released", note: "posted after approval", cls: "" };
-      return { word: "Held", note: `duplicate of line ${l.related_line}`, cls: "stamp--red" };
-    case "HELD_FRAUD": return { word: "Held", note: "do not pay", cls: "stamp--red" };
-    case "CANNOT_VERIFY": return { word: "Cannot verify", note: "needs a person", cls: "stamp--amber" };
+      if (l.posted_entry) return { word: "Released", note: "posted after approval" };
+      return { word: "Held", note: `duplicate of line ${l.related_line}` };
+    case "HELD_FRAUD": return { word: "Held", note: "do not pay" };
+    case "CANNOT_VERIFY": return { word: "Cannot verify", note: "not posted" };
     default: return null;
   }
 }
 
 function stampHtml(l, data) {
-  const s = stampFor(l, data.worker.running);
-  if (!s) return `<span class="checking">${data.worker.running ? "Checking…" : "Not checked yet"}</span>`;
+  const s = stampFor(l);
+  if (!s) {
+    const started = l.steps.some((step) => step.status === "STARTED");
+    const label = data.worker.running ? (started ? "Checking…" : "Waiting") : (started ? "Interrupted" : "Not checked yet");
+    return `<span class="checking">${label}</span>`;
+  }
   const key = `${data.meta.run_id}:${l.line}`;
   const sig = s.word + s.note;
   const prev = state.stamps.get(key);
   state.stamps.set(key, sig);
   const isNew = prev !== undefined && prev !== sig;
-  return `<span class="stamp ${s.cls} ${isNew ? "is-new" : ""}">${esc(s.word)}${s.note ? `<small>${esc(s.note)}</small>` : ""}</span>`;
+  const type = tone(l.outcome);
+  const symbol = { good: "check", bad: l.outcome === "held" ? "held" : "cross", warn: "help", neutral: "clock" }[type];
+  return `<span class="stamp ${type} ${isNew ? "is-new" : ""}">${icon(symbol)}${esc(s.word)}</span>${s.note ? `<small>${esc(s.note)}</small>` : ""}`;
 }
 
 /* The payee column. A released duplicate has no payee of its own (checking stops at the duplicate), yet it is in the
@@ -548,7 +709,31 @@ function stepsHtml(l) {
     `<i class="${s.status === "DONE" ? "done" : s.status === "STARTED" ? "started" : ""} ${s.attempts > 1 ? "redone" : ""}"></i>`).join("")}</span>`;
 }
 
-function detailHtml(l, runId, running) {
+/* The server supplies the original pair. Highlight only the changed span, including
+   the different character in two visually similar vendor names or sender domains. */
+function comparisonHtml(pair) {
+  if (!pair) return "";
+  const received = Array.from(String(pair.received));
+  const known = Array.from(String(pair.known));
+  const length = Math.min(received.length, known.length);
+  let start = 0, end = 0;
+  while (start < length && received[start] === known[start]) start++;
+  while (end < length - start && received.at(-end - 1) === known.at(-end - 1)) end++;
+  if (start === received.length && start === known.length) return "";
+  const changed = (chars) => esc(chars.slice(start, chars.length - end).join("")) || "no character";
+  const diff = (chars) => {
+    const stop = chars.length - end;
+    return esc(chars.slice(0, start).join("")) +
+      `<mark>${esc(chars.slice(start, stop).join(""))}</mark>` + esc(chars.slice(stop).join(""));
+  };
+  return `<div class="comparison">
+    <span class="sr-only">Different characters. Received ${changed(received)}. On file ${changed(known)}.</span>
+    <span>${pair.kind === "domain" ? "Sender" : "Invoice"}</span><code>${diff(received)}</code>
+    <span>On file</span><code>${diff(known)}</code>
+  </div>`;
+}
+
+function detailHtml(l, running) {
   const cites = (l.citations || []).map((c, i) => `
     <figure class="cite">
       <blockquote>“${esc(c.field_or_passage)}”</blockquote>
@@ -585,6 +770,7 @@ function detailHtml(l, runId, running) {
   return `
     <div class="detail-grid">
       <div>
+        ${comparisonHtml(l.comparison)}
         <p class="why">${esc(l.explanation || "Not decided yet.")}</p>
         ${l.missing && l.missing.length ? `<h3>What’s missing</h3><ul class="missing">${l.missing.map((m) => `<li>${esc(m)}</li>`).join("")}</ul>` : ""}
         ${cites ? `<h3>Evidence</h3>${cites}` : ""}
@@ -624,8 +810,8 @@ function recoveryText(m, t, running) {
   if (redone) out += `${plural(redone, "step was", "steps were")} cut off and redone from saved state. `;
   else if (!running) out += "No step was cut off mid-way, so no step had to be redone. ";
   if (adopted) out += `${plural(adopted, "payment order", "payment orders")} placed just before a crash ${adopted === 1 ? "was" : "were"} found at the provider and adopted, not placed again. `;
-  if (t) out += t.posted_twice || t.paid_twice ? `Problem: ${t.posted_twice} lines posted twice, ${t.paid_twice} paid twice.`
-    : "Checked: no line was posted twice and no invoice was paid twice.";
+  if (t && !running) out += t.posted_twice || t.paid_twice ? `Problem: ${t.posted_twice} lines posted twice, ${t.paid_twice} paid twice.`
+    : "No duplicate postings or payments detected.";
   return out;
 }
 
@@ -635,10 +821,10 @@ function cutOffText(data) {
   const steps = rec.cut_off_steps || [], pays = rec.payments_in_flight || [];
   let out = "";
   if (steps.length) {
-    const which = steps.map((s) => `${stepName(s.step).toLowerCase()} on line ${s.line}`).join(", ");
-    out += `${plural(steps.length, "step was", "steps were")} cut off mid-way (${which}). Resuming redoes ${steps.length === 1 ? "it" : "them"} from saved state; finished steps are not repeated. `;
+    const which = steps.map((s) => `“${esc(stepName(s.step))}” on line ${s.line}`).join(", ");
+    out += `Resume to repeat ${which}. Completed steps stay saved. `;
   } else if (data.status === "RUNNING") {
-    out += "It stopped between two steps, so no step was cut off: resuming carries on with the next one. ";
+    out += "Resume to continue from the next step. ";
   }
   if (pays.length) {
     out += pays.length === 1
@@ -655,21 +841,21 @@ function workerHtml(data) {
   // A worker that exited with an error (not one you crashed) leaves its log on the page.
   const failed = w.exit_code && w.exit_code !== 0 && !m.killed_last;
   if (w.running) {
-    const doing = w.kind === "settle" ? "Paying approved invoices." : "Checking lines.";
-    return `<div class="worker is-running"><p><span class="pulse" aria-hidden="true"></span>${doing} The worker is a separate process; crashing it is a real kill, with no chance to clean up.${m.kills ? " " + recoveryText(m, t, true) : ""}</p>
+    const doing = w.kind === "settle" ? "Settling approved items." : "Checking lines.";
+    return `<div class="worker is-running"><p><span class="pulse" aria-hidden="true"></span><b>${doing}</b> ${m.kills ? recoveryText(m, t, true) : "Crash the worker to test recovery from the last saved step."}</p>
       <button class="danger" data-act="kill">Crash the worker</button></div>`;
   }
   if (rec.can_resume) {
     // A crash while paying leaves the run itself finished; what is left is a payment that was started and never
     // recorded. The resume button then restarts the payment worker, which asks the provider before paying.
     const paying = data.status !== "RUNNING" && data.status !== "STARTING" && (rec.payments_in_flight || []).length > 0;
-    const why = m.killed_last ? ` because you crashed it${m.kills > 1 ? ` (crash ${m.kills} of this run)` : ""}` : "";
-    return `<div class="worker is-crashed"><p>${paying ? "Paying" : "The worker"} stopped before finishing${why}. ${paying ? "" : "Finished steps are saved, so resuming picks up where it stopped. "}${cutOffText(data)}</p>
+    const why = m.killed_last ? ` after ${plural(m.kills, "crash", "crashes")}` : "";
+    return `<div class="worker is-crashed"><p><b>${paying ? "Payment interrupted" : "Worker stopped"}${why}.</b> ${cutOffText(data)}</p>
       <button class="primary" data-act="resume" data-paying="${paying ? "1" : ""}">${paying ? "Resume paying" : "Resume run"}</button>
       ${failed && data.log ? `<pre class="json">${esc(data.log)}</pre>` : ""}</div>`;
   }
   const recovery = m.kills ? " " + recoveryText(m, t, false) : "";
-  return `<div class="worker"><p>${data.status === "LIMIT_REACHED" ? "Stopped at a cost or time limit; the remaining lines were left unverified." : `Finished in ${durationText(t.elapsed_seconds)}.`}${recovery}</p>
+  return `<div class="worker ${m.kills ? "recovered" : ""}">${icon(m.kills ? "restart" : "clock")}<p>${data.status === "LIMIT_REACHED" ? "Stopped at a cost or time limit; the remaining lines were left unverified." : `Finished in ${durationText(t.elapsed_seconds)}.`}${recovery}</p>
     ${failed ? `<pre class="json">${esc(data.log)}</pre>` : ""}</div>`;
 }
 
@@ -682,55 +868,94 @@ const durationText = (s) => (s < 0.1 ? "under 0.1 s" : `${s.toFixed(1)} s`);
    Only outcomes some line has are shown, in the list's order and words. */
 function tallyHtml(data) {
   const o = data.outcomes || {}, t = data.totals;
-  return `<ul class="tally">
-      <li><b>${data.lines.length}</b>${data.lines.length === 1 ? "line" : "lines"}</li>
-      ${OUTCOME_WORDS.filter(([k]) => o[k]).map(([k, one, many]) => `<li><b>${o[k]}</b>${o[k] === 1 ? one : many}</li>`).join("")}
-      <li><b>${t.posted}</b>posted to the books</li>
-      <li><b>${money(t.total_cost_inr)}</b>spent${t.replay ? " (replay)" : ""}</li>
-    </ul>`;
+  return `<div class="tally">
+    <strong>${plural(data.lines.length, "line", "lines")}</strong>
+    <div class="breakdown" role="group" aria-label="Filter lines by outcome">
+      ${OUTCOME_WORDS.filter(([k]) => o[k]).map(([k, one, many]) =>
+        `<button type="button" data-outcome="${k}" class="result ${tone(k)}" aria-pressed="${state.outcome === k}"
+          title="Filter by outcome">${plural(o[k], one, many)}</button>`).join("")}
+    </div>
+    <span>${t.posted} posted</span>
+    <span>Run cost ${money(t.total_cost_inr)}${t.replay ? " (replay)" : ""}</span>
+  </div>`;
+}
+
+/* Keep keyboard focus and an approver’s draft reason through worker refreshes. */
+function preserveFocus() {
+  const active = document.activeElement;
+  if (!main.contains(active) || active === main) return () => {};
+  const key = (el) => [el.tagName, el.id, el.className, ...Object.values(el.dataset)].join("|");
+  const before = key(active);
+  const selection = active.tagName === "INPUT" ? [active.selectionStart, active.selectionEnd] : null;
+  return () => {
+    const next = [...main.querySelectorAll("input, button, summary, a")].find((el) => key(el) === before);
+    if (!next) return;
+    next.focus({ preventScroll: true });
+    if (selection) next.setSelectionRange(...selection);
+  };
 }
 
 function renderRun(data) {
   const m = data.meta, t = data.totals, ue = data.unit_economics;
-  document.title = `${m.label} | SettleBot`;
-  const modeAbout = state.info.modes[m.mode].about;
+  const restore = preserveFocus();
+  const title = sampleTitle(m.label);
+  document.title = `${title} | SettleBot`;
+  const modeAbout = sourceHint(m.mode);
   const lines = data.lines;
+  if (!data.outcomes[state.outcome]) state.outcome = "";
   const approvedUnpaid = readyToSettle(data);
+  const hasPayment = approvedUnpaid.some((l) => l.waiting === "pay");
+  const hasRelease = approvedUnpaid.some((l) => l.waiting === "post");
+  const settleLabel = hasPayment ? (hasRelease ? "Pay invoices and post releases" : "Pay approved invoices") : "Post released lines";
   const finished = !data.worker.running && (data.status === "DONE" || data.status === "LIMIT_REACHED");
   const lineFor = (no) => lines.find((l) => l.line === no);
 
   main.innerHTML = `
-    <p><a class="back" href="#/">All runs</a></p>
-    <div class="run-head"><h1>${esc(m.label)}</h1><span class="small muted">Run ${esc(m.run_id)}</span></div>
-    <p class="mode"><strong>${esc(MODE_NAMES[m.mode])}.</strong> ${esc(modeAbout)}${m.slow ? " Slow motion is on." : ""}</p>
+    <div class="crumb"><a class="back" href="#/">${icon("back")}All runs</a>
+      <span>Run ${esc(m.run_id)}</span></div>
+    <div class="run-head">
+      <h1>${esc(title)}</h1>
+      ${data.pending.length || approvedUnpaid.length ? `<button type="button" id="review">Waiting for you (${data.pending.length + approvedUnpaid.length}) ${icon("down")}</button>` : ""}
+    </div>
+    <p class="mode"><strong>${esc(MODE_NAMES[m.mode])}</strong> · ${esc(modeAbout)}${m.slow ? " Slow motion is on." : ""}</p>
     ${m.source ? `<p class="mode">Read from ${esc(m.source.file)}${m.source.sheet && m.source.sheet !== m.source.file ? `, sheet “${esc(m.source.sheet)}”` : ""}${m.source.header_row ? `, column names on row ${m.source.header_row}` : ""}.
       ${m.source.money_in_left_out ? `${plural(m.source.money_in_left_out, "incoming payment was", "incoming payments were")} left out. ` : ""}The uploaded file itself was not kept.</p>` : ""}
     ${m.private ? `<p class="mode">Only this browser can open this run. It will be deleted at ${esc(new Date(m.deleted_after_ts * 1000).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" }))}.</p>` : ""}
-    ${workerHtml(data)}
+    <section class="run-panel panel" aria-label="Run results">
     ${t ? tallyHtml(data) : ""}
-    <table class="ledger">
-      <caption class="small muted" style="text-align:left;caption-side:bottom;padding-top:.5rem">Select a description to see why, and the exact passage each fact comes from.${lines.some((l) => l.steps.some((s) => s.attempts > 1)) ? " A red-outlined check is a step a crash cut off; it was redone from saved state." : ""}</caption>
+    ${workerHtml(data)}
+    <div id="filtered" hidden><span id="filter-count"></span>
+      <button type="button" class="link" data-outcome="">Show all lines</button>
+    </div>
+    <table class="ledger lines">
+      <caption class="small muted">Open a description to see the reason and its sources.${lines.some((l) => l.steps.some((s) => s.attempts > 1)) ? " An outlined check marks a step retried after the crash." : ""}</caption>
       <thead><tr><th scope="col">Line</th><th scope="col" class="col-date">Date</th><th scope="col">Description</th>
         <th scope="col" class="num">Amount</th><th scope="col" class="col-steps">Checks</th><th scope="col">Verdict</th><th scope="col">Payee</th></tr></thead>
       <tbody>${lines.map((l) => {
         const open = state.expanded.has(l.line);
         return `
-        <tr class="row">
+        <tr class="row" data-result="${esc(l.outcome)}">
           <td class="line-no">${l.line}</td>
           <td class="col-date">${esc(fmtDate(l.date))}</td>
-          <td class="desc"><button class="open" data-line="${l.line}" aria-expanded="${open}" aria-controls="d${l.line}">${esc(l.description)}</button>
+          <td class="desc"><button class="open" data-line="${l.line}" aria-expanded="${open}" aria-controls="d${l.line}">${icon("next")}<span>${esc(l.description || `Line ${l.line}`)}</span></button>
             ${l.invoice_no ? `<small>Invoice ${esc(l.invoice_no)}${l.vendor_id ? `, vendor ${esc(l.vendor_id)}` : ""}</small>` : `<small>Bank line</small>`}</td>
           <td class="num">${money(l.amount_inr)}</td>
           <td class="col-steps">${stepsHtml(l)}</td>
           <td class="col-verdict">${stampHtml(l, data)}</td>
           <td class="col-payee">${payeeHtml(l)}</td>
         </tr>
-        <tr class="detail" id="d${l.line}" ${open ? "" : "hidden"}><td colspan="7">${detailHtml(l, m.run_id, data.worker.running)}</td></tr>`;
+        <tr class="detail" id="d${l.line}" ${open ? "" : "hidden"}><td colspan="7">${detailHtml(l, data.worker.running)}</td></tr>`;
       }).join("")}</tbody>
     </table>
+    </section>
 
     ${data.pending.length || approvedUnpaid.length ? `
-      <h2>Waiting for you</h2>
+      <section class="review panel" aria-labelledby="review-title">
+        <div class="section-head">
+          <h2 id="review-title" tabindex="-1">Waiting for you</h2>
+          ${data.pending.length ? '<div id="signer"></div>' : ""}
+        </div>
+        ${state.info.demo && data.pending.length ? `<p class="hint">Use a fictional name. ${m.private ? "This run is private to your browser." : "Other visitors can see decisions on this sample."}</p>` : ""}
       ${data.pending.length ? `<ul class="queue">${data.pending.map((p) => {
         const l = lineFor(p.line);
         const yes = p.have.filter((h) => h.decision === "APPROVE").map((h) => h.approver);
@@ -739,19 +964,21 @@ function renderRun(data) {
         const t = p.posts_to;
         const to = t ? ` to ${[t.account, t.payee && `payee ${t.payee}`].filter(Boolean).join(", ")}` : "";
         const what = p.action === "PAY" ? `Pay ${money(p.amount_inr)} to ${l.payee || l.description}`
-          : t ? `Release line ${p.line} (${money(p.amount_inr)}) and post it${to}, although it looks like a duplicate of line ${l.related_line}`
-          : `Release line ${p.line} (${money(p.amount_inr)}), although it looks like a duplicate of line ${l.related_line}. It won’t be posted: line ${l.related_line} has not been verified, so there is no payee or account to post it under`;
+          : t ? `Possible duplicate of line ${l.related_line}. Releasing it posts ${money(p.amount_inr)}${to}`
+          : `Possible duplicate of line ${l.related_line} (${money(p.amount_inr)}). Releasing it cannot post a journal entry until that line is verified`;
         return `<li>
           <div><p><b>Line ${p.line}.</b> ${esc(what)}.</p>
             <p class="small muted">Needs ${plural(p.need, "approval", "different approvers")}${yes.length ? `; approved so far by ${esc(yes.join(", "))}` : ""}.</p></div>
           <div class="actions">
-            <input aria-label="Reason for line ${p.line} (optional)" placeholder="Reason (optional)" data-reason="${p.line}-${p.action}" maxlength="300">
+            <input aria-label="Reason for line ${p.line} (optional)" placeholder="Reason (optional)" data-reason="${p.line}-${p.action}" maxlength="300" value="${esc(state.reasons.get(`${p.line}-${p.action}`))}">
             <button class="approve" data-act="decide" data-line="${p.line}" data-action="${p.action}" data-approve="1">${p.action === "PAY" ? "Approve payment" : "Release hold"}</button>
             <button data-act="decide" data-line="${p.line}" data-action="${p.action}" data-approve="0">Reject</button>
           </div></li>`;
       }).join("")}</ul>` : ""}
-      ${approvedUnpaid.length ? `<p>${plural(approvedUnpaid.length, "approved item is", "approved items are")} ready. Payments go to ${m.pay_provider === "fake" ? "a simulated provider; no money moves" : "Razorpay in test mode"}, and each invoice is paid at most once, even if the worker crashes mid-payment.</p>
-        <button class="primary" data-act="settle" ${finished ? "" : "disabled"}>Pay approved invoices</button>` : ""}` : ""}
+      ${approvedUnpaid.length ? `<p>${plural(approvedUnpaid.length, "approved item is", "approved items are")} ready.
+        ${hasRelease ? "Released duplicates are posted to the ledger only." : ""}
+        ${hasPayment ? `Payments go to ${m.pay_provider === "fake" ? "a simulated provider. No money moves." : "Razorpay in test mode."}` : ""}</p>
+        <button class="primary" data-act="settle" ${finished ? "" : "disabled"}>${settleLabel}</button>` : ""}</section>` : ""}
 
     <details class="costs" id="costs">
       <summary>What this run cost</summary>
@@ -763,13 +990,27 @@ function renderRun(data) {
         <div><dt>Outsourced AP, per invoice</dt><dd>${ue.benchmark_inr_per_line ? money(ue.benchmark_inr_per_line) : "–"}</dd></div>
         <div><dt>Margin${ue.replay ? " at live cost" : ""}</dt><dd>${ue.margin_pct == null ? "–" : ue.margin_pct + "%"}</dd></div>
       </dl>
-      <p class="small muted">We charge only for lines finished without a person, once each: ${plural(ue.finished_lines, "line", "lines")} of ${ue.lines} so far${ue.not_charged_yet ? `, and ${plural(ue.not_charged_yet, "line isn’t", "lines aren’t")} finished yet (an invoice is charged once it is paid)` : ""}.${ue.paid_in_other_runs ? ` ${plural(ue.paid_in_other_runs, "invoice is", "invoices are")} paid (or being paid) by another run of the same file, so not charged here.` : ""}${testChargesText(ue)} Benchmark: <a href="${esc(ue.benchmark_source_url)}">Pazy’s guide to AP outsourcing in India</a>, low end of ₹50–80 per invoice.</p>` : ""}
+      <p class="small muted">Each verified bank line is charged once per run when posted. An invoice is charged when paid. So far, ${ue.finished_lines} of ${ue.lines} lines qualify${ue.not_charged_yet ? `, and ${plural(ue.not_charged_yet, "line isn’t", "lines aren’t")} finished yet` : ""}.${ue.paid_in_other_runs ? ` ${plural(ue.paid_in_other_runs, "invoice is", "invoices are")} paid (or being paid) by another run of the same file, so not charged here.` : ""}${testChargesText(ue)} Benchmark: <a href="${esc(ue.benchmark_source_url)}">Pazy’s guide to AP outsourcing in India</a>, low end of ₹50–80 per invoice.</p>` : ""}
       <div id="calls"><p class="muted small">Open this section to load every call this run made.</p></div>
     </details>`;
 
+  if ($("#signer")) {
+    $("#signer").append(identity);
+    identity.hidden = false;
+  }
+  $("#review")?.addEventListener("click", () => {
+    $("#review-title").focus({ preventScroll: true });
+    $(".review").scrollIntoView({ block: "start" });
+  });
+  if (state.outcome) filterLines(state.outcome);
+  restore();
+  if (state.focusAfter) {
+    $(state.focusAfter)?.focus({ preventScroll: true });
+    state.focusAfter = null;
+  }
   const costs = $("#costs");
-  if (state.costsOpen) { costs.open = true; loadCalls(); }
-  costs.addEventListener("toggle", () => { state.costsOpen = costs.open; if (costs.open) loadCalls(); });
+  if (state.costsOpen) costs.open = true;
+  costs.addEventListener("toggle", () => { if (!costs.isConnected) return; state.costsOpen = costs.open; if (costs.open) loadCalls(); });
 }
 
 /* Which of the charges above are test charges, in words that agree with the count: "That charge is a test charge"
@@ -808,10 +1049,10 @@ function jsonHtml(value, field, passage) {
   let found = 0;
   const mark = (str, path) => {
     const quoted = JSON.stringify(str);
-    const hit = (field && path === field) || (!field && passage && norm(str).includes(norm(passage)));
+    const hit = (!field || path === field) && passage && norm(passage) && norm(str).includes(norm(passage));
     if (!hit) return esc(quoted);
     found += 1;
-    return `<mark id="hit">${esc(quoted)}</mark>`;
+    return `<mark${found === 1 ? ' id="hit"' : ""}>${esc(quoted)}</mark>`;
   };
   const walk = (v, path, ind) => {
     const pad = "  ".repeat(ind);
@@ -822,7 +1063,7 @@ function jsonHtml(value, field, passage) {
     if (v && typeof v === "object") {
       const keys = Object.keys(v);
       if (!keys.length) return "{}";
-      return "{\n" + keys.map((k) => `${pad}  ${esc(JSON.stringify(k))}: ${walk(v[k], path ? `${path}.${k}` : k, ind + 1)}`).join(",\n") + "\n" + pad + "}";
+      return "{\n" + keys.map((k) => `${pad}  <span class="json-key">${esc(JSON.stringify(k))}</span>: ${walk(v[k], path ? `${path}.${k}` : k, ind + 1)}`).join(",\n") + "\n" + pad + "}";
     }
     if (typeof v === "string") return mark(v, path);
     return esc(JSON.stringify(v));
@@ -834,31 +1075,67 @@ function jsonHtml(value, field, passage) {
 async function showEvidence(btn) {
   const dlg = $("#evidence");
   const box = $("#evidence-body");
-  const data = JSON.parse(state.lastJson);
-  const line = data.lines.find((l) => String(l.line) === btn.dataset.line);
-  const cite = line.citations[Number(btn.dataset.cite)];
+  const seq = ++state.evidenceSeq;
+  const line = state.run?.lines.find((l) => String(l.line) === btn.dataset.line);
+  const cite = line?.citations[Number(btn.dataset.cite)];
+  if (!cite) return;
+  dlg.addEventListener("close", () => {
+    if (seq !== state.evidenceSeq || btn.isConnected) return;
+    const original = [...main.querySelectorAll("button[data-evidence]")].find((el) =>
+      ["evidence", "line", "cite"].every((k) => el.dataset[k] === btn.dataset[k]));
+    original?.focus({ preventScroll: true });
+  }, { once: true });
   box.innerHTML = `<p class="muted">Loading…</p>`;
   dlg.showModal();
   try {
     const ev = await api(`/api/runs/${state.runId}/evidence/${btn.dataset.evidence}`);
+    if (seq !== state.evidenceSeq || !dlg.open) return;
     let parsed;
     try { parsed = JSON.parse(ev.body); } catch { parsed = ev.body; }
     const { html, found } = jsonHtml(parsed, cite.field, cite.field_or_passage);
     const inField = cite.field ? `the field <code>${esc(cite.field)}</code>` : "this response";
     box.innerHTML = `
-      <p>${esc(sourceName(ev.source))} response stored during the run, retrieved ${esc(fmtWhen(ev.retrieved_at))}. SHA-256 <code>${esc(ev.body_sha256.slice(0, 16))}…</code></p>
-      <p class="found">${found ? `The quoted passage is in ${inField}, highlighted below. SettleBot only keeps a fact when its quote is found in a stored response like this one.` : "The cited field could not be highlighted in this response."}</p>
+      <p class="small muted">${esc(sourceName(ev.source))} · ${esc(fmtWhen(ev.retrieved_at))} · SHA-256 <code>${esc(ev.body_sha256.slice(0, 16))}…</code></p>
+      <p class="${found ? "found" : "warn"}">${found ? `${icon("shield")}<span>Quote matched in ${inField}.</span>` : "Couldn’t locate the quoted text in the cited field. Review the stored response below."}</p>
       <pre class="json" tabindex="0">${html}</pre>`;
     const hit = $("#hit", box);
     if (hit) hit.scrollIntoView({ block: "center" });
   } catch (x) {
-    box.innerHTML = `<p>${esc(x.message)}</p>`;
+    if (seq === state.evidenceSeq) box.innerHTML = `<p>${esc(x.message)}</p>`;
   }
 }
 
+function filterLines(outcome) {
+  state.outcome = outcome;
+  let shown = 0;
+  for (const row of main.querySelectorAll(".lines .row")) {
+    const visible = !outcome || row.dataset.result === outcome;
+    row.hidden = !visible;
+    const expanded = $(".open", row).getAttribute("aria-expanded") === "true";
+    row.nextElementSibling.hidden = !visible || !expanded;
+    if (visible) shown++;
+  }
+  for (const btn of main.querySelectorAll(".breakdown button")) {
+    btn.setAttribute("aria-pressed", String(btn.dataset.outcome === outcome));
+  }
+  $("#filtered").hidden = !outcome;
+  $("#filter-count").textContent = outcome ? `Showing ${plural(shown, "matching line", "matching lines")}` : "";
+}
+
 /* ---- clicks on the run page ---- */
+main.addEventListener("input", (e) => {
+  if (e.target.dataset.reason) state.reasons.set(e.target.dataset.reason, e.target.value);
+});
 main.addEventListener("click", async (e) => {
-  const open = e.target.closest("button.open");
+  const filter = e.target.closest("[data-outcome]");
+  if (filter) {
+    const pressed = $(".breakdown [aria-pressed=true]");
+    filterLines(filter.dataset.outcome === state.outcome ? "" : filter.dataset.outcome);
+    announce(state.outcome ? $("#filter-count").textContent : "Showing all lines.");
+    if (!filter.dataset.outcome) pressed?.focus();
+    return;
+  }
+  const open = e.target.closest("button.open") || e.target.closest(".lines tr.row")?.querySelector("button.open");
   if (open) {
     const no = Number(open.dataset.line);
     const row = $(`#d${no}`);
@@ -878,13 +1155,13 @@ main.addEventListener("click", async (e) => {
   try {
     if (btn.dataset.act === "kill") {
       const r = await api(`/api/runs/${runId}/kill`, { method: "POST" });
-      toast(`Worker crashed (crash ${r.kills}). Resume it to watch what gets redone.`);
+      announce(`Worker stopped after ${plural(r.kills, "crash", "crashes")}. Resume to continue.`);
     } else if (btn.dataset.act === "resume") {
       await api(`/api/runs/${runId}/resume`, { method: "POST" });
-      toast(btn.dataset.paying ? "Paying resumed. The provider is asked first." : "Run resumed.");
+      announce(btn.dataset.paying === "1" ? "Paying resumed. The provider is asked first." : "Run resumed.");
     } else if (btn.dataset.act === "settle") {
       await api(`/api/runs/${runId}/settle`, { method: "POST" });
-      toast("Paying approved invoices.");
+      announce("Settling approved items.");
     } else if (btn.dataset.act === "decide") {
       const name = approverName();
       if (!name) return;
@@ -893,10 +1170,13 @@ main.addEventListener("click", async (e) => {
       const r = await api(`/api/runs/${runId}/decisions`, { method: "POST", body: JSON.stringify({
         line: Number(btn.dataset.line), action: btn.dataset.action, approve, approver: name,
         reason: reasonEl ? reasonEl.value : null }) });
-      toast(!approve ? "Rejected. It will not be paid." : r.state === "APPROVED"
-        ? (btn.dataset.action === "PAY" ? "Payment approved." : "Hold released.")
-        : `Approved by you. It needs ${r.need - r.approvals} more approval from someone else.`);
+      const paying = btn.dataset.action === "PAY";
+      toast(!approve ? (paying ? "Payment rejected." : "Release rejected. The duplicate stays on hold.")
+        : r.state === "APPROVED" ? (paying ? "Payment approved." : "Release approved.")
+        : `Your approval is saved. Needs ${plural(r.need - r.approvals, "more approval", "more approvals")}.`);
     }
+    if (runId !== state.runId) return;
+    if (btn.dataset.act === "kill") state.focusAfter = '[data-act="resume"]';
     stopPolling();
     state.lastJson = "";
     poll();
@@ -917,5 +1197,6 @@ main.addEventListener("click", async (e) => {
     return;
   }
   $("#demo-note").hidden = !state.info.demo;
+  if (state.info.demo) approverInput.placeholder = "Fictional name";
   route();
 })();

@@ -96,6 +96,16 @@ def test_bank_lines_replay_end_to_end(client):
     assert d["lines"][2]["payee"] is None and d["lines"][3]["posted_to"] is None   # line 4 was never posted
 
 
+def test_console_lookalike_comparisons_show_only_the_relevant_pair(client):
+    run = start(client, sample="invoices", mode="fixtures")
+    lines = wait_idle(client, run)["lines"]
+    assert "comparison" not in lines[0]  # clean
+    assert "comparison" not in lines[1]  # changed bank details
+    assert lines[4]["comparison"] == {"kind": "domain", "received": "vrlgr0up.in", "known": "vrlgroup.in"}
+    assert lines[5]["comparison"] == {"kind": "name", "received": "VRL Logistlcs Limited",
+                                     "known": "VRL Logistics Limited"}
+
+
 def test_invoice_is_paid_once_however_often_you_settle(client):
     run = start(client, sample="invoices", mode="fixtures")
     d = wait_idle(client, run)

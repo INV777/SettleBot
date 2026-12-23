@@ -213,7 +213,9 @@ def check_invoice(item: LineItem, decision: Decision, master: dict[str, dict[str
                 f"The invoice names '{invoice_name}' under vendor ID '{item.vendor_id}', which is not in the vendor "
                 f"master, and the name imitates vendor {v['vendor_id']} '{v['legal_name']}' ({why}). Payment "
                 "blocked; confirm with the real vendor through a contact on file."),
-                lookalike_of=v["vendor_id"], lookalike_reason=why)
+                lookalike_of=v["vendor_id"], lookalike_reason=why,
+                # Preserve the pair shown in the explanation even if the master changes later.
+                invoice_name=invoice_name, name_on_file=v["legal_name"])
 
     # No vendor ID on the invoice: its GSTIN can still name the vendor record.
     vendor, found = find_vendor(item, master)
