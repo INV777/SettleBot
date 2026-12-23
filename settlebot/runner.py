@@ -11,9 +11,10 @@ from typing import Any
 
 from .accounts import map_account
 from .bank_names import account_and_ifsc, build_account_names, compare_holder
-from .entities import canonical, corroborates, names_brand, reads_as_company, tokens
+from .entities import canonical, corroborates, has_legal_form, reads_as_sentence, tokens
 from .grounding import name_in_passage, passage_in_body
 from .ledger import Guard, Ledger, LimitReached
+from .lookalike import imitated_word
 from .models import Citation, Decision, LineItem, Status, sha256
 from .normalize import fingerprint, invoice_number, invoice_number_key, normalize_descriptor
 from .pii_guard import mask_account
@@ -267,6 +268,10 @@ class Runner:
             twin = self._same_invoice(item)
             if twin:
                 d = same_invoice_hold(d, twin, item)
+        doubt = d.extra.get("payee_doubt")
+        if doubt and d.status == Status.VERIFIED:  # after every check that could say something stronger, such as fraud
+            d = Decision(status=Status.CANNOT_VERIFY, citations=d.citations, missing=[doubt], extra=d.extra,
+                         explanation="No source clearly names the payee. Held for a person.")
         effects.append(("UPDATE items SET status=?, decision_json=?, updated_at=datetime('now') WHERE run_id=? "
                         "AND item_key=?", (d.status.value, d.to_json(), self.run_id, key)))
         return d.to_dict(), effects
@@ -492,16 +497,18 @@ def ambiguous(groups: dict[str, list[dict]]) -> Decision:
 def payee_doubt(hits: list[dict], merchant: str) -> str | None:
     """Why the one name the sources agree on is still not good enough to post to, or None. Asked after every name has
     been counted (ambiguous), so a doubtful name still counts as a second payee and only ever holds a line."""
-    name = hits[0]["legal_name"]
-    if not reads_as_company(name):
-        return f"'{name}' does not read as a company's legal name, so it is not taken as the payee."
+    names = [h["legal_name"] for h in hits]
+    if all(reads_as_sentence(n) for n in names):
+        return f"'{names[0]}' reads as part of a sentence, not a company's name, so it is not taken as the payee."
+    if not any(has_legal_form(n) for n in names) and set(tokens(names[0])) <= set(tokens(merchant)):
+        return f"'{names[0]}' only repeats the descriptor and has no legal form (Limited, LLP), so it confirms no company."
     for h in hits:
         brand = ((h.get("extra") or {}).get("identify") or {}).get("name")
-        if (h.get("source") == "fake" or not brand or corroborates(merchant, name, h["passage"])
-                or names_brand(merchant, brand) or set(tokens(merchant)) <= set(tokens(h["passage"]))):
+        fake = None if not brand or corroborates(merchant, h["legal_name"], h["passage"]) else imitated_word(
+            brand, merchant, h["passage"])
+        if fake is None:
             return None
-    return (f"'{merchant}' was matched to the brand '{brand}', which is not what the descriptor says, and no source "
-            f"ties '{merchant}' to {name}.")
+    return f"The descriptor says {fake[0]}, which looks like {fake[1]} but is not the same name."
 
 
 class RulesDecider:
@@ -520,9 +527,7 @@ class RulesDecider:
         h = hits[0]
         cites = [citation_for(x) for x in hits[:2]]
         doubt = payee_doubt(hits, norm["merchant"])
-        if doubt:
-            return Decision(status=Status.CANNOT_VERIFY, citations=cites, missing=[doubt],
-                            explanation="No source clearly names the payee. Held for a person.")
+        extra = {"payee_doubt": doubt} if doubt else {}   # step_bank_check holds the line, after its fraud checks
         acct = None
         hint = item.raw.get("account_code")
         if hint:
@@ -533,7 +538,7 @@ class RulesDecider:
         acct = acct or map_account([norm["merchant"], h["legal_name"], (h.get("extra") or {}).get("category_hint") or "",
                                     (h.get("extra") or {}).get("title") or ""], self.cfg)
         if not acct:
-            return Decision(status=Status.CANNOT_VERIFY, payee=h["legal_name"], citations=cites,
+            return Decision(status=Status.CANNOT_VERIFY, payee=h["legal_name"], citations=cites, extra=extra,
                             missing=["No chart-of-accounts rule matches this payee."],
                             explanation=f"Payee identified as {h['legal_name']}, but no account rule applies. "
                                         "Held for a person.")
@@ -546,7 +551,7 @@ class RulesDecider:
                 f"{says(h)} \"{shorten(h['passage'])}\", naming the payee {h['legal_name']}. "
                 f"Posted to {name} because {kw_text}.")
         return Decision(status=Status.VERIFIED, payee=h["legal_name"], account_code=code, account_name=name,
-                        explanation=expl, citations=cites)
+                        explanation=expl, citations=cites, extra=extra)
 
 
 # ---- settlement: approvals + exactly-once payment / release ----------------------

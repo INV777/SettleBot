@@ -65,24 +65,30 @@ def corroborates(merchant: str, legal_name: str, passage: str) -> bool:
     return all(t in nt for t in tokens(merchant))
 
 
-_LEGAL_FORM = re.compile(rf"(?:^|\s)(?:{SUFFIX}|Berhad|Company|Co\.?|Trust|Society)$", re.IGNORECASE)
-_SMALL_WORDS = {"of", "and", "the", "for", "de"}
-_SENTENCE_WORDS = {"IS", "WAS", "ARE", "WERE", "HAS", "HAVE", "NOT", "BY"}
+_LEGAL_FORM = re.compile(rf"(?:^|\s)(?:{SUFFIX}|Berhad|Bhd\.?|Company|Co\.?|Trust|Society)$", re.IGNORECASE)
+_VERBS = {"is", "isn't", "was", "were", "are", "has", "have", "owns", "owned", "acquires", "acquired", "competes"}
+# Words that company names print in small letters: joining words, and the legal form itself.
+_SMALL_WORDS = {"of", "and", "the", "for", "in", "to", "on", "by", "at", "n", "de", "do", "da", "di", "du", "del", "la", "le",
+                "van", "von", "der", "den", "und", "et", "e", "y", "private", "pvt", "limited", "ltd", "plc", "llp", "llc",
+                "inc", "corporation", "corp", "company", "co"}
 
 
-def reads_as_company(name: str) -> bool:
-    """Whether a name reads as a company's legal name and not as part of a sentence: it ends in a legal form, and holds
-    no verb or word in small letters. The patterns above ignore case, because sources print names in any case, so
-    "Swiggy is owned by Bundl Technologies Private Limited" fits them whole."""
-    return bool(_LEGAL_FORM.search(name)) and not any(
-        t in _SENTENCE_WORDS for t in tokens(name)) and all(
-        w == w.upper() or not w.islower() or w in _SMALL_WORDS for w in name.split())
+def has_legal_form(name: str) -> bool:
+    return bool(_LEGAL_FORM.search(name.strip()))
 
 
-def names_brand(descriptor_words: str, brand: str) -> bool:
-    """Whether the brand is written in the descriptor, as whole words however they are spaced (BIG BASKET, BIGBASKET)."""
-    ws, want = tokens(descriptor_words), "".join(tokens(brand))
-    return bool(want) and any("".join(ws[i:j]) == want for i in range(len(ws)) for j in range(i + 1, len(ws) + 1))
+def reads_as_sentence(name: str) -> bool:
+    """Whether a "name" is part of a sentence. The patterns above ignore case, because sources print names in any case,
+    so "Swiggy is owned by Bundl Technologies Private Limited" fits them whole. In a name with capitals, a word in small
+    letters after the first that company names don't use gives it away (Swiggy competes with Zomato Limited); in one
+    printed all in one case, only a verb does. Title-case headlines are not caught."""
+    ws = [w.strip(".,;:()\"").replace("’", "'") for w in name.split()][1:]   # the first may be a brand such as ixigo
+    if any(w.islower() and w in _VERBS for w in ws):
+        return True
+    if name.isupper():
+        return any(w in ("IS", "ISN'T", "WAS", "WERE") for w in ws)
+    mixed = any(not w.islower() and w.casefold() not in _SMALL_WORDS for w in name.split())
+    return mixed and any(w.isalpha() and w.islower() and w not in _SMALL_WORDS for w in ws)
 
 
 def canonical(name: str) -> str:

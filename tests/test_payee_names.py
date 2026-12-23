@@ -7,7 +7,8 @@ from pathlib import Path
 import pytest
 
 from settlebot.config import load_config
-from settlebot.entities import names_brand, reads_as_company
+from settlebot.entities import reads_as_sentence
+from settlebot.lookalike import imitated_word
 from settlebot.report import build_report
 from settlebot.runner import Runner
 from settlebot.store import Store
@@ -37,7 +38,7 @@ def check(tmp_path, descriptor, snippets, brand=None, key=None):
 def test_a_sentence_is_not_a_payee(tmp_path, snippet):
     line = check(tmp_path, "RAZ*SWIGGY BLR", [snippet], key="SWIGGY")
     assert line["status"] == "CANNOT_VERIFY" and line["payee"] is None
-    assert "does not read as a company's legal name" in line["missing"][0]
+    assert "reads as part of a sentence" in line["missing"][0]
 
 
 def test_a_sentence_still_counts_as_a_second_name(tmp_path):
@@ -49,23 +50,50 @@ def test_a_sentence_still_counts_as_a_second_name(tmp_path):
     ("SW1GGY", "Swiggy", "Swiggy Limited is the listed food company.", "CANNOT_VERIFY"),
     ("ZOMATTO FOODS", "Zomato", "Zomato Limited is the listed food company.", "CANNOT_VERIFY"),
     ("UPI 412345 SWIGGY", "Swiggy", "Swiggy Limited is the listed food company.", "VERIFIED"),
-    ("BIG BASKET BLR", "BigBasket", "BigBasket Limited runs the grocery app.", "VERIFIED"),
-    ("BKT GROCERY", "BigBasket", "BigBasket Limited runs the BKT grocery app.", "VERIFIED")])   # the source ties them
-def test_a_brand_counts_only_when_the_descriptor_or_the_source_says_it(tmp_path, descriptor, brand, snippet, status):
-    line = check(tmp_path, descriptor, [snippet], brand=brand, key=descriptor.removesuffix(" BLR"))
+    ("AIRTEL PREPAID", "Bharti Airtel", "Bharti Airtel Limited runs the network.", "VERIFIED"),
+    ("SBI CARDS", "SBI Card", "SBI Card Limited issues them.", "VERIFIED"),
+    ("ZOMATTO FOODS", "Zomato", "Zomato Limited, printed ZOMATTO on statements.", "VERIFIED")])   # the source says so
+def test_a_lookalike_of_the_brand_is_held(tmp_path, descriptor, brand, snippet, status):
+    line = check(tmp_path, descriptor, [snippet], brand=brand)
     assert line["status"] == status, line["missing"]
-    assert status == "VERIFIED" or f"matched to the brand '{brand}'" in line["missing"][0]
+    assert status == "VERIFIED" or "but is not the same name" in line["missing"][0]
 
 
-def test_what_reads_as_a_company():
-    for name in ("Swiggy Limited", "SWIGGY LIMITED", "iD Fresh Food (India) Pvt. Ltd.", "Bank of Baroda Limited",
-                 "Amazon Web Services EMEA SARL", "Grab Malaysia Sdn. Bhd.", "Genting Berhad", "3M India Ltd",
-                 "Tata Sons Private Limited", "Larsen & Toubro Limited"):
-        assert reads_as_company(name), name
-    for name in ("Swiggy is owned by Bundl Technologies Private Limited", "Sharma Trd", "swiggy limited", "", "Limited is"):
-        assert not reads_as_company(name), name
-    assert names_brand("UPI BIG BASKET", "BigBasket") and not names_brand("NOTSWIGGY", "Swiggy")
-    assert not names_brand("SWIGGY", "")
+def test_a_changed_bank_account_is_still_reported_as_fraud(tmp_path):
+    """The payee check comes after the bank check, so a doubt about the name never hides the stronger reason."""
+    vendor = {"vendor_id": "V1", "legal_name": "Swiggy is Food Private Limited", "domains": [],
+              "bank_account": {"account_number": "60100200300101", "ifsc": "HDFC0001234"}}
+    (tmp_path / "vm.json").write_text(json.dumps({"vendors": [vendor]}), encoding="utf-8")
+    (tmp_path / "answers.json").write_text(json.dumps({"/company/identify": {}, "/web/search/live": {"SWIGGY": {
+        "results": [{"title": "", "url": "https://example.com", "snippet": "Swiggy is Food Private Limited."}]}}}),
+        encoding="utf-8")
+    line = {"kind": "invoice", "vendor_id": "V1", "date": "2026-10-03", "description": "SWIGGY", "amount_inr": 100,
+            "account_code": "6110"}
+    changed = {"account_number": "11112222333344", "ifsc": "HDFC0001234"}
+    (tmp_path / "b.json").write_text(json.dumps([{**line, "invoice_no": "A-1", "bank_account": changed},
+                                                 {**line, "invoice_no": "A-2", "bank_account": vendor["bank_account"]}]),
+                                     encoding="utf-8")
+    store, cfg = Store(tmp_path / "s.db"), {**load_config(ROOT / "config.yaml"), "vendor_master": str(tmp_path / "vm.json")}
+    Runner(store, cfg, "r", tmp_path / "b.json",
+           {"replay": str(tmp_path / "answers.json"), "no_llm": True, "out_dir": str(tmp_path / "o")}).run()
+    assert [ln["status"] for ln in build_report(store, "r")["lines"]] == ["HELD_FRAUD", "CANNOT_VERIFY"]
+
+
+def test_which_names_read_as_sentences():
+    for name in """Swiggy Limited|SWIGGY LIMITED|swiggy limited|Bundl Technologies pvt ltd|Marks and Spencer plc|easyJet plc
+                   24x7 Learning Private Limited|1mg Technologies Private Limited|ixigo Limited|adidas India Marketing Private Limited
+                   Jack in the Box Inc.|Farm to Table Foods Private Limited|Rock n Roll Foods LLP|Banco do Brasil S.A.
+                   Step by Step School Private Limited|Done By Deer LLP|Not Just Dairy Private Limited|Are Media Pty Ltd
+                   HAS LIFESTYLE LIMITED|Life Is Good Corporation|State Bank of India|iD Fresh Food (India) Pvt. Ltd.
+                   Swiggy private limited|Larsen & Toubro Limited""".replace("\n", "|").split("|"):
+        assert not reads_as_sentence(name.strip()), name
+    for name in """Swiggy is owned by Bundl Technologies Private Limited|Swiggy competes with Zomato Limited
+                   SWIGGY IS NOT PART OF ZOMATO LIMITED|swiggy is owned by bundl technologies private limited
+                   Swiggy isn’t Zomato Limited|Swiggy rival Zomato Limited""".replace("\n", "|").split("|"):
+        assert reads_as_sentence(name.strip()), name
+    assert reads_as_sentence("") is False
+    assert imitated_word("Swiggy", "SW1GGY", "") and imitated_word("Swiggy", "SWIGGY FOOD", "") is None
+    assert imitated_word("Uber Technologies", "UBER TRIP", "") is None and imitated_word("", "", "") is None
 
 
 def test_claude_cannot_pass_the_descriptor_back_as_a_legal_name(tmp_path, monkeypatch):
@@ -86,5 +114,4 @@ def test_claude_cannot_pass_the_descriptor_back_as_a_legal_name(tmp_path, monkey
     store = Store(tmp_path / "s.db")
     Runner(store, load_config(ROOT / "config.yaml"), "r", tmp_path / "b.json", {"out_dir": str(tmp_path / "o")}).run()
     line = build_report(store, "r")["lines"][0]
-    assert len(answers) == 1, "Claude's name was asked for and refused before an account was"
     assert line["status"] == "CANNOT_VERIFY" and line["payee"] is None
