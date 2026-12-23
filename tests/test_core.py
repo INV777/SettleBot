@@ -74,8 +74,35 @@ def test_an_amount_that_is_not_a_payment_stops_the_batch(tmp_path, cfg, capsys, 
 def test_a_batch_that_cannot_be_read_is_explained(tmp_path, cfg, content, says):
     with pytest.raises(RunError, match=says):
         Runner(Store(tmp_path / "s.db"), cfg, "t1", _batch(tmp_path, content), {"sources": ["fake"]})
+    (tmp_path / "utf16.json").write_bytes("[]".encode("utf-16"))
+    with pytest.raises(RunError, match="not valid JSON"):
+        Runner(Store(tmp_path / "s.db"), cfg, "t1", tmp_path / "utf16.json", {"sources": ["fake"]})
     with pytest.raises(RunError, match="can't open"):
         Runner(Store(tmp_path / "s.db"), cfg, "t1", tmp_path / "none.json", {"sources": ["fake"]})
+
+
+def test_a_run_from_before_the_checks_can_still_be_finished(tmp_path, cfg, monkeypatch):
+    """Its good invoices stay payable; one of zero or less is never sent."""
+    from settlebot import approvals, models
+    from settlebot.payments import FakeProvider
+    from settlebot.runner import settle_run
+    good = json.loads(INVOICES.read_text(encoding="utf-8"))[0]
+    refund = {"date": "2026-10-03", "description": "RAZ*SWIGGY BLR", "amount_inr": -50}
+    path = _batch(tmp_path, [good, {**good, "invoice_no": "NEG-1", "amount_inr": -48000}, refund])
+    options = {"sources": ["fake"], "no_llm": True, "out_dir": str(tmp_path / "out")}
+    store = Store(tmp_path / "s.db")
+    with monkeypatch.context() as m:
+        m.setattr(models, "_amount", lambda line_no, value: float(value))     # as it was
+        Runner(store, cfg, "old", path, options).run()
+    for item in store.items("old")[:2]:
+        approvals.record(store, "old", item["item_key"], "PAY", "asha", True)
+    provider = FakeProvider(tmp_path / "remote.db")
+    runner = Runner(store, cfg, "old", path, options)
+    runner.run()
+    assert settle_run(runner, provider)["paid"] == 1
+    assert [r[0] for r in provider.conn.execute("SELECT amount FROM orders")] == [4800000]
+    with pytest.raises(RunError, match="line 2"):
+        Runner(store, cfg, "new", path, options)
 
 
 def test_the_kind_of_a_line_is_read_in_any_case(tmp_path, cfg):
@@ -88,6 +115,7 @@ def test_the_kind_of_a_line_is_read_in_any_case(tmp_path, cfg):
     want = run_fake(tmp_path, cfg, "plain", INVOICES)
     assert [r["status"] for r in got.items("caps")] == [r["status"] for r in want.items("plain")]
     assert {r["kind"] for r in got.items("caps")} == {"invoice"}
+    assert {LineItem.from_dict(1, {"amount_inr": 5, "kind": k}).kind for k in ("bank", "Bank Line", "bank-line")} == {"bank_line"}
 
 
 def test_problem_statement_example(tmp_path, cfg):
