@@ -22,13 +22,22 @@ The [public demo](https://settlebot-demo.onrender.com) uses recordings, fictiona
 2. During a lookup, select **Crash the worker**, then **Resume run**. Finished steps stay saved. An interrupted check gets an outline when it runs again.
 3. Open `RAZ*SWIGGY BLR` and choose **Show the stored response**. Find Swiggy in the highlighted passage. The repeated ₹18,500 AWS charge is held. The unknown Paytm payee gets **Cannot verify**.
 
-<a href="https://settlebot-demo.onrender.com"><img src="docs/screenshots/console-demo.gif" width="100%" alt="The bank statement run stops during a lookup, resumes from saved state and shows the recorded source for Swiggy Limited."></a>
+<picture>
+  <source media="(max-width: 600px)" srcset="docs/screenshots/mobile.png">
+  <source media="(prefers-reduced-motion: reduce)" srcset="docs/screenshots/console.png">
+  <img src="docs/screenshots/console-demo.gif" width="100%" alt="SettleBot’s bank statement demo with recorded responses and slow motion enabled.">
+</picture>
+
+[Watch the 17-second crash and recovery walkthrough](docs/screenshots/console-demo.gif?raw=true)
 
 ### Find the altered invoice
 
 Choose **All runs** → **Freight invoices** → **Start run**. Once the checks finish, select **4 held** to isolate the exceptions. Compare line 5’s sender domain with the one on file, then open line 6 to see the changed letter in the vendor name.
 
-<img src="docs/screenshots/invoices-holds.png" width="100%" alt="Invoice 77 for ₹15,500 is blocked. The console highlights the lowercase l in VRL Logistlcs Limited beside the i in the vendor name on file.">
+<picture>
+  <source media="(max-width: 600px)" srcset="docs/screenshots/mobile-hold.png">
+  <img src="docs/screenshots/invoices-holds.png" width="100%" alt="Invoice 77 for ₹15,500 is blocked. The console highlights the lowercase l in VRL Logistlcs Limited beside the i in the vendor name on file.">
+</picture>
 
 <details>
 <summary><strong>What each verdict allows</strong></summary>

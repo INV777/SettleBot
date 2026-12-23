@@ -124,8 +124,8 @@ def stats(bold: Face, semi: Face) -> str:
     row = next(line for line in report.splitlines() if line.startswith("| **Total**"))
     cases, lines, right, abstained, wrong, unsafe = (int(x.strip(" *")) for x in row.split("|")[2:8])
     assert right + abstained + wrong == lines
-    label = (f"{cases} evaluation cases. {right} of {lines} lines correct, {abstained} abstentions, "
-             f"{wrong} wrong answers, {unsafe} unsafe answers.")
+    label = (f"{cases} evaluation cases. {right} of {lines} lines correct, {abstained} unresolved, "
+             f"{wrong} wrong, {unsafe} unsafe.")
     content = [
         plate(238),
         text(semi, f"{cases} evaluation cases", 48, 58, 26, SOFT),
