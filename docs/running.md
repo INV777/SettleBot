@@ -59,7 +59,7 @@ Under "What this run cost", the list of every call the run made names each step 
 
 ![What SettleBot read from a bank statement exported as old Excel: 5 payments going out under column names on row 7, with a dropdown for each column](screenshots/import-preview.png)
 
-**Or a JSON batch**, an array of bank lines and invoices. A line without `invoice_no` or `vendor_id` is treated as a bank line. `gstin` (the vendor's GSTIN as printed on the invoice) is optional; when it is there it is checked, and so are `gstin` and `pan` on the vendor's record in the vendor master.
+**Or a JSON batch**, an array of bank lines and invoices. A line without `invoice_no` or `vendor_id` is treated as a bank line. `kind` can be `invoice` or `bank_line`. `amount_inr` is a plain number above zero: leave refunds, credit notes and money coming in out. A line that breaks these rules is named, and nothing runs until it is fixed. `gstin` (the vendor's GSTIN as printed on the invoice) is optional; when it is there it is checked, and so are `gstin` and `pan` on the vendor's record in the vendor master.
 
 ```json
 [

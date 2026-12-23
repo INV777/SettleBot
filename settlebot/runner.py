@@ -37,12 +37,26 @@ class RunError(Exception):
     pass
 
 
+class BatchError(RunError, ValueError):
+    """The input file can't be read as a batch. Raised before a run is created, so nothing is left half-started."""
+
+
 def load_items(path: str | Path) -> tuple[list[LineItem], str]:
-    raw = Path(path).read_bytes()
-    data = json.loads(raw)
+    try:
+        raw = Path(path).read_bytes()
+        data = json.loads(raw)
+    except OSError as e:
+        raise BatchError(f"can't open {path}: {e.strerror or e}") from e
+    except ValueError as e:
+        raise BatchError(f"{path} is not valid JSON: {e}") from e
     if isinstance(data, dict):  # tolerate {"lines": [...]} / {"items": [...]} wrappers
         data = data.get("lines") or data.get("items") or data.get("bank_lines") or data.get("invoices") or []
-    items = [LineItem.from_dict(i + 1, d) for i, d in enumerate(data)]
+    if not isinstance(data, list):
+        raise BatchError(f"{path} is not a list of lines")
+    try:
+        items = [LineItem.from_dict(i + 1, d) for i, d in enumerate(data)]
+    except ValueError as e:
+        raise BatchError(str(e)) from e
     return items, sha256(raw.decode("utf-8"))
 
 
