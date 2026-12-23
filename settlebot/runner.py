@@ -11,12 +11,12 @@ from typing import Any
 
 from .accounts import map_account
 from .bank_names import account_and_ifsc, build_account_names, compare_holder
-from .entities import canonical, corroborates, has_legal_form, reads_as_sentence, tokens
+from .entities import canonical, corroborates
 from .grounding import name_in_passage, passage_in_body
 from .ledger import Guard, Ledger, LimitReached
-from .lookalike import imitated_word
 from .models import Citation, Decision, LineItem, Status, sha256
 from .normalize import fingerprint, invoice_number, invoice_number_key, normalize_descriptor
+from .payee_doubt import payee_doubt
 from .pii_guard import mask_account
 from .rechecks import hold_invoice, holds_for_item, open_holds
 from .sources import SourceContext, build_sources
@@ -492,23 +492,6 @@ def ambiguous(groups: dict[str, list[dict]]) -> Decision:
     return Decision(status=Status.CANNOT_VERIFY, citations=[citation_for(g[0]) for g in groups.values()][:3],
                     missing=[f"Sources name more than one possible payee: {'; '.join(names)}."],
                     explanation="More than one legal entity fits this descriptor. Held for a person.")
-
-
-def payee_doubt(hits: list[dict], merchant: str) -> str | None:
-    """Why the one name the sources agree on is still not good enough to post to, or None. Asked after every name has
-    been counted (ambiguous), so a doubtful name still counts as a second payee and only ever holds a line."""
-    names = [h["legal_name"] for h in hits]
-    if all(reads_as_sentence(n) for n in names):
-        return f"'{names[0]}' reads as part of a sentence, not a company's name, so it is not taken as the payee."
-    if not any(has_legal_form(n) for n in names) and set(tokens(names[0])) <= set(tokens(merchant)):
-        return f"'{names[0]}' only repeats the descriptor and has no legal form (Limited, LLP), so it confirms no company."
-    for h in hits:
-        brand = ((h.get("extra") or {}).get("identify") or {}).get("name")
-        fake = None if not brand or corroborates(merchant, h["legal_name"], h["passage"]) else imitated_word(
-            brand, merchant, h["passage"])
-        if fake is None:
-            return None
-    return f"The descriptor says {fake[0]}, which looks like {fake[1]} but is not the same name."
 
 
 class RulesDecider:
