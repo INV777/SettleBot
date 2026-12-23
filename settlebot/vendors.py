@@ -83,6 +83,27 @@ def _has_vendor_id(item: LineItem) -> bool:
     return bool(str(item.vendor_id or "").strip())
 
 
+def invoice_gstins(item: LineItem, master: dict[str, dict[str, Any]]) -> tuple[str | None, str | None]:
+    """An invoice's GSTINs for telling the same invoice entered twice: (the one on the invoice, the one on file for its
+    vendor ID), each only when well formed. A supplier uses an invoice number once per GSTIN in a financial year (CGST
+    Rules, rule 46(b)), so the same GSTIN and number is the same invoice, whichever vendor record it was entered under."""
+    if item.kind != "invoice":
+        return None, None
+    on_file = (master.get(str(item.vendor_id)) or {}).get("gstin") if _has_vendor_id(item) else None
+    own, kept = compact(item.raw.get("gstin")), compact(on_file)
+    return (own if own and not gstin_problem(own) else None), (kept if kept and not gstin_problem(kept) else None)
+
+
+def shared_gstin(a: tuple[str | None, str | None], b: tuple[str | None, str | None]) -> str | None:
+    """The GSTIN two invoices (invoice_gstins of each) were both issued under, or None. When both carry their own, those
+    decide: two registrations of one company number their invoices apart. When either carries none, its vendor's GSTIN
+    on file stands in, and any GSTIN of one that is the other's counts, so a doubt holds rather than pays."""
+    if a[0] and b[0]:
+        return a[0] if a[0] == b[0] else None
+    common = {g for g in a if g} & {g for g in b if g}
+    return min(common) if common else None
+
+
 def find_vendor(item: LineItem, master: dict[str, dict[str, Any]]) -> tuple[dict[str, Any] | None, str | None]:
     """The invoice's vendor record and how it was found. By vendor ID; for an invoice with no vendor ID, by a
     valid GSTIN that fits exactly one vendor record. Returns (vendor or None, a sentence saying how or why not)."""

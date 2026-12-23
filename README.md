@@ -45,7 +45,7 @@ Choose **All runs** → **Freight invoices** → **Start run**. Once the checks 
 | Verdict | Next step |
 | --- | --- |
 | <img src="docs/readme/stamp-verified.svg" width="150" alt="Verified"> | A cited source supports the payee. A verified invoice still needs payment approval. |
-| <img src="docs/readme/stamp-held-duplicate.svg" width="150" alt="Duplicate"> | `INV-0101` repeats `INV-101` for the same vendor and amount. Release can post it under the verified original. The duplicate is never paid. |
+| <img src="docs/readme/stamp-held-duplicate.svg" width="150" alt="Duplicate"> | `INV-0101` repeats `INV-101` for the same vendor and amount. A matching GSTIN and invoice number can also catch a copy under a different or missing vendor ID. Release can post a duplicate under the verified original. The duplicate is never paid. |
 | <img src="docs/readme/stamp-held-do-not-pay.svg" width="150" alt="Do not pay"> | A changed account, lookalike sender or conflicting tax identity can block payment. Confirm the details independently. |
 | <img src="docs/readme/stamp-cannot-verify.svg" width="150" alt="Cannot verify"> | Evidence is missing or conflicting, or a run limit was reached. The line stays unposted. |
 
@@ -82,7 +82,7 @@ Open [localhost:8000](http://127.0.0.1:8000). For live lookups, configure `CRUST
 
 ## What the tests show
 
-<a href="evals/RESULTS.md"><img src="docs/readme/stats.svg" width="100%" alt="59 cases and 104 lines. 103 correct, one unresolved, zero wrong and zero unsafe."></a>
+<a href="evals/RESULTS.md"><img src="docs/readme/stats.svg" width="100%" alt="62 cases and 110 lines. 109 correct, one unresolved, zero wrong and zero unsafe."></a>
 
 The [one miss](evals/RESULTS.md) was Parvati Fuels Limited. The correct answer was Verified. SettleBot returned Cannot verify and left the line unposted.
 

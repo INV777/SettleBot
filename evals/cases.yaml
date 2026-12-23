@@ -195,6 +195,50 @@
     - {status: VERIFIED}
     - {status: HELD_DUPLICATE, related_line: 1, says: "amount"}
 
+- id: invoice-copy-without-vendor-id
+  category: Duplicate invoices
+  about: >-
+    V101's invoice, then the same invoice again with no vendor ID and V101's GSTIN (another export, or entered by
+    hand). A supplier uses an invoice number once per GSTIN in a financial year, so it is the same invoice.
+  lines:
+    - {kind: invoice, invoice_no: "TF-3401", vendor_id: V101, date: "2026-10-14", description: "Tarangini Freight",
+       amount_inr: 36000, bank_account: {account_number: "60100200300101", ifsc: "HDFC0001234"}}
+    - {kind: invoice, invoice_no: "TF-3401", date: "2026-10-16", description: "Tarangini Freight", amount_inr: 36000,
+       gstin: "29AAECT4821K1Z1", bank_account: {account_number: "60100200300101", ifsc: "HDFC0001234"}}
+  expect:
+    - {status: VERIFIED}
+    - {status: HELD_DUPLICATE, related_line: 1, says: "Same GSTIN"}
+
+- id: invoice-vendor-set-up-twice
+  category: Duplicate invoices
+  about: >-
+    The same company set up as two vendor records (V101 and V105) with one GSTIN, and the same invoice entered once
+    under each. Neither invoice carries a GSTIN; the vendor records' do.
+  vendor_master: evals/vendor_master_same_gstin.json
+  lines:
+    - {kind: invoice, invoice_no: "TF-3402", vendor_id: V101, date: "2026-10-14", description: "Tarangini Freight",
+       amount_inr: 27500, bank_account: {account_number: "60100200300101", ifsc: "HDFC0001234"}}
+    - {kind: invoice, invoice_no: "TF-3402", vendor_id: V105, date: "2026-10-14", description: "Tarangini Freight",
+       amount_inr: 27500, bank_account: {account_number: "60100200300101", ifsc: "HDFC0001234"}}
+  expect:
+    - {status: VERIFIED}
+    - {status: HELD_DUPLICATE, related_line: 1, says: "this line (vendor V105) has the GSTIN on file for its vendor"}
+
+- id: invoice-same-number-two-registrations
+  category: Duplicate invoices
+  about: >-
+    One company registered in two states (one PAN, two GSTINs) as two vendor records. Each registration numbers its
+    own invoices, so the same number under the two is two invoices, and both are paid.
+  vendor_master: evals/vendor_master_same_pan.json
+  lines:
+    - {kind: invoice, invoice_no: "TF-3403", vendor_id: V101, date: "2026-10-15", description: "Tarangini Freight",
+       amount_inr: 11000, bank_account: {account_number: "60100200300101", ifsc: "HDFC0001234"}}
+    - {kind: invoice, invoice_no: "TF-3403", vendor_id: V104, date: "2026-10-15", description: "Tarangini Freight",
+       amount_inr: 11000, bank_account: {account_number: "60100200300104", ifsc: "HDFC0001234"}}
+  expect:
+    - {status: VERIFIED}
+    - {status: VERIFIED}
+
 - id: invoice-new-account
   category: Bank-detail fraud
   about: A known vendor's invoice asks for payment to a new account.
