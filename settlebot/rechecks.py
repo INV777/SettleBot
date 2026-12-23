@@ -279,6 +279,7 @@ def hold_invoice(decision: Decision, holds: list[dict[str, Any]]) -> Decision:
     else:
         decision.status = Status.CANNOT_VERIFY
         decision.missing = [f"{reasons} A person checks with the vendor through a contact on file, then clears "
-                            f"the hold (python main.py holds --clear {vid} --reason \"...\")."]
+                            f"the hold (on the console's first page, or python main.py holds --clear {vid} --reason "
+                            "\"...\")."]
         decision.explanation = "The vendor's status changed at its last re-check. Held for a person."
     return decision

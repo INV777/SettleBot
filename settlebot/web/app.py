@@ -104,6 +104,7 @@ class Decision(BaseModel):
 
 
 class ClearHolds(BaseModel):
+    vendor_id: str                           # in the body, as an ID may contain a slash
     holds: list[int] = Field(min_length=1)   # the holds the person was shown
     approver: str = Field(min_length=1, max_length=60)
     reason: str = Field(min_length=1, max_length=300)
@@ -543,15 +544,15 @@ def create_app(data_dir: str | Path | None = None, config_path: str | Path | Non
             v["holds"].append({k: h[k] for k in ("hold_id", "reason", "raised_at")})
         return {"vendors": list(by_vendor.values()), "can_clear": not demo}
 
-    @app.post("/api/holds/{vendor_id}/clear")
-    def clear_hold(vendor_id: str, body: ClearHolds):
+    @app.post("/api/holds/clear")
+    def clear_hold(body: ClearHolds):
         if demo:
             raise HTTPException(403, "Holds can't be cleared in the public demo, where every visitor shares them.")
         name = body.approver.strip()
         if not name:
             raise HTTPException(400, "Type your name. It is recorded with the decision.")
         try:
-            n = rechecks.clear_holds(store, vendor_id, name, body.reason, seen=set(body.holds))
+            n = rechecks.clear_holds(store, body.vendor_id, name, body.reason, seen=set(body.holds))
         except rechecks.RecheckError as e:
             raise HTTPException(400 if not body.reason.strip() else 409, str(e)) from e
         return {"cleared": n}

@@ -547,7 +547,7 @@ def test_vendor_holds_are_listed_and_cleared_as_on_the_command_line(client, tmp_
     shown = [h["hold_id"] for h in listed["V001"]["holds"]]
 
     def clear(**body):
-        return client.post("/api/holds/V001/clear", json={"holds": shown, "approver": "Asha", "reason": "Phoned them",
+        return client.post("/api/holds/clear", json={"vendor_id": "V001", "holds": shown, "approver": "Asha", "reason": "Phoned them",
                                                           **body})
     # A name and a reason, always; and only the holds the person was shown.
     assert [clear(approver=" ").status_code, clear(reason="  ").status_code, clear(reason="").status_code] == [400, 400, 422]
@@ -569,5 +569,5 @@ def test_the_public_demo_lists_holds_but_never_clears_them(tmp_path):
         _hold(store, "V001", "struck_off", "c1")
         assert c.get("/api/holds").json()["can_clear"] is False
         hold = rechecks.open_holds(store)[0]["hold_id"]
-        r = c.post("/api/holds/V001/clear", json={"holds": [hold], "approver": "Asha", "reason": "x"})
+        r = c.post("/api/holds/clear", json={"vendor_id": "V001", "holds": [hold], "approver": "Asha", "reason": "x"})
         assert r.status_code == 403 and len(rechecks.open_holds(store)) == 1
