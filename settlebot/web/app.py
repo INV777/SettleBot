@@ -27,7 +27,7 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from .. import approvals, billing
+from .. import approvals, billing, rechecks
 from ..config import env, load_config, load_dotenv
 from ..importer import analyse, read_tables
 from ..ledger import CALL_LABELS
@@ -103,6 +103,12 @@ class Decision(BaseModel):
     reason: str | None = Field(default=None, max_length=300)
 
 
+class ClearHolds(BaseModel):
+    holds: list[int] = Field(min_length=1)   # the holds the person was shown
+    approver: str = Field(min_length=1, max_length=60)
+    reason: str = Field(min_length=1, max_length=300)
+
+
 def _can_pay_live() -> bool:
     return (env("RAZORPAY_KEY_ID") or "").startswith("rzp_test_") and bool(env("RAZORPAY_KEY_SECRET"))
 
@@ -128,7 +134,8 @@ def create_app(data_dir: str | Path | None = None, config_path: str | Path | Non
             return getattr(s, name)
 
     store = cast(Store, _StorePerThread())  # it hands every attribute on to this thread's Store
-    known_vendors = {core_name(v["legal_name"]): vid for vid, v in load_vendor_master(cfg).items()}
+    vendor_names = {vid: v["legal_name"] for vid, v in load_vendor_master(cfg).items()}
+    known_vendors = {core_name(name): vid for vid, name in vendor_names.items()}
     recorded = ReplayClient(DEFAULT_CASSETTE)  # what the "Recorded responses" mode can answer, for upload previews
 
     def owner_dep(x_settlebot_owner: str | None = Header(default=None)) -> str | None:
@@ -524,6 +531,30 @@ def create_app(data_dir: str | Path | None = None, config_path: str | Path | Non
             workers.save_meta(meta)
         workers.start(meta, settle=True)
         return {"started": True, "provider": meta.get("pay_provider")}
+
+    # ---- vendor holds: what `main.py holds` lists and clears ------------------------
+    @app.get("/api/holds")
+    def list_holds():
+        by_vendor: dict[str, dict[str, Any]] = {}
+        for h in rechecks.open_holds(store):
+            v = by_vendor.setdefault(h["vendor_id"], {"vendor_id": h["vendor_id"], "do_not_pay": False, "holds": [],
+                                                      "name": vendor_names.get(h["vendor_id"])})
+            v["do_not_pay"] = v["do_not_pay"] or bool(h["do_not_pay"])
+            v["holds"].append({k: h[k] for k in ("hold_id", "reason", "raised_at")})
+        return {"vendors": list(by_vendor.values()), "can_clear": not demo}
+
+    @app.post("/api/holds/{vendor_id}/clear")
+    def clear_hold(vendor_id: str, body: ClearHolds):
+        if demo:
+            raise HTTPException(403, "Holds can't be cleared in the public demo, where every visitor shares them.")
+        name = body.approver.strip()
+        if not name:
+            raise HTTPException(400, "Type your name. It is recorded with the decision.")
+        try:
+            n = rechecks.clear_holds(store, vendor_id, name, body.reason, seen=set(body.holds))
+        except rechecks.RecheckError as e:
+            raise HTTPException(400 if not body.reason.strip() else 409, str(e)) from e
+        return {"cleared": n}
 
     @app.get("/api/runs/{run_id}/ledger")
     def ledger(run_id: str, owner: str | None = Depends(owner_dep)):

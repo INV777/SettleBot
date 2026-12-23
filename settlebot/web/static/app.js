@@ -197,9 +197,10 @@ async function showHome() {
       <div class="art" aria-hidden="true"><img src="/static/ledger.svg" alt="" width="560" height="380"></div>
     </section>
     <section class="import panel" id="import" aria-labelledby="import-title" hidden></section>
+    <section class="review panel" id="holds" aria-labelledby="holds-title" hidden></section>
     <section aria-labelledby="runs-title" class="history">
       <div class="section-head">
-        <h2 id="runs-title">Recent runs</h2>
+        <h2 id="runs-title" tabindex="-1">Recent runs</h2>
         <div class="filters">
           <label class="search">${icon("search")}<input type="search" id="search" aria-label="Search runs" placeholder="Search runs"></label>
           <select id="filter" aria-label="Filter by status">
@@ -256,7 +257,55 @@ async function showHome() {
     input.addEventListener("input", () => { state.limit = 6; renderHistory(); });
   }
   $("#more").addEventListener("click", () => { state.limit += 12; renderHistory(); });
+  state.lastHolds = "";
+  loadHolds();
   loadRuns();
+}
+
+/* ---- vendors a re-check has put on hold: the same list, and the same record of who cleared it, as `main.py holds` ---- */
+async function loadHolds() {
+  const box = $("#holds");
+  let data;
+  try { data = await api("/api/holds"); } catch { return; /* the list of runs says when the server can't be reached */ }
+  const json = JSON.stringify(data);
+  if (!box.isConnected || json === state.lastHolds || box.querySelector(".queue input:focus")) return;
+  const reasons = new Map([...box.querySelectorAll("[data-hold-reason]")].map((i) => [i.dataset.holdReason, i.value]));
+  state.lastHolds = json;
+  box.hidden = !data.vendors.length;
+  box.innerHTML = `
+    <div class="section-head"><h2 id="holds-title" tabindex="-1">Vendors on hold</h2>${data.can_clear ? '<div id="signer"></div>' : ""}</div>
+    <p class="hint">A re-check found a change. Their invoices are not paid until a person clears the hold.</p>
+    <ul class="queue">${data.vendors.map((v) => `<li>
+      <div><p><b>${esc(v.name || v.vendor_id)}</b> <span class="result ${v.do_not_pay ? "bad" : "warn"}">${v.do_not_pay ? "Do not pay" : "A person checks"}</span></p>
+        ${v.holds.map((h) => `<p class="small muted">${esc(h.reason)}</p>`).join("")}</div>
+      ${data.can_clear ? `<div class="actions">
+        <input aria-label="How you checked ${esc(v.name || v.vendor_id)}" placeholder="How did you check?" data-hold-reason="${esc(v.vendor_id)}" maxlength="300" value="${esc(reasons.get(v.vendor_id) || "")}">
+        <button data-clear="${esc(v.vendor_id)}" data-holds="${v.holds.map((h) => h.hold_id).join(",")}">Clear hold</button></div>` : ""}</li>`).join("")}</ul>`;
+  if ($("#signer")) { $("#signer").append(identity); identity.hidden = false; }
+}
+
+async function clearHold(btn) {
+  const name = approverName();
+  if (!name) return;
+  const vendor = btn.dataset.clear;
+  const reason = main.querySelector(`[data-hold-reason="${CSS.escape(vendor)}"]`);
+  if (!reason.value.trim()) {
+    reason.focus();
+    toast("Say how you checked with the vendor. It is recorded with your name.", true);
+    return;
+  }
+  btn.disabled = true;
+  try {
+    await api(`/api/holds/${encodeURIComponent(vendor)}/clear`, { method: "POST", body: JSON.stringify({
+      holds: btn.dataset.holds.split(",").map(Number), approver: name, reason: reason.value }) });
+    toast("Hold cleared. Approved invoices can be paid. Ones a run already held stay held in that run.");
+    ($("#runs-title") || main).focus();
+  } catch (x) {
+    toast(x.message, true);
+  } finally {
+    btn.disabled = false;
+    loadHolds();
+  }
 }
 
 /* ---- your own file: upload, show what was read, let the person correct it ---- */
@@ -604,6 +653,7 @@ async function loadRuns() {
     if (!state.runs.length) box.innerHTML = `<p class="empty">Couldn’t load recent runs. Retrying…</p>`;
     toast(x.message, true);
   }
+  loadHolds();
   state.timer = setTimeout(loadRuns, 3000);
 }
 
@@ -1147,6 +1197,8 @@ main.addEventListener("click", async (e) => {
   }
   const ev = e.target.closest("button[data-evidence]");
   if (ev) { showEvidence(ev); return; }
+  const clear = e.target.closest("button[data-clear]");
+  if (clear) { clearHold(clear); return; }
   const btn = e.target.closest("button[data-act]");
   if (!btn || state.busy) return;
   const runId = state.runId;
