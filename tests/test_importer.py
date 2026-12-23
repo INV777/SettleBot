@@ -276,3 +276,44 @@ def test_rows_past_the_limit_stop_the_run(monkeypatch):
     out = io.BytesIO()
     book.save(out)
     assert read_tables(out.getvalue(), "x.xlsx")[0].cut
+
+
+CARD = "Date,Transaction Details,Amount\n03/10/2026,SWIGGY,1240\n07/10/2026,AWS EMEA,18500\n09/10/2026,CAFE,4000\n15/10/2026,"
+CARD += "PAYMENT RECEIVED THANK YOU,-23740\n"
+
+
+def test_a_card_statement_asks_what_a_minus_means():
+    """Purchases are written without a minus there, so they were left out as incoming and the bill payment was checked."""
+    r = bills(CARD)
+    assert not r.lines and "Choose what it means" in r.problems[0] and r.amount_mode == "signs_ask"
+    r = analyse(read_tables(CARD.encode(), "b.csv"), "b.csv", {"amount_mode": "signed_card"}, None)
+    assert [ln["description"] for ln in r.lines] == ["SWIGGY", "AWS EMEA", "CAFE"] and r.money_in == 1 and not r.problems
+    r = analyse(read_tables(CARD.encode(), "b.csv"), "b.csv", {"amount_mode": "signed"}, None)
+    assert [ln["amount_inr"] for ln in r.lines] == [23740.0] and r.money_in == 3      # a person's own choice stands
+    # A bank account says so with its balance, or by having at least as many payments as deposits.
+    bank = "Date,Narration,Amount,Balance\n03/10/2026,SALARY,50000,60000\n04/10/2026,REFUND,10,60010\n05/10/2026,AWS,-500,59510\n"
+    assert [ln["description"] for ln in bills(bank).lines] == ["AWS"]
+    assert [ln["description"] for ln in bills("Date,Narration,Amount\n03/10/2026,SALARY,9\n05/10/2026,AWS,-5\n").lines] == ["AWS"]
+
+
+def test_a_column_of_payment_methods_is_not_a_dr_cr_marker():
+    """CARD and CHEQUE start with C, so those payments were left out as money coming in."""
+    r = bills("Date,Description,Transaction Type,Amount\n03/10/2026,SWIGGY,UPI,-1240\n04/10/2026,AWS,CARD,-18500\n"
+              "05/10/2026,RENT,CHEQUE,-4000\n06/10/2026,CAFE,DEBIT CARD,-900\n07/10/2026,SALARY,NEFT,9000\n")
+    assert [ln["amount_inr"] for ln in r.lines] == [1240.0, 18500.0, 4000.0, 900.0] and r.money_in == 1
+    r = bills("Date,Description,Type,Amount\n03/10/2026,SWIGGY,Debit - UPI,1240\n04/10/2026,SALARY,Credit,9\n"
+              "05/10/2026,RENT,Withdrawal,4000\n06/10/2026,CASH,DEP,5\n")
+    assert [ln["amount_inr"] for ln in r.lines] == [1240.0, 4000.0] and r.money_in == 2
+
+
+@pytest.mark.parametrize("heading", ["Withdrawal (Dr)/Deposit (Cr)", "Amount"])
+@pytest.mark.parametrize("dr, cr", [("(Dr)", "(Cr)"), ("Dr", "Cr"), (" DR.", " CR."), (" (Dr)", " (Cr)")])
+def test_a_marker_joined_to_the_amount_is_read(heading, dr, cr):
+    r = bills(f"Date,Narration,{heading}\n03/10/2026,SWIGGY,\"1,240.00{dr}\"\n04/10/2026,SALARY,\"9,000.00{cr}\"\n")
+    assert [ln["amount_inr"] for ln in r.lines] == [1240.0] and r.money_in == 1 and not r.problems
+
+
+def test_a_vendor_called_total_keeps_its_bills():
+    r = bills(HEAD + "Amount\nTE-1,13/10/2026,Total Environment Pvt Ltd,5000\nB-2,13/10/2026,VRL,7\n,,Total,5007\n"
+              "Total VRL,13/10/2026,VRL,7\n")
+    assert paid(r) == [("TE-1", 5000.0), ("B-2", 7.0)] and len(r.skipped) == 2
