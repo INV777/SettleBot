@@ -294,7 +294,11 @@ class Runner:
         if self.account_names and item.kind == "invoice" and d.status == Status.VERIFIED:
             d, effects = self._account_holder(key, d, attempt)
         if item.kind == "invoice" and d.status == Status.VERIFIED:  # last, so it never replaces a stronger hold
-            twin = self._same_invoice(item) or self._same_invoice_by_account(item)
+            if not invoice_number_forms(item):
+                d = Decision(status=Status.CANNOT_VERIFY, payee=d.payee, citations=d.citations, extra=d.extra,
+                             missing=["The invoice has no invoice number, so there is no telling whether it was paid before."],
+                             explanation="No invoice number. Held for a person.")
+            twin = None if d.status != Status.VERIFIED else self._same_invoice(item) or self._same_invoice_by_account(item)
             if twin:
                 d = same_invoice_hold(d, twin, item)
         effects.append(("UPDATE items SET status=?, decision_json=?, updated_at=datetime('now') WHERE run_id=? "

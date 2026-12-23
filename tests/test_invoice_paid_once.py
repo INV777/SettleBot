@@ -87,12 +87,15 @@ BANK = {"account_number": "99887766554433", "ifsc": "HDFC0001234"}
     ({"vendor_id": "V901", "bank_account": BANK}, {}, False),                       # another supplier's INV-101
     ({"gstin": GSTIN}, {"vendor_id": None}, True),                                  # one copy shows its GSTIN, one doesn't
     ({"gstin": GSTIN}, {"gstin": OTHER_STATE}, False),                              # two registrations number apart
-    ({"invoice_no": "1/12"}, {"invoice_no": "11/2"}, False),                        # joined, both are 112
     ({"invoice_no": "VRL-\u096a\u096b"}, {"invoice_no": "VRL-\u096a\u096c"}, False),   # 45 and 46 in Devanagari digits
     ({"invoice_no": "VRL-\u096a\u096b"}, {"invoice_no": "VRL-45"}, True),
     ({"invoice_no": 101}, {"invoice_no": 101.0}, True),
     ({"date": "2026-03-31"}, {"date": "2026-04-02"}, True),                         # sent again after the year ended
     ({"date": "2026-03-31"}, {"date": "2026-04-02", "amount_inr": 9000}, False),
+    ({"date": "2026-03-31", "amount_inr": "48000"}, {"date": "2026-04-02", "amount_inr": 48000}, True),
+    ({"date": "05/10/2024"}, {"date": "05/10/2026"}, False),                        # two years, written the Indian way
+    ({"invoice_no": "TF/26-27/101"}, {"invoice_no": "TF/2627/101"}, True),          # split differently, same amount
+    ({"invoice_no": "1/12"}, {"invoice_no": "11/2", "amount_inr": 9000}, False),
     ({"invoice_no": ""}, {"invoice_no": ""}, False)])
 def test_which_invoices_are_one(a, b, same):
     from settlebot.same_invoice import _invoice, _same_invoice
@@ -167,6 +170,38 @@ def test_one_invoice_number_typed_two_ways_is_held(env, first, second):
     assert orders(provider) == 1
 
 
+@pytest.mark.parametrize("first, second", [("VRL-\u096d\u096d\u096e\u096e\u096f", "VRL-77889"),
+                                           ("TF/26-27/88231", "TF/2627/88231"), ("2026-27/9", "202627/9")])
+def test_other_spellings_across_two_files_both_ways_round(env, first, second):
+    from settlebot.payments import paid_in_other_runs
+    cfg, store, provider, run = env
+    for n, (a, b) in enumerate([(first, second), (second, first)]):
+        year = {"date": f"20{30 + 3 * n}-10-03"}
+        settle_run(run(f"a{n}", [invoice(invoice_no=a, **year)]), provider)
+        counts = settle_run(run(f"b{n}", [invoice(invoice_no=b, **year)]), provider)
+        assert counts["paid_elsewhere"] == 1 and orders(provider) == n + 1
+        assert [p["run_id"] for p in paid_in_other_runs(store, f"b{n}").values()] == [f"a{n}"]
+
+
+@pytest.mark.parametrize("bank", ["50100123450001", ["x"], 5, None])
+def test_an_odd_bank_account_on_another_line_does_not_stop_the_run(env, bank):
+    cfg, store, provider, run = env
+    run("a", [invoice(vendor_id="V777", bank_account=bank), invoice(), invoice(invoice_no="N-2", bank_account=bank)])
+    assert [ln["status"] for ln in build_report(store, "a")["lines"]][1:] == ["VERIFIED", "HELD_FRAUD"]
+
+
+def test_a_missing_number_never_hides_a_stronger_reason(env, monkeypatch):
+    from settlebot import runner
+    cfg, store, provider, run = env
+
+    class Bank:
+        def holder(self, *args, **kwargs):
+            raise AssertionError("asked")
+    monkeypatch.setattr(runner, "build_account_names", lambda *args: Bank())
+    with pytest.raises(AssertionError, match="asked"):   # the bank is asked whose account it is before the number counts
+        run("a", [invoice(invoice_no="", kind="invoice")])
+
+
 @pytest.mark.parametrize("number", [None, "", " - "])
 def test_an_invoice_without_a_number_is_held(env, number):
     cfg, store, provider, run = env
@@ -187,3 +222,26 @@ def test_one_vendor_set_up_twice_without_a_gstin(env, tmp_path):
     assert "Same bank account, invoice number and amount as line 1" in lines[1]["explanation"]
     settle_run(runner, provider)
     assert orders(provider) == 2
+
+
+def test_the_kept_list_of_payments_is_never_out_of_date(env, tmp_path):
+    """It is read once per page, so a payment by this connection or another one must be seen at once."""
+    from settlebot.payments import paid_in_another_run
+    cfg, store, provider, run = env
+    first, second = run("a", [invoice()]), run("b", [invoice(), invoice(invoice_no="B-2")])
+    key = store.items("b")[0]["item_key"]
+
+    def seen(by):
+        row = paid_in_another_run(by, "b", key)
+        return row["status"] if row else None
+    page = Store(tmp_path / "s.db")                       # the console's own connection
+    assert seen(page) is None and seen(store) is None
+    settle_run(first, provider)
+    assert seen(page) == seen(store) == "CREATED"
+    with page.tx() as c:
+        c.execute("UPDATE payments SET status='IN_FLIGHT' WHERE run_id='a'")
+        assert seen(page) == "IN_FLIGHT"       # inside the transaction too
+    assert seen(store) == "IN_FLIGHT"
+    page.delete_run("a")
+    assert seen(store) is None
+    assert second.run_id == "b"

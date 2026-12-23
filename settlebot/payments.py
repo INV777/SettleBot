@@ -128,7 +128,7 @@ def paid_in_another_run(store: Store, run_id: str, item_key: str) -> dict | None
     is matched that way: one held for a reason of its own keeps saying so."""
     if store.one("SELECT 1 FROM payments WHERE run_id=? AND item_key=?", (run_id, item_key)):
         return None
-    return other_run_payment(store.conn.execute, run_id, item_key)
+    return other_run_payment(store, run_id, item_key)
 
 
 def paid_in_other_runs(store: Store, run_id: str) -> dict[str, dict]:
@@ -173,7 +173,7 @@ def settle(store: Store, ledger: Ledger, provider: Provider, cfg: dict[str, Any]
             # Checked again inside the write transaction that records this payment as started: another run's worker
             # may have started paying the same line since the check above, under any receipt prefix. The write lock
             # (BEGIN IMMEDIATE) leaves no gap between this check and the insert, so only one run ever sends it.
-            taken = other_run_payment(c.execute, run_id, item_key)
+            taken = other_run_payment(store, run_id, item_key)
             if taken is None:
                 c.execute("INSERT OR IGNORE INTO payments (run_id, item_key, receipt, status, provider, amount_paise,"
                           " created_at, updated_at) VALUES (?,?,?,?,?,?,?,?)",

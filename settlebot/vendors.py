@@ -27,7 +27,7 @@ def load_vendor_master(cfg: dict[str, Any]) -> dict[str, dict[str, Any]]:
 
 
 def _acct(a: dict[str, Any] | None) -> tuple[str, str]:
-    a = a or {}
+    a = a if isinstance(a, dict) else {}
     return re.sub(r"\D", "", str(a.get("account_number", ""))), str(a.get("ifsc", "")).upper().strip()
 
 
@@ -303,11 +303,6 @@ def check_invoice(item: LineItem, decision: Decision, master: dict[str, dict[str
         decision.status = Status.CANNOT_VERIFY
         decision.missing = ids.problems
         decision.explanation = "A GSTIN or PAN on this invoice or in the vendor master is not valid. Held for a person."
-        return decision
-    if not re.search(r"[^\W_]", str(item.invoice_no or "")):  # no letter or digit
-        decision.status = Status.CANNOT_VERIFY
-        decision.missing = ["The invoice has no invoice number, so there is no telling whether it was paid before."]
-        decision.explanation = "No invoice number. Held for a person."
         return decision
     decision.extra["vendor_id"] = vendor["vendor_id"]
     if found:
