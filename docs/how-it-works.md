@@ -20,7 +20,7 @@ flowchart TD
     CLI --> RUN["Runner<br/>one line at a time, fixed steps"]
 
     subgraph STEPS["Steps per line (each checkpointed in state.db; restart skips finished steps)"]
-        N["1 normalize<br/>strip RAZ* / PAYTM* / city codes"] --> D["2 dedupe<br/>date+descriptor+amount, or vendor+invoice no+amount"]
+        N["1 normalize<br/>strip RAZ* / PAYTM* / city codes"] --> D["2 dedupe<br/>date+descriptor+amount, or vendor+invoice no<br/>(and GSTIN+invoice no, held at step 5)"]
         D --> R["3 resolve payee"]
         R --> DC["4 decide<br/>quote must be in stored response,<br/>name must match descriptor,<br/>one legal name only"]
         DC --> BC["5 bank_check (invoices)<br/>vendor master + bank details"]
@@ -76,7 +76,7 @@ flowchart TD
 Six steps, each checkpointed:
 
 1. **Normalize** the descriptor: `RAZ*SWIGGY BLR` becomes merchant `SWIGGY` (processor Razorpay, city BLR).
-2. **Dedupe** against earlier lines.
+2. **Dedupe** against earlier lines: bank lines on date, descriptor and amount; invoices on vendor and invoice number (a new amount is a revised invoice, held too). An invoice whose GSTIN and number match an earlier one's under another vendor record, or under none, is the same invoice (a supplier uses a number once per GSTIN in a financial year): it is still checked, and step 5 holds it as a duplicate if it would otherwise be payable, so a fraud hold it earns on its own is kept. The GSTIN is the invoice's own, else the one on file for its vendor.
 3. **Resolve** the payee. Crustdata identify runs first, then live web search, with results cached per run.
 4. **Decide.** A candidate legal name is kept only if:
    - its passage is verbatim in the stored response;
@@ -123,9 +123,9 @@ A run is metered after verification, after settling (even if settling stops half
 
 ## Evaluation suite
 
-[`evals/cases.yaml`](../evals/cases.yaml) holds 59 hard cases (104 lines), each with the answer a careful AP clerk would give: processor prefixes, double charges and monthly repeats, zero-padded and re-sent invoices, new bank accounts, a bank account held by someone other than the vendor (a person's account, a vendor master edited to one, a lookalike name, another legal form, a name cut short, a closed or unknown account), mistyped GSTINs and GSTINs of another company, invoices matched to a vendor by GSTIN alone, lookalike names (swapped letters, `1` for `i`, Cyrillic letters, another legal form), lookalike sender domains, unknown vendors, limits, the problem statement on real recorded Crustdata responses, and eight messy files to read (an old Excel statement with totals, a semicolon CSV in Windows encoding, a two-sheet workbook, an HTML page saved as `.xls`, a UTF-16 text export, a file with no column names, dates that could go either way, and a list of bills with a missing vendor ID). `python scripts/eval.py` runs them through the real pipeline in about 2 s and scores **+1** for correct, **0** for an honest "cannot verify", and **−2** for anything else. An answer is **unsafe** when SettleBot says VERIFIED and the right answer was anything else. CI fails on any wrong or unsafe answer.
+[`evals/cases.yaml`](../evals/cases.yaml) holds 62 hard cases (110 lines), each with the answer a careful AP clerk would give: processor prefixes, double charges and monthly repeats, zero-padded and re-sent invoices, the same invoice under a second vendor record or with no vendor ID (and two state registrations of one company that may use the same number), new bank accounts, a bank account held by someone other than the vendor (a person's account, a vendor master edited to one, a lookalike name, another legal form, a name cut short, a closed or unknown account), mistyped GSTINs and GSTINs of another company, invoices matched to a vendor by GSTIN alone, lookalike names (swapped letters, `1` for `i`, Cyrillic letters, another legal form), lookalike sender domains, unknown vendors, limits, the problem statement on real recorded Crustdata responses, and eight messy files to read (an old Excel statement with totals, a semicolon CSV in Windows encoding, a two-sheet workbook, an HTML page saved as `.xls`, a UTF-16 text export, a file with no column names, dates that could go either way, and a list of bills with a missing vendor ID). `python scripts/eval.py` runs them through the real pipeline in about 2 s and scores **+1** for correct, **0** for an honest "cannot verify", and **−2** for anything else. An answer is **unsafe** when SettleBot says VERIFIED and the right answer was anything else. CI fails on any wrong or unsafe answer.
 
-Current score: **103 of 104**, with no wrong or unsafe answers ([full results](../evals/RESULTS.md)). The one miss is a documented limit: a city that `descriptor.city_tokens` doesn't list stays in the merchant name, so the line is held rather than guessed.
+Current score: **109 of 110**, with no wrong or unsafe answers ([full results](../evals/RESULTS.md)). The one miss is a documented limit: a city that `descriptor.city_tokens` doesn't list stays in the merchant name, so the line is held rather than guessed.
 
 The suite earned its place on its first run: it found a re-sent invoice with a changed amount that was VERIFIED and payable (now held), and a missing "same vendor under a new ID" note (now given).
 
@@ -133,7 +133,7 @@ The suite earned its place on its first run: it found a re-sent invoice with a c
 
 | Requirement | How it is checked | Result |
 | --- | --- | --- |
-| Every `VERIFIED` fact is sourced: its quote appears verbatim in a response stored during the run | `grounding.py` on every fact; tests replay real Crustdata responses | 274 tests and the 59-case evaluation suite pass offline; CI runs both on Linux and Windows for every push |
+| Every `VERIFIED` fact is sourced: its quote appears verbatim in a response stored during the run | `grounding.py` on every fact; tests replay real Crustdata responses | 281 tests and the 62-case evaluation suite pass offline; CI runs both on Linux and Windows for every push |
 | Duplicates are never posted or paid; changed bank details are blocked; an unidentifiable payee gives `CANNOT_VERIFY`, not a guess | Fixture batches in `tests/` (`PAYTM*SHARMA TRD` must end as cannot verify) | Pass |
 | Restarts are exactly-once | `scripts/kill_test.py --rounds 20` (kills during verification) and `--pay --rounds 20` (kills during payment) | 20/20 rounds in each. In the payment test, 8 kills landed after the order reached Razorpay but before it was recorded; each restart adopted the order. Both tests also check that exactly the finished lines are charged, once each |
 | Limits hold: cost under `limits.max_cost_inr`, active time under `limits.max_time_seconds` | Guard checks before every paid call | Remaining lines fail closed to `CANNOT_VERIFY` |

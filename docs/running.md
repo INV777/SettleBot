@@ -73,7 +73,7 @@ Under "What this run cost", the list of every call the run made names each step 
 | Status | Meaning | Posted? | Paid? |
 | --- | --- | --- | --- |
 | `VERIFIED` | Legal payee and account backed by a cited source | Yes, once | Invoices, after approval |
-| `HELD_DUPLICATE` | Same date, descriptor and amount as an earlier line (invoices: same vendor, invoice number and amount) | Only if a person releases it | No |
+| `HELD_DUPLICATE` | Same date, descriptor and amount as an earlier line (invoices: same vendor and invoice number, or the same GSTIN and invoice number as an earlier invoice under another vendor record or none, if checking it found nothing else wrong) | Only if a person releases it | No |
 | `HELD_FRAUD` | Invoice bank details differ from the vendor master, the invoice imitates a known vendor, its GSTIN carries another company's PAN, or a re-check found the vendor struck off or being wound up | No | Never from this batch |
 | `CANNOT_VERIFY` | No source settles the payee, sources disagree, a GSTIN or PAN is malformed, a re-check found the vendor changed in another way, or a limit was reached; names what is missing | No | No |
 
