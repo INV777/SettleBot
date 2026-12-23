@@ -8,6 +8,7 @@ payment processor, or a lookalike never qualifies, so the hard cases end in cann
 from __future__ import annotations
 
 import re
+import unicodedata
 
 SUFFIX = (r"(?:Private\s+Limited|Pvt\.?\s+Ltd\.?|Limited|Ltd\.?|LLP|S\.?A\.?R\.?L\.?|LLC|Inc\.?|GmbH|"
           r"B\.V\.|S\.A\.|PLC|Plc|Corporation|Corp\.?|Pte\.?\s+Ltd\.?|Pty\.?\s+Ltd\.?|Sdn\.?\s+Bhd\.?|"
@@ -20,6 +21,14 @@ _TOKEN = re.compile(r"[A-Za-z0-9]+")
 
 def tokens(text: str) -> list[str]:
     return [t.upper() for t in _TOKEN.findall(text)]
+
+
+def words(text: str) -> list[str]:
+    """Like tokens, but a letter outside A-Z is part of its word. Used to tie a name to the descriptor, where tokens
+    would read "Café" as "CAF" and match the wrong word. canonical and the lookalike check stay on tokens."""
+    kept = "".join(ch if ch.isalnum() or unicodedata.category(ch).startswith("M") else " "
+                   for ch in unicodedata.normalize("NFC", text))
+    return kept.upper().split()
 
 
 def _trim(name: str) -> str:
@@ -38,7 +47,7 @@ def defined_term_names(text: str, merchant: str) -> list[str]:
 
 def token_names(text: str, merchant: str) -> list[str]:
     """Names that start with the merchant's first word and contain all of its words."""
-    mt = tokens(merchant)
+    mt = words(merchant)
     if not mt:
         return []
     first = re.escape(mt[0])
@@ -46,7 +55,7 @@ def token_names(text: str, merchant: str) -> list[str]:
     out = []
     for x in pat.finditer(text):
         name = _trim(x.group(1))
-        nt = set(tokens(name))
+        nt = set(words(name))
         if all(t in nt for t in mt):
             out.append(name)
     return out
@@ -61,8 +70,8 @@ def corroborates(merchant: str, legal_name: str, passage: str) -> bool:
         return False
     if any(norm(n) == norm(legal_name) for n in defined_term_names(passage, merchant)):
         return True
-    nt = set(tokens(legal_name))
-    return all(t in nt for t in tokens(merchant))
+    nt = set(words(legal_name))
+    return all(t in nt for t in words(merchant))
 
 
 def canonical(name: str) -> str:

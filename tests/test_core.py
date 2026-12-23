@@ -43,6 +43,36 @@ def test_normalize_strips_processor_and_city(cfg):
     assert (n["merchant"], n["processor"]) == ("SHARMA TRD", "Paytm")
 
 
+@pytest.mark.parametrize("descriptor, merchant", [
+    ("POS CAFÉ COFFEE DAY PUNE", "CAFÉ COFFEE DAY"),            # was looked up as "CAF COFFEE DAY"
+    ("POS Cafe\u0301 Coffee Day PUNE", "CAFÉ COFFEE DAY"),      # the accent as a character of its own
+    ("UPI/स्विगी", "स्विगी"),                                       # was looked up as nothing at all
+    ("NEFT_A/B*C & CO.", "NEFT A B C & CO."), ("RAZ*SWIGGY BLR", "SWIGGY"),
+])
+def test_letters_outside_a_to_z_stay_in_the_merchant_name(cfg, descriptor, merchant):
+    assert normalize_descriptor(descriptor, cfg)["merchant"] == merchant
+
+
+def test_an_accented_name_matches_itself_and_never_the_plain_one(cfg):
+    from settlebot.entities import corroborates, token_names
+    cafe = "Run by Café Coffee Day Limited."
+    assert corroborates("CAFÉ COFFEE DAY", "Café Coffee Day Limited", cafe)
+    assert token_names(cafe, "CAFÉ COFFEE DAY") == ["Café Coffee Day Limited"]
+    # One changed letter is how a payee is imitated, so an accent, or a Cyrillic letter, is a different name.
+    for descriptor in ("SWÍGGY BLR", "SWIGG\u0423 BLR", "SW\u0406GGY BLR"):
+        merchant = normalize_descriptor(descriptor, cfg)["merchant"]
+        assert not corroborates(merchant, "Swiggy Limited", "Name of the Listed Entity Swiggy Limited")
+        assert token_names("Swiggy Limited", merchant) == []
+    assert not corroborates("CAF", "Café Limited", "Café Limited")   # "Café" used to be read as the word "CAF"
+
+
+def test_an_accented_lookalike_of_a_known_payee_is_not_verified_as_it(tmp_path, cfg):
+    batch = tmp_path / "in.json"
+    batch.write_text(json.dumps([{"date": "2026-10-03", "description": "RAZ*SWÍGGY BLR", "amount_inr": 1240}]), "utf-8")
+    [line] = build_report(run_fake(tmp_path, cfg, input_path=batch), "t1")["lines"]
+    assert line["status"] == "CANNOT_VERIFY" and line["payee"] is None
+
+
 def test_problem_statement_example(tmp_path, cfg):
     store = run_fake(tmp_path, cfg)
     lines = {r["line"]: r for r in build_report(store, "t1")["lines"]}
