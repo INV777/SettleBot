@@ -47,5 +47,8 @@ def test_a_subdomain_does_not_hide_a_lookalike_domain():
     for fine in ("vrllogistics.com", "mail.vrllogistics.com", "a.b.vrllogistics.com", "mail.tciexpress.in",
                  "accounts.example.co.in"):
         assert compare_domains(known, fine) is None, fine
-    assert compare_domains("cam.in", "billing.example.com.au") is None      # .com.au is an ending, not a name
+    for short, sender in (("nec.com", "billing.biglobe.ne.jp"), ("ltd.in", "acme.ltd.uk"), ("hp.com", "billing.ap.ariba.com"),
+                          ("aws.amazon.com", "mail.ads.google.com"), ("cam.in", "billing.example.com.au")):
+        assert compare_domains(short, sender) is None, sender              # short parts match by chance
+    assert compare_domains(known, "mail.vrllogistics.com.evil.in") is not None
     assert compare_domains("", "mail.example.com") is None

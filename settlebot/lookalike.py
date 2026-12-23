@@ -64,21 +64,20 @@ def _dl_edit(a: str, b: str) -> tuple[int, str]:
     return dist, kind
 
 
-# Second-level labels that belong to an ending (.co.in, .com.au), never someone's name.
-_ENDING_LABELS = {"co", "com", "net", "org", "gov", "ac", "edu", "gen", "firm", "ind", "nic"}
-
-
 def compare_domains(known: str, candidate: str) -> str | None:
     """Return why `candidate` imitates `known`, or None if it is the same or unrelated. A subdomain in front doesn't hide
-    an imitation: mail.vrll0gistics.com is compared as vrll0gistics.com too."""
+    an imitation: mail.vrll0gistics.com is compared as vrll0gistics.com too. Only names of 5 letters or more are compared
+    that way, since shorter parts are mostly endings and server names (.ne.jp, .co.in, ap., ads.) that a short vendor
+    name would match by chance."""
     why = _compare_domains(known, candidate)
-    labels = candidate.lower().strip().rstrip(".").split(".")
-    if why is None and not ("." + ".".join(labels)).endswith("." + known.lower().strip().rstrip(".")):
-        for i in range(1, len(labels) - 1):
-            why = None if labels[i] in _ENDING_LABELS else _compare_domains(known, ".".join(labels[i:]))
-            if why:
-                return why
-    return why
+    known, labels = known.lower().strip().rstrip("."), candidate.lower().strip().rstrip(".").split(".")
+    if why or len(known.partition(".")[0]) < 5 or ".".join(labels).endswith("." + known):
+        return why
+    for i in range(max(1, len(labels) - 5), len(labels) - 1):
+        why = _compare_domains(known, ".".join(labels[i:])) if len(labels[i]) >= 5 else None
+        if why:
+            return why
+    return None
 
 
 def _compare_domains(known: str, candidate: str) -> str | None:
