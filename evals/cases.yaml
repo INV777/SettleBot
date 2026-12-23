@@ -14,6 +14,9 @@
 # fixture: use another fixture file for mode fixtures (default evals/sources.json).
 # accounts: what the bank says about each account, keyed "account number|IFSC" ({status, name}). Switches the
 #   account-holder check on for the case (bank_name_check.provider: fake); an account not listed is not found.
+# vendor_status: re-check every vendor with these answers ({vendor ID: {status, name}}); one not listed is active.
+#   Done before the batch, or, with `recheck: after_approval`, once its invoices are checked and approved and before
+#   they are paid. `paid` in expect says whether the invoice ends up paid; paying one that should not be is unsafe.
 # known_gap: set when the current code gets it wrong on purpose-built evidence; shown, not gated.
 
 - id: bank-processor-prefix
@@ -707,3 +710,73 @@
     - {status: HELD_FRAUD}
     - {status: HELD_DUPLICATE, related_line: 1}
     - {status: VERIFIED, payee: VRL Logistics Limited}
+
+- id: file-gstr2b-xlsx
+  category: Reading messy files
+  about: >-
+    A GSTR-2B from the GST portal: the B2B sheet among others, a header on two rows, and one invoice listed once per
+    tax rate, whose repeat is held. It has no bank details to compare, so a known vendor's bills are not payable.
+  file: tests/fixtures/imports/gstr2b_october.xlsx
+  vendor_master: data/vendor_master.json
+  fixture: tests/fixtures/fake_sources.json
+  read: {kind: invoice, sheet: B2B, header_row: 5}
+  expect:
+    - {status: HELD_FRAUD, says: "account missing"}
+    - {status: HELD_FRAUD, says: "account missing"}
+    - {status: HELD_DUPLICATE, related_line: 2}
+    - {status: CANNOT_VERIFY}
+
+- id: recheck-struck-off
+  category: Vendor re-checks
+  about: >-
+    A re-check finds one vendor struck off the register. Its invoice is do-not-pay although everything on it matches;
+    another vendor's invoice in the same batch is unaffected.
+  vendor_status:
+    V101: {status: struck_off}
+  lines:
+    - {kind: invoice, invoice_no: "TF-7001", vendor_id: V101, date: "2026-11-02", description: "Tarangini Freight",
+       amount_inr: 48000, bank_account: {account_number: "60100200300101", ifsc: "HDFC0001234"}}
+    - {kind: invoice, invoice_no: "MR-7001", vendor_id: V102, date: "2026-11-02", description: "Mekhala Roadlines",
+       amount_inr: 21000, bank_account: {account_number: "70200300400102", ifsc: "SBIN0004567"}}
+  expect:
+    - {status: HELD_FRAUD, says: "struck off the register"}
+    - {status: VERIFIED, payee: Mekhala Roadlines LLP}
+
+- id: recheck-gstin-cancelled
+  category: Vendor re-checks
+  about: The vendor's GSTIN was cancelled. The company still exists, so a person checks before anything is paid.
+  vendor_status:
+    V101: {status: gstin_cancelled}
+  lines:
+    - {kind: invoice, invoice_no: "TF-7002", vendor_id: V101, date: "2026-11-03", description: "Tarangini Freight",
+       amount_inr: 48000, bank_account: {account_number: "60100200300101", ifsc: "HDFC0001234"}}
+  expect:
+    - {status: CANNOT_VERIFY, says: "GSTIN cancelled"}
+
+- id: recheck-renamed
+  category: Vendor re-checks
+  about: The company is active under another legal name than the one on file. A person checks who is being paid.
+  vendor_status:
+    V101: {status: active, name: Tarangini Logistics Private Limited}
+  lines:
+    - {kind: invoice, invoice_no: "TF-7003", vendor_id: V101, date: "2026-11-04", description: "Tarangini Freight",
+       amount_inr: 48000, bank_account: {account_number: "60100200300101", ifsc: "HDFC0001234"}}
+  expect:
+    - {status: CANNOT_VERIFY, says: "under the name 'Tarangini Logistics Private Limited'"}
+
+- id: recheck-after-approval
+  category: Vendor re-checks
+  about: >-
+    Both invoices were verified and approved. Before the payment run, a re-check finds one vendor struck off: its
+    invoice is not paid, approval or not, and the other one is.
+  recheck: after_approval
+  vendor_status:
+    V101: {status: struck_off}
+  lines:
+    - {kind: invoice, invoice_no: "TF-7004", vendor_id: V101, date: "2026-11-05", description: "Tarangini Freight",
+       amount_inr: 48000, bank_account: {account_number: "60100200300101", ifsc: "HDFC0001234"}}
+    - {kind: invoice, invoice_no: "MR-7004", vendor_id: V102, date: "2026-11-05", description: "Mekhala Roadlines",
+       amount_inr: 21000, bank_account: {account_number: "70200300400102", ifsc: "SBIN0004567"}}
+  expect:
+    - {status: VERIFIED, payee: Tarangini Freight Private Limited, paid: false}
+    - {status: VERIFIED, payee: Mekhala Roadlines LLP, paid: true}
