@@ -497,6 +497,10 @@ def test_bad_requests_are_explained(client):
     r = client.post("/api/runs", json={"lines": [{"amount_inr": "lots"}], "mode": "replay"})
     assert r.status_code == 400 and "could not be read" in r.json()["detail"]
     assert client.get("/api/runs/does-not-exist").status_code == 404
+    run = start(client, sample="invoices", mode="fixtures")
+    wait_idle(client, run)
+    blank = client.post(f"/api/runs/{run}/decisions", json={"line": 1, "action": "PAY", "approve": True, "approver": "  "})
+    assert blank.status_code == 400 and "Type your name" in blank.json()["detail"]
 
 
 def test_demo_mode_never_allows_live(tmp_path, monkeypatch):

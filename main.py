@@ -108,6 +108,8 @@ def main(argv: list[str] | None = None) -> int:
     _common(hl)
 
     args = ap.parse_args(argv)
+    if getattr(args, "approver", None) and not approvals.person(args.approver):
+        ap.error("--approver needs a name: it is recorded with the decision")
     load_dotenv()
     if args.cmd == "console":
         return _console(args)

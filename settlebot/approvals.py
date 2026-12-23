@@ -23,8 +23,15 @@ def required_approvers(cfg: dict[str, Any], action: str, amount_inr: float) -> i
 
 
 def person(name: str) -> str:
-    """One spelling per approver, for counting people: "Asha", "asha" and "Asha " are one. The name is stored as typed."""
-    return " ".join(unicodedata.normalize("NFKC", name).casefold().split())
+    """One spelling per approver, for counting people: "Asha", "asha" and "Asha " are one, and so is a name pasted with an
+    invisible character in it. The name is stored as typed. Empty for a name with nothing to see in it."""
+    seen = "".join(ch for ch in unicodedata.normalize("NFKC", name) if unicodedata.category(ch) != "Cf")
+    return " ".join(seen.casefold().split())
+
+
+def approved_by(rows: list[dict]) -> set[str]:
+    """The different people who approved. A blank name is nobody."""
+    return {person(r["approver"]) for r in rows if r["decision"] == "APPROVE"} - {""}
 
 
 def has_decided(rows: list[dict], approver: str) -> bool:
@@ -34,6 +41,8 @@ def has_decided(rows: list[dict], approver: str) -> bool:
 
 def record(store: Store, run_id: str, item_key: str, action: str, approver: str, approve: bool,
            reason: str | None = None) -> None:
+    if not person(approver):
+        raise ValueError("a decision needs the name of the person who made it")
     with store.tx() as c:
         c.execute("INSERT OR IGNORE INTO approvals (run_id, item_key, action, approver, decision, reason, decided_at)"
                   " VALUES (?,?,?,?,?,?,?)",
@@ -48,8 +57,7 @@ def state(store: Store, cfg: dict[str, Any], run_id: str, item_key: str, action:
     if any(r["decision"] == "REJECT" for r in rows):
         return "REJECTED", rows
     need = required_approvers(cfg, action, amount_inr)
-    distinct = {person(r["approver"]) for r in rows if r["decision"] == "APPROVE"}
-    return ("APPROVED" if len(distinct) >= need else "PENDING"), rows
+    return ("APPROVED" if len(approved_by(rows)) >= need else "PENDING"), rows
 
 
 def release_target(store: Store, run_id: str, item: Any) -> dict[str, Any] | None:
@@ -79,8 +87,9 @@ def pending_actions(store: Store, cfg: dict[str, Any], run_id: str) -> list[dict
         if it["kind"] == "invoice" and paid_in_another_run(store, run_id, it["item_key"]):
             continue
         if it["kind"] == "invoice" and it["status"] == "VERIFIED":
-            if holds_for_item(store, it):
-                continue
+            if holds_for_item(store, it) or store.one("SELECT 1 FROM payments WHERE run_id=? AND item_key=? AND "
+                                                      "status='CREATED'", (run_id, it["item_key"])):
+                continue  # paid already: there is nothing left to decide, however its approvals are counted now
             action = "PAY"
         elif it["status"] == "HELD_DUPLICATE":
             action = "RELEASE_HOLD"
@@ -116,7 +125,7 @@ def decision_card(p: dict) -> str:
     for c in dec.get("citations", [])[:2]:
         lines.append(f"Source     : {c.get('source_url')}  [{c.get('field') or 'passage'}]  "
                      f"retrieved {c.get('retrieved_at')}")
-    lines.append(f"Approvals  : {len([h for h in p['have'] if h['decision'] == 'APPROVE'])} of {p['need']}")
+    lines.append(f"Approvals  : {len(approved_by(p['have']))} of {p['need']}")
     lines.append("=" * 72)
     return "\n".join(lines)
 
