@@ -97,6 +97,43 @@ def test_gstin_and_the_pan_inside_it_are_masked():
         assert mask(text) == text
 
 
+@pytest.mark.parametrize("text, tag", [
+    ("+91 98765 43210", "[PHONE]"), ("+91-98765-43210", "[PHONE]"), ("098765 43210", "[PHONE]"),
+    ("98765-43210", "[PHONE]"), ("9876 543 210", "[PHONE]"), ("080-4123 4567", "[PHONE]"),
+    ("+91 22 6655 4433", "[PHONE]"), ("+91 (80) 4123-4567", "[PHONE]"),
+    ("27AAEPT 4821K1Z7", "[GSTIN]"), ("27 AAEPT4821K 1Z7", "[GSTIN]"), ("27-aaept4821k-1z7", "[GSTIN]"),
+])
+def test_spaced_out_identifiers_are_masked_whole(text, tag):
+    """Common on company pages and invoices, and all of these used to pass through as they were (the PAN inside a
+    GSTIN at best was masked)."""
+    from settlebot.pii_guard import mask
+    assert mask(f"Call {text}, or write") == f"Call {tag}, or write"
+
+
+def test_a_pan_run_into_letters_is_masked_and_ordinary_text_is_not():
+    from settlebot.pii_guard import mask
+    assert mask("PANAAEPT4821K") == "PAN[PAN]" and mask("panaaept4821kramesh") == "pan[PAN]ramesh"
+    for text in ("INR 1,18,500.00 on 05/10/2026", "INR 98,765.43 210", "2026-10-05 98765", "INV-2026-10-0098765",
+                 "qty 20 x 4000 = 80,000", "CIN U74110KA2013PLC096530", "FY 2025-26 to 2026-27"):
+        assert mask(text) == text
+
+
+def test_masking_leaves_the_recorded_responses_as_they_were():
+    """Nothing in what Crustdata really returned for the sample payees is mistaken for an identifier."""
+    from settlebot.pii_guard import mask
+    recorded = list(_strings(json.loads((ROOT / "tests/fixtures/crustdata_recorded.json").read_text("utf-8"))))
+    assert any("Swiggy Limited" in text for text in recorded)
+    for text in recorded:
+        assert mask(text) == text
+
+
+def _strings(o):
+    if isinstance(o, str):
+        yield o
+    for x in o.values() if isinstance(o, dict) else o if isinstance(o, list) else ():
+        yield from _strings(x)
+
+
 def test_identifiers_in_the_descriptor_never_reach_claude(tmp_path, monkeypatch):
     """The prompt's "Merchant words" are the descriptor's own words, and were sent unmasked, so an account number,
     PAN, phone number or GSTIN in a bank descriptor reached Claude even though the descriptor itself was masked."""
