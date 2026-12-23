@@ -23,7 +23,7 @@ from typing import Any, cast
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Request
 from fastapi.concurrency import run_in_threadpool
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
@@ -38,6 +38,7 @@ from ..report import build_report, line_outcomes, payments_to_resume, unit_econo
 from ..runner import STEP_LABELS, STEPS, load_items
 from ..sources.base import LABELS
 from ..sources.crustdata import DEFAULT_CASSETTE, ReplayClient
+from ..spreadsheet import results_workbook
 from ..store import Store
 from ..vendors import load_vendor_master
 from .workers import MODES, ROOT, Paths, Workers
@@ -542,6 +543,19 @@ def create_app(data_dir: str | Path | None = None, config_path: str | Path | Non
             raise HTTPException(404, "No stored response with that id in this run.")
         return {"evidence_id": evidence_id, "source": row["source"], "url": row["url"],
                 "retrieved_at": row["retrieved_at"], "body_sha256": row["body_sha256"], "body": row["body"][:400_000]}
+
+    @app.get("/api/runs/{run_id}/results.xlsx")
+    def results(run_id: str, owner: str | None = Depends(owner_dep)):
+        meta = meta_or_404(run_id, owner)
+        if store.get_run(run_id) is None:
+            raise HTTPException(409, "This run has no lines yet. Try again in a moment.")
+        items = store.items(run_id)
+        facts = [("Run", meta.get("label") or run_id), ("Run ID", run_id), ("Started", meta.get("created_at")),
+                 ("Data used", MODES.get(meta["mode"], meta["mode"]))]
+        body = results_workbook(build_report(store, run_id), line_outcomes(store, cfg, run_id, items), items, facts)
+        return Response(body, media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                        headers={"content-disposition": f'attachment; filename="settlebot-{run_id}.xlsx"',
+                                 "cache-control": "no-store"})
 
     # ---- page -------------------------------------------------------------------
     app.mount("/static", StaticFiles(directory=STATIC), name="static")
