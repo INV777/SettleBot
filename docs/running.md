@@ -53,8 +53,9 @@ Under "What this run cost", the list of every call the run made names each step 
 - **Finds the table:** skips the account details above it and the totals below it, picks the right sheet, reads column names that take two rows (group names such as "Invoice Details" above the columns' own names), and works without column names.
 - **Reads a GSTR-2B as it comes from the GST portal:** the B2B sheet becomes a list of bills with each supplier's GSTIN and the whole invoice value. A GSTR-2B has no bank details, so a known vendor's bills are held as do-not-pay (there are no bank details to compare with the vendor master's), and an invoice listed once per tax rate is read once per row, with the repeats held as possible duplicates.
 - **Finds the columns:** from common headings ("Withdrawal Amt.", "Narration", "Dr/Cr", "Bill No", "Supplier", "Supplier GSTIN"), and when there are none, from the numbers themselves: the column the balance moves by is the amount.
+- **Reads the whole bill:** in a list of bills it pays what is still due, else the total with tax, and only then a plain "Amount", and it says so when the file has another amount. Rows marked as debit notes or returns are left out and listed.
 - **Cleans the values:** Indian amounts (`1,18,500.00`, `500.00 Dr`, `(860.50)`), dates in any common format, with day-first or month-first worked out from the file.
-- **Keeps only what it should check:** money going out. Money coming in and opening, closing and total rows are left out and listed.
+- **Keeps only what it should check:** money going out. Money coming in, reversed payments and opening, closing and total rows are left out. A sheet with more than 20,000 rows has to be split first, so nothing is dropped unseen.
 - **Shows its reading first:** a preview of each line with its row number in the file, and a dropdown for every column, the sheet, the header row, the date order and how money out is shown. A run can't start while a needed column is missing.
 
 ![What SettleBot read from a bank statement exported as old Excel: 5 payments going out under column names on row 7, with a dropdown for each column](screenshots/import-preview.png)

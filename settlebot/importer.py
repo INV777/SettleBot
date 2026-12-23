@@ -25,7 +25,7 @@ MAX_ROWS = 20_000
 FIELDS: dict[str, list[str]] = {
     "bank_line": ["date", "description", "debit", "credit", "amount", "drcr", "balance", "reference"],
     "invoice": ["invoice_no", "vendor_id", "vendor_name", "gstin", "date", "amount", "sender_email",
-                "account_number", "ifsc", "account_name"],
+                "account_number", "ifsc", "account_name", "drcr"],
 }
 LABELS = {
     "date": "Date", "description": "Description", "debit": "Money out (withdrawals)",
@@ -65,8 +65,37 @@ SYNONYMS: dict[str, list[str]] = {
     "ifsc": ["ifsc", "ifsc code", "ifsc no"],
     "account_name": ["account name", "beneficiary name", "account holder", "name on account", "account holder name"],
 }
+# What to pay on a bill, best first: what is still due, then totals with tax, and only then a plain "Amount", which is
+# often the value before tax when the file has a total as well.
+BILL_AMOUNTS = ["net payable", "net amount payable", "amount payable", "payable amount", "total payable", "balance due",
+                "amount due", "due amount", "outstanding amount", "outstanding", "pending amount", "balance amount",
+                "grand total", "gross total", "total invoice value", "invoice value", "invoice total", "bill total",
+                "total amount", "total value", "invoice amount", "bill amount", "bill value", "total", "net total",
+                "net amount", "transaction amount", "txn amount", "amount", "amt", "value"]
+# Part of a bill, or not money at all. "Total (incl. GST)" is the whole bill.
+_NOT_THE_BILL = re.compile(r"\b(taxable|tax|[csi]gst|utgst|gst|cess|tds|tcs|rate|qty|quantity|discount|round|rounding|words"
+                           r"|basic|base)\b")
 SUMMARY_ROW = re.compile(r"^\s*(opening|closing)\s+balance|^\s*(grand\s+)?total\b|^\s*balance\s+(b/?f|c/?f|brought|carried)"
                          r"|^\s*(b/?f|c/?f)\b|^\s*statement\s+summary|^\s*\**\s*end\s+of\s+statement", re.I)
+
+
+_TOTAL = re.compile(r"^\s*(grand\s+)?total\b|^\s*(b/?f|c/?f)\b", re.I)
+_TOTAL_WORDS = {
+    "balance", "amount", "debit", "debits", "credit", "credits", "withdrawal", "withdrawals", "deposit",
+    "deposits", "transaction", "transactions", "for", "of", "the", "page", "month", "period", "statement", "and",
+    "count", "rs", "inr", "dr", "cr", "no", "brought", "carried", "forward", "payments", "receipts",
+}
+
+
+def _is_summary(text: str, dated: bool) -> bool:
+    """An opening, closing or total row. A dated row that starts with "Total" or "BF" and goes on to a name, such as
+    TOTAL ENERGIES or BF UTILITIES, is a payment."""
+    if not SUMMARY_ROW.search(text):
+        return False
+    total = _TOTAL.search(text)
+    if not (dated and total):
+        return True
+    return all(w in _TOTAL_WORDS for w in re.findall(r"[a-z]+", text[total.end():].lower()))
 
 
 def norm_header(h: Any) -> str:
@@ -80,6 +109,7 @@ def norm_header(h: Any) -> str:
 class Sheet:
     name: str
     rows: list[list[Any]]
+    cut: bool = False   # the file has more rows than MAX_ROWS
 
 
 class _TableParser(HTMLParser):
@@ -157,12 +187,15 @@ def read_tables(data: bytes, filename: str = "") -> list[Sheet]:
         import openpyxl
         wb = openpyxl.load_workbook(io.BytesIO(data), read_only=True, data_only=True)
         for ws in wb.worksheets:
-            rows = []
+            rows, cut = [], False
             for r in ws.iter_rows(values_only=True):
-                rows.append(_trim(list(r)))
-                if len(rows) >= MAX_ROWS:
+                row = _trim(list(r))
+                if len(rows) < MAX_ROWS:
+                    rows.append(row)
+                elif row:          # formatted but empty rows below the table don't count
+                    cut = True
                     break
-            sheets.append(Sheet(ws.title, rows))
+            sheets.append(Sheet(ws.title, rows, cut))
         wb.close()
     elif data[:8] == b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1":  # legacy .xls
         import xlrd
@@ -179,17 +212,18 @@ def read_tables(data: bytes, filename: str = "") -> list[Sheet]:
                     else:
                         out.append(c.value)
                 rows.append(_trim(out))
-            sheets.append(Sheet(sh.name, rows))
+            sheets.append(Sheet(sh.name, rows, any(sh.row_values(i)[c] not in ("", None) for i in range(MAX_ROWS, sh.nrows)
+                                                   for c in range(sh.row_len(i)))))
     else:
         text = decode_text(data)
         if re.search(r"<table", text[:50_000], re.I):
             p = _TableParser()
             p.feed(text)
-            sheets = [Sheet(f"Table {i + 1}", [_trim(r) for r in t[:MAX_ROWS]]) for i, t in enumerate(p.tables)]
+            sheets = [Sheet(f"Table {i + 1}", [_trim(r) for r in t[:MAX_ROWS]], any(map(_trim, t[MAX_ROWS:]))) for i, t in enumerate(p.tables)]
         else:
             delim = _sniff_delimiter(text)
             rows = [_trim(r) for r in csv.reader(io.StringIO(text), delimiter=delim)]
-            sheets = [Sheet(filename or "File", rows[:MAX_ROWS])]
+            sheets = [Sheet(filename or "File", rows[:MAX_ROWS], any(rows[MAX_ROWS:]))]
     return [s for s in sheets if any(any(str(v).strip() for v in r) for r in s.rows)]
 
 
@@ -384,12 +418,29 @@ def _balance_fits(bal: list[float | None], out: list[float | None], inn: list[fl
     return n >= 2 and max(fwd, back) >= 0.8 * n
 
 
+def _bill_amount_score(header: Any) -> float:
+    h = norm_header(header)
+    if whole := re.search(r"\bincl\w*( of)?( all)?( gst| tax(es)?)?\b", h):  # "Total (incl. GST)", "Amount incl tax"
+        h = f"{h[:whole.start()]}{h[whole.end():]}".strip()
+        if h in BILL_AMOUNTS:
+            h = "grand total"
+    if _NOT_THE_BILL.search(h) or re.search(r"\b(excl\w*|before)\b", h):
+        return 0
+    # Steps of 0.3 keep every exact name above every partial one, and all of them level with other fields' scores.
+    return max((100 - 0.3 * i if h == name else 50 - 0.3 * i for i, name in enumerate(BILL_AMOUNTS)
+                if re.search(rf"\b{re.escape(name)}\b", h)), default=0)
+
+
 def _assign(headers: list[Any], kind: str) -> dict[str, int]:
     """Header names to fields: each field and each column used once, strongest match first. A column is
     only offered to fields that fit it about as well as its best field ("Value Dt" is a date, not an amount)."""
     cands = []
     for i, h in enumerate(headers):
-        scores = {f: sc for f, sc in _field_scores(h).items() if f in FIELDS[kind]}
+        scores: dict[str, float] = {f: sc for f, sc in _field_scores(h).items() if f in FIELDS[kind]}
+        if kind == "invoice":
+            scores.pop("amount", None)
+            if bill := _bill_amount_score(h):
+                scores["amount"] = bill
         if scores:
             top = max(scores.values())
             cands += [(sc, f, i) for f, sc in scores.items() if sc >= top - 10]
@@ -534,8 +585,38 @@ def analyse(sheets: list[Sheet], filename: str, choices: dict[str, Any] | None =
                        sheet=sheet.name, kind=kind, header_row=(h + 1) if h is not None else None, columns=columns,
                        mapping=mapping, amount_mode=amount_mode, day_first=day_first, day_first_certain=certain,  # ty: ignore[invalid-argument-type]
                        notes=notes)
+    if kind == "invoice" and not isinstance(choices.get("mapping"), dict):
+        _check_bill_columns(res, headers, col)
     _convert(res, body, body_start, known_vendors or {})
+    if sheet.cut:
+        res.problems.append(f"This sheet has more than {MAX_ROWS:,} rows. SettleBot would leave the rest out, so split the "
+                            "file and check each part.")
     return res
+
+
+def _side(v: Any) -> str:
+    """'D' or 'C' for a debit or credit marker, else ''."""
+    s = _text(v).upper().strip(" .")
+    return s[0] if s in {"D", "C", "DR", "CR", "DEBIT", "CREDIT"} else ""
+
+
+def _check_bill_columns(res: ImportResult, headers: list[Any], col) -> None:
+    """Two checks on what the headings of a bill list suggested. A "Type" column is a debit/credit marker only when it
+    says so. And when the file has other amounts, a note says which one is paid."""
+    m = res.mapping
+    if m["drcr"] is not None and _share(col(m["drcr"]), _side) < 0.6:
+        m["drcr"] = None
+    if m["amount"] is None:
+        return
+    used = [parse_amount(v)[0] for v in col(m["amount"])]
+    for i, h in enumerate(headers):
+        if i in m.values() or not _bill_amount_score(h):
+            continue
+        other = [parse_amount(v)[0] for v in col(i)]
+        differ = sum(1 for a, b in zip(used, other) if a is not None and b is not None and abs(a - b) >= 0.005)
+        if differ:
+            res.notes.append(f"The amount to pay is read from '{_text(headers[m['amount']])}'. '{_text(h)}' is different on "
+                             f"{_n(differ, 'row', 'rows')}. Change the amount column if that is the one to pay.")
 
 
 def _infer_bank_columns(mapping: dict[str, int], col, width: int, notes: list[str]) -> None:
@@ -595,6 +676,13 @@ def _convert(res: ImportResult, body: list[list[Any]], body_start: int, known_ve
         res.notes.append("The dates could be day-first or month-first (no day above 12). Day first is assumed; "
                          "check the dates below.")
 
+    bill_side = _bill_side(res, body, get) if kind == "invoice" else ""
+    if res.problems:
+        return
+    # A minus on a payment is a reversal, unless the file writes every payment with one.
+    paid = [v for r in body if (v := _payment(res, r, get)) is not None]
+    minus_is_back = any(v > 0 for v in paid)
+
     for k, r in enumerate(body):
         row_no = body_start + k + 1
         cells = [_text(c) for c in r]
@@ -602,17 +690,18 @@ def _convert(res: ImportResult, body: list[list[Any]], body_start: int, known_ve
             continue
         text = " ".join(c for c in cells if c)
         date_raw, desc = get(r, "date"), _text(get(r, "description"))
-        if SUMMARY_ROW.search(desc or text):
+        date = parse_date(date_raw, res.day_first)
+        if _is_summary(desc or text, bool(date)):
             res.skipped.append({"row": row_no, "reason": "Opening, closing or total row", "text": text[:90]})
             continue
-        date = parse_date(date_raw, res.day_first)
         if not date:
             reason = "No date in this row" if not _text(date_raw) else f"Date not readable ({_text(date_raw)[:20]})"
             res.skipped.append({"row": row_no, "reason": reason, "text": text[:90]})
             continue
         src = {"file": res.filename, "sheet": res.sheet, "row": row_no}
         if kind == "bank_line":
-            out = _money_out(res, r, get)
+            back = minus_is_back and (_payment(res, r, get) or 0) < 0
+            out = "in" if back else _money_out(res, r, get)
             if out == "in":
                 res.money_in += 1
                 continue
@@ -628,6 +717,10 @@ def _convert(res: ImportResult, body: list[list[Any]], body_start: int, known_ve
         else:
             amount, _ = parse_amount(get(r, "amount"))
             inv = _text(get(r, "invoice_no"))
+            side = _row_side(r, get)
+            if bill_side and side and side != bill_side:
+                res.skipped.append({"row": row_no, "reason": f"Marked {side.title()}r, so not a bill", "text": text[:90]})
+                continue
             if not inv or amount is None or amount <= 0:
                 res.skipped.append({"row": row_no, "reason": "No invoice number or amount", "text": text[:90]})
                 continue
@@ -677,6 +770,38 @@ def _convert(res: ImportResult, body: list[list[Any]], body_start: int, known_ve
 
 def _n(n: int, one: str, many: str) -> str:
     return f"{n} {one if n == 1 else many}"
+
+
+def _row_side(r: list[Any], get) -> str:
+    return _side(get(r, "drcr")) or _side(parse_amount(get(r, "amount"))[1])
+
+
+def _bill_side(res: ImportResult, body: list[list[Any]], get) -> str:
+    """Which marker the bills carry when a list has both Dr and Cr rows, else ''. Bills are Cr in a supplier's account
+    and Dr in a purchase register, so the marker alone doesn't say. The one on most rows is taken for the bills, and the
+    others (debit notes, returns) are left out: they reduce what is owed, and used to be paid as bills."""
+    sides = [_row_side(r, get) for r in body if _text(get(r, "invoice_no")) and parse_amount(get(r, "amount"))[0]]
+    dr, cr = sides.count("D"), sides.count("C")
+    if not (dr and cr):
+        return ""
+    if dr == cr:
+        res.problems.append("Half of the rows are marked Dr and half Cr, so SettleBot can't tell the bills from the debit "
+                            "notes. Keep only the bills in the file.")
+        return ""
+    bills, others = ("Cr", "Dr") if cr > dr else ("Dr", "Cr")
+    res.notes.append(f"Most rows are marked {bills}, so those are read as the bills. {_n(min(dr, cr), 'row', 'rows')} marked "
+                     f"{others} (debit notes or returns) {'was' if min(dr, cr) == 1 else 'were'} left out.")
+    return bills[0]
+
+
+def _payment(res: ImportResult, r: list[Any], get) -> float | None:
+    """The number as written, sign and all, on a row the file shows as money out. None for any other row."""
+    if res.amount_mode == "debit_column":
+        return parse_amount(get(r, "debit"))[0] or None
+    if res.amount_mode == "drcr":
+        val, marker = parse_amount(get(r, "amount"))
+        return val if (_text(get(r, "drcr")).upper() or marker or "").startswith(("D", "W")) else None
+    return None
 
 
 def _money_out(res: ImportResult, r: list[Any], get) -> float | str | None:

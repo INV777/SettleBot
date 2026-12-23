@@ -1,9 +1,11 @@
 """Reading raw bank exports and invoice lists: offline rules, no network, no AI."""
 from __future__ import annotations
 
+import io
 import socket
 from pathlib import Path
 
+import openpyxl
 import pytest
 
 from settlebot.importer import analyse, parse_amount, parse_date, read_tables
@@ -161,3 +163,87 @@ def test_a_header_on_two_rows_is_read_as_one():
     assert r.kind == "bank_line" and r.header_row == 2 and r.amount_mode == "debit_column" and not r.skipped
     assert [(ln["description"], ln["amount_inr"]) for ln in r.lines] == [("RAZ*SWIGGY BLR", 1240.0), ("AWS EMEA", 18500.0)]
     assert r.money_in == 1                       # the deposit column is known, so the credit is left out as money in
+
+
+def bills(text, choices=None):
+    return analyse(read_tables(text.encode(), "bills.csv"), "bills.csv", choices)
+
+
+def paid(r):
+    return [(ln["invoice_no"], ln["amount_inr"]) for ln in r.lines]
+
+
+def test_a_debit_note_in_a_list_of_bills_is_not_a_bill():
+    """The Dr or Cr on the amount was thrown away, so a debit note, which reduces what is owed, was payable as a bill."""
+    head = "Bill No,Bill Date,Party Name,Amount\n"
+    r = bills(head + 'B-1,13/10/2026,VRL Logistics,"48,000.00 Cr"\nB-2,13/10/2026,VRL Logistics,900.00 Cr\n'
+              'DN-7,14/10/2026,VRL Logistics,"5,000.00 Dr"\n')
+    assert paid(r) == [("B-1", 48000.0), ("B-2", 900.0)]
+    assert [s["reason"] for s in r.skipped] == ["Marked Dr, so not a bill"] and any("debit notes" in n for n in r.notes)
+    # The marker in a column of its own, in a purchase register, where the bills are Dr and the returns Cr.
+    r = bills("Voucher No,Date,Supplier,Amount,Dr/Cr\n1,13/10/2026,A,100,Dr\n2,13/10/2026,B,200,Dr\n3,14/10/2026,B,50,Cr\n")
+    assert paid(r) == [("1", 100.0), ("2", 200.0)]
+    # One marker on every row says nothing about which are bills; as many of each can't be told apart.
+    assert len(bills(head + "B-1,13/10/2026,V,10 Dr\nB-2,13/10/2026,V,20 Dr\n").lines) == 2
+    r = bills(head + "B-1,13/10/2026,V,10 Dr\nB-2,13/10/2026,V,20 Cr\n")
+    assert not r.lines and "can't tell the bills" in r.problems[0]
+    # A "Type" column that says something else is not a marker.
+    assert bills("Bill No,Type,Bill Date,Party Name,Amount\nB-1,Regular,13/10/2026,V,10\n").mapping["drcr"] is None
+
+
+@pytest.mark.parametrize("columns, pays", [
+    ("Amount,CGST,SGST,Total", 4), ("Value,Input CGST,Input SGST,Gross Total", 4), ("Gross Amount,TDS,Other,Net Payable", 4),
+    ("Taxable Value,Tax Amount,Total GST,Invoice Value", 4), ("Net Amount,GST,Cess,Grand Total", 4),
+    ("Bill Amount,Paid,TDS,Balance Due", 4), ("Total Tax,Qty,Rate,Amount", 4), ("Total (incl. GST),Amount,GST,Tax", 1),
+    ("Amount (excl. GST),Total Amount,GST,Tax", 2), ("Amount,Amount incl. tax,GST,Tax", 2),
+])
+def test_the_whole_bill_is_paid_not_the_amount_before_tax(columns, pays):
+    """A plain "Amount" beat "Total", so a bill was paid without its GST, or before TDS was taken off."""
+    r = bills(f"Bill No,Bill Date,Party Name,{columns}\nB-1,13/10/2026,VRL Logistics,1,2,3,4\n")
+    assert paid(r) == [("B-1", float(pays))]
+
+
+def test_a_note_says_which_amount_is_paid_when_the_file_has_others():
+    text = "Bill No,Bill Date,Party Name,Amount,Total\nB-1,13/10/2026,V,100,118\nB-2,13/10/2026,V,50,50\n"
+    note = next(n for n in bills(text).notes if "amount to pay" in n)
+    assert "'Total'" in note and "'Amount' is different on 1 row" in note
+    chosen = bills(text, {"mapping": {"invoice_no": 0, "date": 1, "vendor_name": 2, "amount": 3}})
+    assert paid(chosen)[0] == ("B-1", 100.0) and not any("amount to pay" in n for n in chosen.notes)
+    # Only the amount before tax in the file: a person chooses.
+    r = bills("Bill No,Bill Date,Party Name,Taxable Value,CGST\nB-1,13/10/2026,V,100,9\n")
+    assert not r.lines and "Choose the column for amount" in r.problems[0]
+
+
+def test_a_reversed_payment_is_money_coming_back():
+    """A minus in the withdrawals column was read as another payment, so a reversed charge was booked twice over."""
+    head = "Date,Narration,Withdrawal Amt.,Deposit Amt.,Closing Balance\n"
+    r = bills(head + "01/10/26,RAZ*SWIGGY BLR,1240,,52000\n13/10/26,RAZ*SWIGGY BLR,-1240,,53240\n")
+    assert [ln["date"] for ln in r.lines] == ["2026-10-01"] and r.money_in == 1
+    r = bills("Date,Narration,Amount,Dr/Cr\n01/10/26,SWIGGY,1240,Dr\n13/10/26,SWIGGY,-1240,Dr\n14/10/26,AWS,9,Dr\n")
+    assert [ln["amount_inr"] for ln in r.lines] == [1240.0, 9.0] and r.money_in == 1
+    # A file that writes every withdrawal with a minus still means payments by it.
+    r = bills(head + "01/10/26,RAZ*SWIGGY BLR,-1240,,52000\n13/10/26,AWS EMEA,-500,,51500\n")
+    assert [ln["amount_inr"] for ln in r.lines] == [1240.0, 500.0]
+
+
+def test_a_payee_called_total_is_not_a_total_row():
+    r = bills("Date,Narration,Withdrawal Amt.,Deposit Amt.\n01/10/26,TOTAL ENERGIES MUMBAI,500,\n02/10/26,BF UTILITIES,700,\n"
+              "03/10/26,B/F,900,\n03/10/26,Total withdrawals,2100,\n03/10/26,Opening Balance,5,\n,TOTAL ENERGIES,1200,\n")
+    assert [ln["description"] for ln in r.lines] == ["TOTAL ENERGIES MUMBAI", "BF UTILITIES"]
+    assert len(r.skipped) == 4
+
+
+def test_rows_past_the_limit_stop_the_run(monkeypatch):
+    """Rows past the limit were dropped without a word, so a long file looked fully checked."""
+    from settlebot import importer
+    monkeypatch.setattr(importer, "MAX_ROWS", 4)
+    row = "01/10/26,SWIGGY,5,\n"
+    head = "Date,Narration,Withdrawal Amt.,Deposit Amt.\n"
+    assert not bills(head + row * 3).problems and not bills(head + row * 3 + "\n,,,\n").problems
+    assert "more than 4 rows" in bills(head + row * 4).problems[0]
+    book = openpyxl.Workbook()
+    for i in range(5):
+        book.active.append(["Date", "Narration", "Amount"] if not i else ["01/10/26", "SWIGGY", 5])
+    out = io.BytesIO()
+    book.save(out)
+    assert read_tables(out.getvalue(), "x.xlsx")[0].cut
