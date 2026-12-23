@@ -146,10 +146,12 @@ def test_a_run_is_charged_at_the_price_it_was_started_with(tmp_path, store, cfg)
 def test_a_charge_is_a_test_unless_the_data_was_live_and_the_payment_real(tmp_path, store, cfg):
     for run_id, provider in (("sim", FakeProvider(tmp_path / "sim.db")), ("real", LiveBank(tmp_path / "real.db"))):
         # A bank line and an invoice in one batch; a file of its own per run, since a line of the same file can
-        # only ever be paid in one run (receipts are per file and line).
+        # only ever be paid in one run (receipts are per file and line), and an invoice number of its own, since the
+        # same invoice in two files is paid once too.
         mixed = tmp_path / f"{run_id}.json"
         mixed.write_text(json.dumps([json.loads(BANK_LINES.read_text(encoding="utf-8"))[0] | {"batch": run_id},
-                                     json.loads(INVOICES.read_text(encoding="utf-8"))[0]]), encoding="utf-8")
+                                     json.loads(INVOICES.read_text(encoding="utf-8"))[0] | {"invoice_no": run_id}]),
+                         encoding="utf-8")
         runner = run(tmp_path, store, cfg, mixed, run_id=run_id)
         assert billing.recorded_data(store, run_id)       # fixture sources: every charge would be a test
         with store.tx() as c:                             # pretend the lookups were live

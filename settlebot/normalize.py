@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import re
+import unicodedata
+from datetime import date
 from typing import Any
 
 from .models import LineItem, sha256
@@ -44,10 +46,30 @@ def invoice_number(item: LineItem) -> str | None:
     return re.sub(r"(?<!\d)0+(?=\d)", "", inv)  # INV-0101 == INV-101, but INV-1001 stays distinct
 
 
+def invoice_number_forms(item: LineItem) -> frozenset[str]:
+    """Every way an invoice's number is compared: two invoices share a number when they share a form. Besides
+    invoice_number, its runs of letters and of digits, each without leading zeros, so 2026-27/045 == 2026-27/45 (joined
+    first, the zero follows a digit and is kept). Empty when the number has no letter or digit."""
+    plain = invoice_number(item)
+    if plain is None:
+        return frozenset()
+    runs = re.findall(r"[A-Z]+|[0-9]+", unicodedata.normalize("NFKC", str(item.invoice_no)).upper())
+    return frozenset({plain, "-".join(r.lstrip("0") or "0" if r.isdigit() else r for r in runs)} - {""})
+
+
 def invoice_number_key(item: LineItem) -> str | None:
     """Vendor + normalised invoice number, or None for bank lines and invoices without a number."""
     inv = invoice_number(item)
     return None if inv is None else f"{item.vendor_id}|{inv}"
+
+
+def financial_year(day: Any) -> int | None:
+    """The Indian financial year (April to March) a date falls in, by its starting year; None if it isn't a date."""
+    try:
+        d = date.fromisoformat(str(day)[:10])
+    except ValueError:
+        return None
+    return d.year if d.month >= 4 else d.year - 1
 
 
 def fingerprint(item: LineItem, descriptor_norm: str) -> str:

@@ -653,7 +653,7 @@ async function poll() {
 function stampFor(l) {
   const p = l.payment;
   if (p && p.status === "CREATED") return { word: "Paid", note: p.provider === "fake" ? "simulated provider" : "Razorpay test" };
-  // The same line of the same file, paid (or being paid) by another run: this run never pays it.
+  // The same invoice, paid (or being paid) by another run: this run never pays it.
   const o = l.paid_in;
   if (o) return o.status === "CREATED" ? { word: "Paid", note: "in another run" }
     : { word: "Paying", note: "in another run" };
@@ -779,7 +779,7 @@ function detailHtml(l, running) {
     </div>`;
 }
 
-/* An invoice another run paid or started paying: the same line of the same file, so the same receipt. The other run is
+/* An invoice another run paid or started paying, from the same file or another one. The other run is
    named only when this browser may open it (the server leaves run_id empty otherwise). */
 function paidInText(o) {
   const run = o.run_id ? `run “${o.label || o.run_id}”${o.created_at ? `, started ${fmtWhen(o.created_at)}` : ""}`
@@ -788,7 +788,7 @@ function paidInText(o) {
   const what = o.status === "CREATED"
     ? `Paid by ${run}, with ${by}: order ${o.provider_id || "pending"}, receipt ${o.receipt}.`
     : `Payment started by ${run}, with ${by}, and not confirmed yet (receipt ${o.receipt}). Resuming that run's payment finishes it, asking the provider first.`;
-  return `${what} The same file was run there, and each line of a file is paid at most once, so this run never pays it and asks no one to approve it.`;
+  return `${what} It is the same invoice (vendor and invoice number), and an invoice is paid at most once, so this run never pays it and asks no one to approve it.`;
 }
 
 const times = (n) => (n === 1 ? "once" : n === 2 ? "twice" : `${n} times`);

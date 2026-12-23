@@ -475,7 +475,7 @@ def test_paying_the_same_file_again_in_a_new_run_at_the_terminal(tmp_path, capsy
                                f"({order}); never paid again]")
     assert "w1" not in printed[1]   # the run is named in report.json only (a demo worker's log may be shown)
     assert _header(out)[1].startswith("1 paid in another run, 4 held, 1 cannot verify; 1 posted to the books")
-    assert ("Not charged: 5 needed a person, never charged; 1 paid or being paid by another run of the same file, "
+    assert ("Not charged: 5 needed a person, never charged; 1 paid or being paid by another run, "
             "not charged here") in out
     report = json.loads((tmp_path / "o" / "w2" / "report.json").read_text(encoding="utf-8"))
     assert report["lines"][0]["status"] == "VERIFIED" and report["lines"][0]["paid_in"]["run_id"] == "w1"

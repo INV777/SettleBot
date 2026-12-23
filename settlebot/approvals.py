@@ -58,7 +58,7 @@ def pending_actions(store: Store, cfg: dict[str, Any], run_id: str) -> list[dict
     """Every action waiting for a person: PAY for verified invoices, RELEASE_HOLD for duplicates. An invoice
     whose vendor a re-check has put on hold gets no PAY action until a person clears the hold. A release carries
     `posts_to` (release_target), which the console and the terminal's decision card show before anyone decides.
-    An invoice another run paid or started paying (the same line of the same file) gets no action at all: it is never
+    An invoice another run paid or started paying (the same invoice) gets no action at all: it is never
     paid again (payments.paid_in_another_run), so there is nothing to decide."""
     out = []
     for it in store.items(run_id):

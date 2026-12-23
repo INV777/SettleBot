@@ -419,11 +419,9 @@ def test_run_page_says_where_each_line_ended_up_and_offers_only_what_settling_do
     # Once a person clears the hold, the approved invoice is ready again, and settling pays it.
     assert rechecks.clear_holds(store, "V001", "Asha", "Confirmed with the vendor by phone") == 1
     assert page(run)[1][1] == ("verified", "pay")
-    d = settle(run)
-    assert d["lines"][0]["payment"]["status"] == "CREATED" and page(run)[1][1] == ("paid", None)
-
     # A payment a person rejects is "payment_rejected", never "verified", and stays so if its vendor is held later:
-    # settle_run counts it as rejected, and clearing the hold would not pay it.
+    # settle_run counts it as rejected, and clearing the hold would not pay it. (Decided before the first run pays: it is
+    # the same invoice there, and once it is paid nobody is asked about it here.)
     rejected = start(client, sample="invoices", mode="fixtures")
     wait_idle(client, rejected)
     decide(rejected, 1, "PAY", False)
@@ -442,8 +440,11 @@ def test_run_page_says_where_each_line_ended_up_and_offers_only_what_settling_do
     decide(rejected, 3, "RELEASE_HOLD", True)
     assert settle(rejected)["lines"][2]["posted_to"] == vrl
 
+    d = settle(run)
+    assert d["lines"][0]["payment"]["status"] == "CREATED" and page(run)[1][1] == ("paid", None)
+
     # From ₹1,00,000 two people must approve. One approves and the other rejects: rejected, and not offered.
-    big = start(client, lines=[{**sample[0], "amount_inr": 150000}], mode="fixtures", label="Large invoice")
+    big = start(client, lines=[{**sample[0], "invoice_no": "VRL-LARGE", "amount_inr": 150000}], mode="fixtures", label="Large invoice")
     wait_idle(client, big)
     decide(big, 1, "PAY", True, "Asha")
     assert page(big)[1][1] == ("verified", "decide")

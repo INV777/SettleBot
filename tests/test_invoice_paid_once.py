@@ -1,0 +1,165 @@
+"""An invoice that turns up in a second file is paid once: the run that paid it first is the only one that ever does."""
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+import pytest
+
+from settlebot import approvals, billing
+from settlebot.config import load_config
+from settlebot.payments import FakeProvider, receipt_for, settle
+from settlebot.report import build_report
+from settlebot.runner import Runner, settle_run
+from settlebot.store import Store
+
+ROOT = Path(__file__).resolve().parents[1]
+FIRST = json.loads((ROOT / "tests" / "fixtures" / "invoices_sample.json").read_text(encoding="utf-8"))[0]
+
+GSTIN = "29AAECT4821K1Z1"      # valid, invented
+
+
+@pytest.fixture
+def env(tmp_path):
+    cfg = load_config(ROOT / "config.yaml")
+    cfg["vendor_master"] = str(ROOT / "data" / "vendor_master.json")
+    store, provider = Store(tmp_path / "s.db"), FakeProvider(tmp_path / "remote.db")
+
+    def run(run_id, lines, approve=True):
+        batch = tmp_path / f"{run_id}.json"
+        batch.write_text(json.dumps(lines), encoding="utf-8")
+        r = Runner(store, cfg, run_id, batch, {"sources": ["fake"], "no_llm": True, "out_dir": str(tmp_path / "o")})
+        r.run()
+        if approve:
+            for p in approvals.pending_actions(store, cfg, run_id):
+                approvals.record(store, run_id, p["item"]["item_key"], p["action"], "asha", True)
+        return r
+    return cfg, store, provider, run
+
+
+def orders(provider):
+    return provider.conn.execute("SELECT COUNT(*) FROM orders").fetchone()[0]
+
+
+def invoice(**changes):
+    return {**FIRST, **changes}
+
+
+def test_the_same_invoice_in_a_second_file_is_not_paid_again(env):
+    cfg, store, provider, run = env
+    october = run("oct", [invoice()])
+    assert settle_run(october, provider)["paid"] == 1
+    november = run("nov", [invoice(invoice_no="VRL-90"), invoice()], approve=False)
+    assert {p["item"]["line_no"] for p in approvals.pending_actions(store, cfg, "nov")} == {1}, "no card for line 2"
+    keys = {it["line_no"]: it["item_key"] for it in store.items("nov")}
+    approvals.record(store, "nov", keys[1], "PAY", "ravi", True)
+    approvals.record(store, "nov", keys[2], "PAY", "ravi", True)   # an approval recorded anyway changes nothing
+    counts = settle_run(november, provider)
+    assert counts["paid"] == 1 and counts["paid_elsewhere"] == 1 and orders(provider) == 2
+    lines = build_report(store, "nov")["lines"]
+    assert lines[0]["paid_in"] is None and lines[1]["paid_in"]["run_id"] == "oct" and lines[1]["payment"] is None
+    assert billing.summary(store, "nov")["paid_in_other_runs"] == 1
+
+
+@pytest.mark.parametrize("changes, paid_again", [
+    ({"invoice_no": "  " + str(FIRST["invoice_no"]).lower() + " "}, False),  # typed another way
+    ({"date": "2026-10-20", "amount_inr": 47000}, False),                    # a corrected copy, dated and priced again
+    ({"date": "not a date"}, False),                                         # a doubt stops it
+    ({"invoice_no": "ANOTHER-1"}, True),
+    ({"date": "2028-10-03"}, True)])                                         # numbers may start again each year
+def test_what_counts_as_the_same_invoice(env, changes, paid_again):
+    cfg, store, provider, run = env
+    settle_run(run("a", [invoice(date="2026-10-03")]), provider)
+    second = run("b", [invoice(**changes)], approve=False)
+    key = store.items("b")[0]["item_key"]
+    row = settle(store, second.ledger, provider, cfg, "b", key, 4800000, {})
+    assert row is not None and row["run_id"] == ("b" if paid_again else "a")
+    assert orders(provider) == (2 if paid_again else 1)
+
+
+def test_one_gstin_and_number_is_one_invoice_with_or_without_a_vendor_id(env, tmp_path):
+    cfg, store, provider, run = env
+    master = json.loads((ROOT / "data" / "vendor_master.json").read_text(encoding="utf-8"))
+    master["vendors"][0]["gstin"] = GSTIN
+    (tmp_path / "master.json").write_text(json.dumps(master), encoding="utf-8")
+    cfg["vendor_master"] = str(tmp_path / "master.json")
+    settle_run(run("a", [invoice(gstin=GSTIN)]), provider)
+    without_id = {k: v for k, v in invoice(gstin=GSTIN.lower(), kind="invoice").items() if k != "vendor_id"}
+    second = run("b", [without_id], approve=False)
+    assert store.items("b")[0]["status"] == "VERIFIED"   # found by its GSTIN
+    row = settle(store, second.ledger, provider, cfg, "b", store.items("b")[0]["item_key"], 4800000, {})
+    assert row is not None and row["run_id"] == "a" and orders(provider) == 1
+
+
+def test_a_held_copy_keeps_its_own_reason(env):
+    cfg, store, provider, run = env
+    settle_run(run("a", [invoice()]), provider)
+    run("b", [invoice(), invoice()])
+    lines = build_report(store, "b")["lines"]
+    assert lines[0]["paid_in"]["run_id"] == "a"
+    assert lines[1]["status"] == "HELD_DUPLICATE" and lines[1]["paid_in"] is None
+
+
+def test_a_payment_another_file_started_a_moment_ago_stops_this_one(env, monkeypatch):
+    """Both runs are verified and approved before either pays; the check inside the write transaction decides."""
+    from settlebot import payments
+    cfg, store, provider, run = env
+    run("a", [invoice()])
+    second = run("b", [invoice(), invoice(invoice_no="B-2")])
+    a_key, b_key = store.items("a")[0]["item_key"], store.items("b")[0]["item_key"]
+    check = payments.paid_in_another_run
+
+    def the_other_starts_now(*args):
+        with store.tx() as c:
+            c.execute("INSERT INTO payments (run_id, item_key, receipt, status, provider, amount_paise, created_at,"
+                      " updated_at) VALUES ('a', ?, ?, 'IN_FLIGHT', 'fake', 4800000, 'x', 'x')", (a_key, receipt_for(cfg, a_key)))
+        monkeypatch.setattr(payments, "paid_in_another_run", check)
+
+    monkeypatch.setattr(payments, "paid_in_another_run", the_other_starts_now)
+    row = settle(store, second.ledger, provider, cfg, "b", b_key, 4800000, {})
+    assert row is not None and row["run_id"] == "a" and row["status"] == "IN_FLIGHT" and orders(provider) == 0
+
+
+@pytest.mark.parametrize("first, second", [
+    ("2026-27/45", "2026-27/045"), ("TF/26-27/101", "TF/26-27/0101"), ("INV 26-27/7", "inv26-27/007"),
+    ("VRL-77", "\uff36\uff32\uff2c-77")])                 # the last is full-width letters
+def test_one_invoice_number_typed_two_ways_is_held(env, first, second):
+    cfg, store, provider, run = env
+    runner = run("a", [invoice(invoice_no=first), invoice(invoice_no=second)])
+    lines = build_report(store, "a")["lines"]
+    assert [ln["status"] for ln in lines] == ["VERIFIED", "HELD_DUPLICATE"]
+    assert "Same vendor, invoice number and amount as line 1" in lines[1]["explanation"]
+    settle_run(runner, provider)
+    assert orders(provider) == 1
+
+
+@pytest.mark.parametrize("first, second", [("INV-101", "INV-1001"), ("2026-27/45", "2026-27/450"), ("10-01", "101"),
+                                           ("A-1/12", "A-11/2")])
+def test_numbers_that_differ_stay_apart(first, second):
+    from settlebot.models import LineItem
+    from settlebot.normalize import invoice_number_forms
+    a, b = (invoice_number_forms(LineItem.from_dict(1, invoice(invoice_no=n, kind="invoice"))) for n in (first, second))
+    # Joined digits still compare equal, as they always have (A-1/12 and A-11/2); the new form adds no such match.
+    assert {x for x in a if "-" in x} != {x for x in b if "-" in x}
+
+
+@pytest.mark.parametrize("number", [None, "", " - "])
+def test_an_invoice_without_a_number_is_held(env, number):
+    cfg, store, provider, run = env
+    run("a", [invoice(), invoice(invoice_no=number, kind="invoice", date="2026-10-09")])
+    line = build_report(store, "a")["lines"][1]
+    assert line["status"] == "CANNOT_VERIFY" and "no invoice number" in " ".join(line["missing"])
+
+
+def test_one_vendor_set_up_twice_without_a_gstin(env, tmp_path):
+    cfg, store, provider, run = env
+    master = json.loads((ROOT / "data" / "vendor_master.json").read_text(encoding="utf-8"))
+    master["vendors"].append({**master["vendors"][0], "vendor_id": "V901"})
+    (tmp_path / "master.json").write_text(json.dumps(master), encoding="utf-8")
+    cfg["vendor_master"] = str(tmp_path / "master.json")
+    runner = run("a", [invoice(), invoice(vendor_id="V901"), invoice(vendor_id="V901", invoice_no="OTHER-1")])
+    lines = build_report(store, "a")["lines"]
+    assert [ln["status"] for ln in lines] == ["VERIFIED", "HELD_DUPLICATE", "VERIFIED"]
+    assert "Same bank account, invoice number and amount as line 1" in lines[1]["explanation"]
+    settle_run(runner, provider)
+    assert orders(provider) == 2
