@@ -83,6 +83,20 @@ def _has_vendor_id(item: LineItem) -> bool:
     return bool(str(item.vendor_id or "").strip())
 
 
+def invoice_gstin(item: LineItem, master: dict[str, dict[str, Any]]) -> str | None:
+    """The GSTIN an invoice was issued under: its own when well formed, else the one on file for its vendor ID when
+    that is well formed, else None. A supplier uses an invoice number once per GSTIN in a financial year (CGST Rules,
+    rule 46(b)), so two invoices with the same GSTIN and number are the same invoice, whichever vendor record each
+    was entered under."""
+    if item.kind != "invoice":
+        return None
+    on_file = (master.get(str(item.vendor_id)) or {}).get("gstin") if _has_vendor_id(item) else None
+    for g in (compact(item.raw.get("gstin")), compact(on_file)):
+        if g and not gstin_problem(g):
+            return g
+    return None
+
+
 def find_vendor(item: LineItem, master: dict[str, dict[str, Any]]) -> tuple[dict[str, Any] | None, str | None]:
     """The invoice's vendor record and how it was found. By vendor ID; for an invoice with no vendor ID, by a
     valid GSTIN that fits exactly one vendor record. Returns (vendor or None, a sentence saying how or why not)."""

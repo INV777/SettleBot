@@ -35,13 +35,19 @@ def normalize_descriptor(desc: str, cfg: dict[str, Any]) -> dict[str, Any]:
     return {"merchant": merchant, "processor": processor, "city": city, "descriptor_norm": clean(desc)}
 
 
-def invoice_number_key(item: LineItem) -> str | None:
-    """Vendor + normalised invoice number, or None for bank lines and invoices without a number."""
+def invoice_number(item: LineItem) -> str | None:
+    """The invoice number as duplicates are compared (capitals and digits only), or None for bank lines and invoices
+    without a number."""
     if item.kind != "invoice" or not item.invoice_no:
         return None
     inv = re.sub(r"[^A-Z0-9]", "", str(item.invoice_no).upper())
-    inv = re.sub(r"(?<!\d)0+(?=\d)", "", inv)  # INV-0101 == INV-101, but INV-1001 stays distinct
-    return f"{item.vendor_id}|{inv}"
+    return re.sub(r"(?<!\d)0+(?=\d)", "", inv)  # INV-0101 == INV-101, but INV-1001 stays distinct
+
+
+def invoice_number_key(item: LineItem) -> str | None:
+    """Vendor + normalised invoice number, or None for bank lines and invoices without a number."""
+    inv = invoice_number(item)
+    return None if inv is None else f"{item.vendor_id}|{inv}"
 
 
 def fingerprint(item: LineItem, descriptor_norm: str) -> str:

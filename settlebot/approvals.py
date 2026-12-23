@@ -111,7 +111,8 @@ def decision_card(p: dict) -> str:
 
 
 def _release_lines(p: dict, raw: dict, repeats: Any) -> list[str]:
-    """A duplicate has no payee or account of its own (checking stops at the duplicate). Releasing it posts it under
+    """A duplicate has no payee or account of its own (checking stops at the duplicate, or a line found to repeat an
+    earlier invoice's GSTIN and number is held without the payee it was checked against). Releasing it posts it under
     those of the line it repeats, only when that line was verified, and never pays it, so the card says which before
     anyone approves. `posts_to` comes from pending_actions; a card without it fails rather than guess."""
     to, invoice = p["posts_to"], p["item"]["kind"] == "invoice"
@@ -122,8 +123,13 @@ def _release_lines(p: dict, raw: dict, repeats: Any) -> list[str]:
         out = ["Payee      : -", "Account    : -"]
     if raw.get("bank_account"):  # what the line gives, not where anything goes: a release pays nothing
         b = raw["bank_account"]
+        # A repeat of an earlier invoice's GSTIN and number under another vendor record is checked in full before it
+        # is held (runner.same_invoice_hold), so its bank details are the vendor master's; any other duplicate's are not.
+        extra = json.loads(p["item"]["decision_json"] or "{}").get("extra") or {}
+        checked = (f"checked: on file for vendor {extra.get('vendor_id')}" if extra.get("same_invoice_as")
+                   else "not checked: a duplicate is never looked up")
         out.append(f"{'On invoice' if invoice else 'On line':<11}: account {mask_account(b.get('account_number'))},"
-                   f" IFSC {b.get('ifsc')} (not checked: a duplicate is never looked up)")
+                   f" IFSC {b.get('ifsc')} ({checked})")
     if to:
         out.append(f"If released: posted under line {repeats}'s payee and account"
                    + (", not paid (settling never pays a duplicate)" if invoice else ""))
