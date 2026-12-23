@@ -20,6 +20,7 @@ CALL_LABELS = {
     "find_by_receipt": "Look for an order already placed",        # payments: asked first, so nothing is paid twice
     "create_order": "Place the order",
     "adopt_existing_order": "Adopt the order already placed",
+    "count_orders": "Check that only one order was placed",       # after paying: counted at the provider
 }
 
 

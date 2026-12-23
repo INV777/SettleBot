@@ -199,6 +199,64 @@ def test_a_started_payment_is_looked_up_by_the_receipt_it_was_started_with(env):
     assert row["status"] == "CREATED" and row["receipt"] == receipt_for(cfg, key) and orders(provider) == 1  # ty: ignore[not-subscriptable]
 
 
+def _orders_seen(store):
+    return [r["orders"] for r in store.q("SELECT orders FROM order_checks")]
+
+
+def test_orders_are_counted_at_the_provider_after_paying(env, tmp_path, capsys):
+    cfg, store, runner, provider, key = env
+    approvals.record(store, "p1", key, "PAY", "asha", True)
+    # Like Razorpay, a provider that takes a second order with the same receipt. The fake one's own table refuses it.
+    provider.conn.execute("DROP TABLE orders")
+    provider.conn.execute("CREATE TABLE orders (id TEXT, receipt TEXT, amount INTEGER, notes TEXT, created_at TEXT)")
+    settle_run(runner, provider)
+    settle_run(runner, provider)
+    assert orders(provider) == 1 and _orders_seen(store) == [1]
+    assert _count(store, "SELECT COUNT(*) AS n FROM ledger WHERE op='count_orders'") == 1   # once is enough
+
+    provider.create(receipt_for(cfg, key), 4800000, {})   # a second order for the same payment
+    payments.count_orders(store, runner.ledger, provider, "p1", key, receipt_for(cfg, key))
+    report = build_report(store, "p1")
+    assert report["lines"][0]["payment"]["orders"] == 2
+    print_report(report, line_outcomes(store, cfg, "p1", store.items("p1")))
+    assert "[PROBLEM: 2 orders at the provider for this one payment]" in capsys.readouterr().out
+    # Once seen, a second order is never forgotten because a later answer is shorter.
+    provider.conn.execute("DELETE FROM orders WHERE rowid = 2")
+    payments.count_orders(store, runner.ledger, provider, "p1", key, receipt_for(cfg, key))
+    assert _orders_seen(store) == [2]
+
+
+@pytest.mark.parametrize("answer", [payments.PaymentError("HTTP 500"), 0])
+def test_a_count_that_gives_no_answer_never_undoes_the_payment_and_is_made_again(env, monkeypatch, answer):
+    cfg, store, runner, provider, key = env
+    approvals.record(store, "p1", key, "PAY", "asha", True)
+
+    def no_answer(receipt):
+        if isinstance(answer, Exception):
+            raise answer
+        return answer                      # the provider's list doesn't show the new order yet
+
+    with monkeypatch.context() as m:
+        m.setattr(provider, "order_count", no_answer)
+        assert settle_run(runner, provider)["paid"] == 1
+    assert build_report(store, "p1")["lines"][0]["payment"]["orders"] is None and _orders_seen(store) == []
+    assert settle_run(runner, provider)["paid"] == 1       # the next payment run counts it, and pays nothing more
+    assert _orders_seen(store) == [1] and orders(provider) == 1
+
+
+def test_razorpay_orders_are_counted_by_exact_receipt(monkeypatch):
+    monkeypatch.setenv("RAZORPAY_KEY_ID", "rzp_test_x")
+    monkeypatch.setenv("RAZORPAY_KEY_SECRET", "not-a-real-secret")
+    rp, asked = payments.RazorpayOrders({}), []
+
+    def answer(method, path, **kw):
+        asked.append((method, path, kw["params"]["receipt"]))
+        return {"items": [{"receipt": "sb_1"}, {"receipt": "sb_12"}, {"receipt": "sb_1"}]}
+
+    monkeypatch.setattr(rp, "_req", answer)
+    assert rp.order_count("sb_1") == 2 and asked == [("GET", "/orders", "sb_1")]
+
+
 def test_two_approvers_above_threshold(env):
     cfg, store, runner, provider, key = env
     cfg["approvals"]["rules"].append({"action": "PAY", "min_amount_inr": 40000, "approvers": 2})

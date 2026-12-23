@@ -35,6 +35,10 @@ class Provider:
     def create(self, receipt: str, amount_paise: int, notes: dict[str, str]) -> dict:
         raise NotImplementedError
 
+    def order_count(self, receipt: str) -> int:
+        """How many orders the provider itself has for a receipt. Counted there, never from our own rows."""
+        raise NotImplementedError
+
 
 class RazorpayOrders(Provider):
     """Razorpay Orders API, test mode only."""
@@ -63,6 +67,10 @@ class RazorpayOrders(Provider):
                 return o
         return None
 
+    def order_count(self, receipt: str) -> int:
+        data = self._req("GET", "/orders", params={"receipt": receipt, "count": 100})
+        return sum(o.get("receipt") == receipt for o in data.get("items", []))
+
     def create(self, receipt: str, amount_paise: int, notes: dict[str, str]) -> dict:
         return self._req("POST", "/orders", json={"amount": amount_paise, "currency": self.currency,
                                                   "receipt": receipt, "notes": notes})
@@ -82,6 +90,9 @@ class FakeProvider(Provider):
     def find_by_receipt(self, receipt: str) -> dict | None:
         row = self.conn.execute("SELECT id, receipt, amount FROM orders WHERE receipt=?", (receipt,)).fetchone()
         return {"id": row[0], "receipt": row[1], "amount": row[2]} if row else None
+
+    def order_count(self, receipt: str) -> int:
+        return int(self.conn.execute("SELECT COUNT(*) FROM orders WHERE receipt=?", (receipt,)).fetchone()[0])
 
     def create(self, receipt: str, amount_paise: int, notes: dict[str, str]) -> dict:
         if self.slow:
@@ -147,6 +158,27 @@ def _own_row(store: Store, run_id: str, item_key: str) -> dict:
     return dict(row)
 
 
+def count_orders(store: Store, ledger: Ledger, provider: Provider, run_id: str, item_key: str, receipt: str) -> None:
+    """After a payment is recorded, count its orders at the provider: the one place a double payment shows. The answer
+    is kept in order_checks for the report and the console, which flag more than one.
+
+    The payment is already made and recorded, so a failure here is logged and changes nothing about it. It stays
+    unchecked, and the next payment run counts it. So does a count of none, right after the order was placed: the
+    provider's list has not caught up yet, and that says nothing about a second order."""
+    t0, n, problem = time.monotonic(), 0, None
+    try:
+        n = provider.order_count(receipt)
+    except (PaymentError, requests.RequestException, sqlite3.Error, ValueError) as e:
+        problem = f"{type(e).__name__}: {e}"[:200]
+    ledger.record(provider=provider.name, op="count_orders", ok=problem is None, item_key=item_key, step="pay",
+                  latency_ms=int((time.monotonic() - t0) * 1000), detail=problem or f"{receipt}: {n}")
+    if n:
+        with store.tx() as c:  # MAX: a later, lower count never hides a second order once seen
+            c.execute("INSERT INTO order_checks (run_id, item_key, orders, checked_at) VALUES (?,?,?,?) "
+                      "ON CONFLICT(run_id, item_key) DO UPDATE SET orders=MAX(orders, excluded.orders), "
+                      "checked_at=excluded.checked_at", (run_id, item_key, n, now_iso()))
+
+
 def settle(store: Store, ledger: Ledger, provider: Provider, cfg: dict[str, Any], run_id: str,
            item_key: str, amount_paise: int, notes: dict[str, str], may_create: bool = True) -> dict | None:
     """Pay once. With may_create=False (the vendor is on hold) nothing new is sent: a payment that was already
@@ -159,9 +191,15 @@ def settle(store: Store, ledger: Ledger, provider: Provider, cfg: dict[str, Any]
     order and there was no row of this run's to record it in.
 
     A payment this run started is looked up by the receipt it was started with, not one made from today's config, so
-    a changed receipt prefix finds the order it may already have placed instead of placing another."""
+    a changed receipt prefix finds the order it may already have placed instead of placing another.
+
+    Once paid, its orders are counted at the provider (count_orders). A payment whose count a crash or an error cut off
+    is counted by the next payment run."""
     row = store.one("SELECT * FROM payments WHERE run_id=? AND item_key=?", (run_id, item_key))
     if row and row["status"] == "CREATED":
+        if row["provider"] == provider.name and not store.one(
+                "SELECT 1 FROM order_checks WHERE run_id=? AND item_key=?", (run_id, item_key)):
+            count_orders(store, ledger, provider, run_id, item_key, row["receipt"])
         return dict(row)
     if row is None:
         other = paid_in_another_run(store, run_id, item_key)
@@ -199,4 +237,5 @@ def settle(store: Store, ledger: Ledger, provider: Provider, cfg: dict[str, Any]
     with store.tx() as c:
         c.execute("UPDATE payments SET status='CREATED', provider_id=?, updated_at=? WHERE run_id=? AND item_key=?",
                   (existing.get("id"), now_iso(), run_id, item_key))
+    count_orders(store, ledger, provider, run_id, item_key, receipt)
     return _own_row(store, run_id, item_key)

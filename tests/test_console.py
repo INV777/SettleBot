@@ -129,11 +129,14 @@ def test_invoice_is_paid_once_however_often_you_settle(client):
     assert d["lines"][0]["payment"]["status"] == "CREATED" and d["totals"]["paid_twice"] == 0
     orders = sqlite3.connect(client.data_dir / "fake_provider.db").execute("SELECT COUNT(*) FROM orders").fetchone()[0]
     assert orders == 1
-    # The list of calls says what paying did, in plain words: asked the provider first, then placed one order.
+    # The list of calls says what paying did, in plain words: asked the provider first, placed one order, then counted
+    # the orders there. Settling again finds that done.
     info = client.get("/api/info").json()
     paying = [(info["step_labels"][c["step"]], info["call_labels"][c["op"]], c["provider"])
               for c in client.get(f"/api/runs/{run}/ledger").json() if c["step"] == "pay"]
-    assert paying == [("Pay", "Look for an order already placed", "fake"), ("Pay", "Place the order", "fake")]
+    assert paying == [("Pay", "Look for an order already placed", "fake"), ("Pay", "Place the order", "fake"),
+                      ("Pay", "Check that only one order was placed", "fake")]
+    assert d["lines"][0]["payment"]["orders"] == 1 and d["totals"]["payments_not_counted"] == 0
     # Charged once, when it was paid, however often the settle worker ran.
     assert d["lines"][0]["charge"]["outcome"] == "paid" and d["unit_economics"]["finished_lines"] == 1
     db = sqlite3.connect(client.data_dir / "console.db", isolation_level=None)
@@ -248,7 +251,8 @@ def test_payment_cut_off_by_a_crash_can_be_resumed_and_is_paid_once(client, tmp_
     assert provider_orders() == 1                # found at the provider and adopted, never placed again
     info = client.get("/api/info").json()        # ... which the list of calls says in plain words
     paying = [info["call_labels"][c["op"]] for c in client.get(f"/api/runs/{run}/ledger").json() if c["step"] == "pay"]
-    assert paying[-2:] == ["Look for an order already placed", "Adopt the order already placed"]
+    assert paying[-3:] == ["Look for an order already placed", "Adopt the order already placed",
+                           "Check that only one order was placed"]
     assert d["lines"][0]["charge"]["outcome"] == "paid" and d["unit_economics"]["finished_lines"] == 1
     listed = next(r for r in client.get("/api/runs").json() if r["run_id"] == run)
     assert listed["payments_in_flight"] == []
@@ -524,3 +528,21 @@ def test_public_demo_starts_with_finished_example_runs(tmp_path, monkeypatch):
     # A restart with runs already present does not add more.
     with TestClient(create_app(data_dir=tmp_path / "d", config_path=ROOT / "config.yaml", demo=True)) as c:
         assert len(c.get("/api/runs").json()) == 2
+
+
+def test_a_real_double_payment_is_reported(client, tmp_path):
+    """"paid_twice" counted this run's payment rows per line, which the table's key caps at one, so it could never be
+    anything but 0. It now comes from the provider's own orders. Here the provider, like Razorpay, holds two orders with
+    one receipt (the simulated provider's own table refuses that)."""
+    run = start(client, sample="invoices", mode="fixtures")
+    wait_idle(client, run)
+    key = Store(tmp_path / "data" / "console.db").items(run)[0]["item_key"]
+    con = sqlite3.connect(tmp_path / "data" / "fake_provider.db")
+    con.execute("CREATE TABLE orders (id TEXT, receipt TEXT, amount INTEGER, notes TEXT, created_at TEXT)")
+    con.executemany("INSERT INTO orders VALUES (?, ?, 4800000, '{}', 'x')", [(i, "sb_" + key[:32]) for i in ("o1", "o2")])
+    con.commit()
+    con.close()
+    client.post(f"/api/runs/{run}/decisions", json={"line": 1, "action": "PAY", "approve": True, "approver": "Asha"})
+    assert client.post(f"/api/runs/{run}/settle").status_code == 200
+    d = wait_idle(client, run)
+    assert d["totals"]["paid_twice"] == 1 and d["lines"][0]["payment"]["orders"] == 2

@@ -91,6 +91,15 @@ CREATE TABLE IF NOT EXISTS payments (
 );
 -- Another run's payment of the same line (payments.paid_in_another_run), looked up for every line on each check.
 CREATE INDEX IF NOT EXISTS payments_item ON payments (item_key);
+CREATE TABLE IF NOT EXISTS order_checks (
+    -- How many orders the provider has for a payment's receipt, counted there after paying (payments.count_orders).
+    -- More than one is a double payment. The payments table can't show that: it holds one row per line.
+    run_id TEXT NOT NULL,
+    item_key TEXT NOT NULL,
+    orders INTEGER NOT NULL,           -- the most ever seen
+    checked_at TEXT NOT NULL,
+    PRIMARY KEY (run_id, item_key)
+);
 CREATE TABLE IF NOT EXISTS account_names (
     -- Bank details whose holder name the bank confirmed as the vendor's: not checked again.
     vendor_id TEXT NOT NULL,
@@ -185,7 +194,7 @@ class Store:
         """Remove every row of one run (public demo clean-up)."""
         with self.tx() as c:
             for table in ("ledger", "payments", "approvals", "journal", "evidence", "steps", "items", "runs",
-                          "account_names", "charges"):
+                          "account_names", "charges", "order_checks"):
                 c.execute(f"DELETE FROM {table} WHERE run_id=?", (run_id,))
 
     def close(self) -> None:
