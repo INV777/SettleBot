@@ -14,16 +14,10 @@ from .entities import canonical, corroborates
 from .grounding import name_in_passage, passage_in_body
 from .ledger import Guard, Ledger, LimitReached
 from .models import Citation, Decision, LineItem, Status, sha256
-from .normalize import (
-    financial_year,
-    fingerprint,
-    invoice_number,
-    invoice_number_forms,
-    invoice_number_key,
-    normalize_descriptor,
-)
+from .normalize import fingerprint, invoice_number, invoice_number_key, normalize_descriptor
 from .pii_guard import mask_account
 from .rechecks import hold_invoice, holds_for_item, open_holds
+from .same_invoice import financial_year, invoice_number_forms
 from .sources import SourceContext, build_sources
 from .sources.base import PermanentError, source_label, source_record
 from .store import Store, now_iso
@@ -140,10 +134,14 @@ class Runner:
             for r in self.store.q("SELECT line_no, raw_json FROM items WHERE run_id=? AND kind='invoice' "
                                   "AND line_no < ? ORDER BY line_no", (self.run_id, item.line_no)):
                 earlier = LineItem.from_dict(r["line_no"], json.loads(r["raw_json"]))
-                if invoice_number_key(earlier) == inv_key or (
-                        earlier.vendor_id == item.vendor_id and invoice_number_forms(earlier) & invoice_number_forms(item)):
-                    return {"duplicate_of_line": r["line_no"], "amount_differs": earlier.amount_paise != item.amount_paise,
+                if invoice_number_key(earlier) == inv_key:
+                    return {"duplicate_of_line": r["line_no"], "amount_differs": True,
                             "earlier_amount_inr": earlier.amount_inr, **self._unkeyed(item, r)}, []
+            for earlier in self._earlier_invoices(item):  # the same number typed another way: 2026-27/045 and 2026-27/45
+                if earlier.vendor_id == item.vendor_id and invoice_number_forms(earlier) & invoice_number_forms(item):
+                    row = {"line_no": earlier.line_no, "raw_json": json.dumps(earlier.raw)}
+                    return {"duplicate_of_line": earlier.line_no, "amount_differs": earlier.amount_paise != item.amount_paise,
+                            "earlier_amount_inr": earlier.amount_inr, **self._unkeyed(item, row)}, []
         # The same GSTIN and invoice number under another vendor record (or under none) is found later, by
         # step_bank_check, once this line has been checked in full: see same_invoice_hold.
         return {"duplicate_of_line": None}, []
@@ -163,23 +161,47 @@ class Runner:
         return self._gstin_cache[item.line_no]
 
     def _same_invoice(self, item: LineItem) -> dict[str, Any] | None:
-        """The first earlier invoice with this one's number and a GSTIN it shares (shared_gstin), or, when one of the two
-        has no GSTIN to compare, the same bank account and IFSC, entered under another vendor record or under none, with where each line's GSTIN comes from and how that line ended. Earlier lines
+        """The first earlier invoice with this one's number and a GSTIN it shares (shared_gstin), entered under another
+        vendor record or under none, with where each line's GSTIN comes from and how that line ended. Earlier lines
         are final by now (lines run in order), and this reads only the items table, so a resumed run finds it too."""
-        numbers, mine = invoice_number_forms(item), self._gstins(item)
-        account = account_and_ifsc(item.bank_account)
+        number, mine = invoice_number(item), self._gstins(item)
+        if not number or not any(mine):
+            return None
         for r in self.store.q("SELECT line_no, raw_json, status FROM items WHERE run_id=? AND kind='invoice' "
                               "AND line_no < ? ORDER BY line_no", (self.run_id, item.line_no)):
             earlier = LineItem.from_dict(r["line_no"], json.loads(r["raw_json"]))
+            if invoice_number(earlier) != number:
+                continue
+            theirs = self._gstins(earlier)
+            g = shared_gstin(mine, theirs)
+            if g:
+                return {"line": r["line_no"], "gstin": g, "status": r["status"], "amount_inr": earlier.amount_inr,
+                        "date": earlier.date, "vendor_id": earlier.vendor_id, "own": mine[0], "their_own": theirs[0]}
+        return None
+
+    def _earlier_invoices(self, item: LineItem) -> list[LineItem]:
+        """The invoices on earlier lines of this run, as stored."""
+        rows = self.store.q("SELECT line_no, raw_json FROM items WHERE run_id=? AND kind='invoice' AND line_no < ? "
+                            "ORDER BY line_no", (self.run_id, item.line_no))
+        return [LineItem(line_no=r["line_no"], kind="invoice", date=str(raw.get("date", "")), description="",
+                         amount_inr=float(raw.get("amount_inr", raw.get("amount")) or 0), raw=raw,
+                         vendor_id=raw.get("vendor_id"), invoice_no=raw.get("invoice_no"),
+                         bank_account=raw.get("bank_account")) for r in rows for raw in [json.loads(r["raw_json"])]]
+
+    def _same_invoice_by_account(self, item: LineItem) -> dict[str, Any] | None:
+        """As _same_invoice, for two more cases: a number typed another way, and two lines that can't be told apart by
+        GSTIN because one has none, but that share a bank account and IFSC (one vendor set up twice)."""
+        numbers, mine, account = invoice_number_forms(item), self._gstins(item), account_and_ifsc(item.bank_account)
+        for earlier in self._earlier_invoices(item):
             if not invoice_number_forms(earlier) & numbers:
                 continue
             theirs = self._gstins(earlier)
             g = shared_gstin(mine, theirs)
-            same_account = (not (any(mine) and any(theirs)) and bool(account[0])
-                            and account == account_and_ifsc(earlier.bank_account))
-            if g or same_account:
-                return {"line": r["line_no"], "gstin": g, "status": r["status"], "amount_inr": earlier.amount_inr,
-                        "date": earlier.date, "vendor_id": earlier.vendor_id, "own": mine[0], "their_own": theirs[0]}
+            if g or (not (any(mine) and any(theirs)) and account[0] and account == account_and_ifsc(earlier.bank_account)):
+                row = self.store.one("SELECT status FROM items WHERE run_id=? AND line_no=?", (self.run_id, earlier.line_no))
+                return {"line": earlier.line_no, "gstin": g, "status": row["status"] if row else None,
+                        "amount_inr": earlier.amount_inr, "date": earlier.date, "vendor_id": earlier.vendor_id,
+                        "own": mine[0], "their_own": theirs[0]}
         return None
 
     def step_resolve(self, item: LineItem, key: str, done: dict, attempt: int):
@@ -272,7 +294,7 @@ class Runner:
         if self.account_names and item.kind == "invoice" and d.status == Status.VERIFIED:
             d, effects = self._account_holder(key, d, attempt)
         if item.kind == "invoice" and d.status == Status.VERIFIED:  # last, so it never replaces a stronger hold
-            twin = self._same_invoice(item)
+            twin = self._same_invoice(item) or self._same_invoice_by_account(item)
             if twin:
                 d = same_invoice_hold(d, twin, item)
         effects.append(("UPDATE items SET status=?, decision_json=?, updated_at=datetime('now') WHERE run_id=? "
@@ -559,7 +581,7 @@ def settle_run(runner: Runner, provider, ask=None, approver: str | None = None) 
         key = it["item_key"]
         other = paid_in_another_run(store, run_id, key) if it["kind"] == "invoice" else None
         if other:
-            # The same invoice was paid (or its payment started) in another run: it is never paid here,
+            # The same line of the same file was paid (or its payment started) in another run: it is never paid here,
             # and nobody is asked to approve it (pending_actions), whatever this run's approvals or checks say.
             counts["paid_elsewhere" if other["status"] == "CREATED" else "paying_elsewhere"] += 1
         elif it["kind"] == "invoice" and it["status"] == "VERIFIED":

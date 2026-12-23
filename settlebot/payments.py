@@ -6,27 +6,21 @@
    if it exists it is adopted, and only if it does not is a new order created.
 3. The receipt depends only on the file and the line, so a line has one payment across runs: another run of the same
    file finds the first run's payment and never pays or adopts it (paid_in_another_run). The same goes for the same
-   invoice in another file, matched on its number and its vendor.
+   invoice in another file (same_invoice.py).
 """
 from __future__ import annotations
 
 import json
-import re
 import sqlite3
 import time
-from collections.abc import Callable
-from datetime import date
-from functools import lru_cache
 from pathlib import Path
-from typing import Any, NamedTuple
+from typing import Any
 
 import requests
 
-from .bank_names import account_and_ifsc
 from .config import env
 from .ledger import Ledger
-from .normalize import financial_year, invoice_number_runs
-from .registry_ids import compact, gstin_problem
+from .same_invoice import other_run_payment, other_run_payments
 from .store import Store, now_iso
 
 
@@ -118,74 +112,6 @@ def receipt_for(cfg: dict[str, Any], item_key: str) -> str:
     return receipt
 
 
-class _Invoice(NamedTuple):
-    number: str
-    vendor: str
-    gstin: str
-    account: tuple[str, str]
-    amount: Any
-    day: date | None
-
-
-@lru_cache(maxsize=65536)
-def _invoice(raw_json: str) -> _Invoice:
-    raw = json.loads(raw_json)
-    gstin = compact(raw.get("gstin"))
-    try:
-        day = date.fromisoformat(str(raw.get("date"))[:10])
-    except ValueError:
-        day = None
-    return _Invoice(invoice_number_runs(raw.get("invoice_no")), str(raw.get("vendor_id") or "").strip(),
-                    gstin if gstin and not gstin_problem(gstin) else "", account_and_ifsc(raw.get("bank_account")),
-                    raw.get("amount_inr", raw.get("amount")), day)
-
-
-def _same_invoice(a: _Invoice, b: _Invoice) -> bool:
-    """Whether two verified invoices in different files are one invoice: the same number from the same supplier. When both
-    show a GSTIN, that decides, as two registrations of one company number their invoices apart; otherwise the same
-    vendor ID or the same bank account does (a verified invoice's account is the vendor's own). A supplier may start its
-    numbers again each financial year, so across years only the same amount within 90 days counts (a copy sent again in
-    April). A date that can't be read counts as the same year: a doubt stops a payment rather than sending it twice."""
-    if not a.number or a.number != b.number:
-        return False
-    if a.gstin and b.gstin:
-        if a.gstin != b.gstin:
-            return False
-    elif not ((a.vendor and a.vendor == b.vendor) or (a.account[0] and a.account == b.account)):
-        return False
-    if a.day is None or b.day is None or financial_year(a.day) == financial_year(b.day):
-        return True
-    return a.amount == b.amount and abs((a.day - b.day).days) <= 90
-
-
-# Other runs' payments with their invoices, oldest first. instr() skips invoices whose number can't match before Python
-# reads them: a large books database is searched for every line.
-_PAID_INVOICES = ("SELECT p.*, i.raw_json AS invoice_json FROM payments p JOIN items i ON i.run_id = p.run_id "
-                  "AND i.item_key = p.item_key WHERE p.run_id <> ? AND i.kind = 'invoice' AND instr(i.raw_json, ?) "
-                  "ORDER BY p.created_at, p.run_id, i.line_no")
-
-
-def _payment(row: Any) -> dict:
-    return {k: v for k, v in dict(row).items() if k != "invoice_json"}
-
-
-def _other_run_payment(q: Callable[..., Any], run_id: str, item_key: str) -> dict | None:
-    """The first payment another run made or started for this line or for the same invoice in another file, the line's
-    own first, then the oldest. q runs a query: the store's, or a write transaction's own."""
-    row = q("SELECT * FROM payments WHERE item_key=? AND run_id<>? ORDER BY created_at, run_id LIMIT 1",
-            (item_key, run_id)).fetchone()
-    if row:
-        return dict(row)
-    mine = q("SELECT raw_json FROM items WHERE run_id=? AND item_key=? AND kind='invoice' AND status='VERIFIED'",
-             (run_id, item_key)).fetchone()
-    if not mine or not _invoice(mine["raw_json"]).number:
-        return None
-    this = _invoice(mine["raw_json"])
-    digits = max(re.findall(r"[0-9]+", this.number), key=len, default="")
-    return next((_payment(r) for r in q(_PAID_INVOICES, (run_id, digits)) if _same_invoice(this, _invoice(r["invoice_json"]))),
-                None)
-
-
 def paid_in_another_run(store: Store, run_id: str, item_key: str) -> dict | None:
     """The payment another run made or started for this line, or for the same invoice in another file, when this run has
     none of its own; else None.
@@ -198,11 +124,11 @@ def paid_in_another_run(store: Store, run_id: str, item_key: str) -> dict | None
     it, and line_outcomes, settle_run, build_report and billing all say where it was paid or is being paid.
 
     The same invoice in another file (a corrected export, overlapping months) has another item key and receipt, so it is
-    matched on its number and its supplier (_same_invoice). Only a verified line could be
-    paid, so only a verified line is matched that way: one held for a reason of its own keeps saying so."""
+    matched on its number and its supplier (same_invoice.py). Only a verified line could be paid, so only a verified line
+    is matched that way: one held for a reason of its own keeps saying so."""
     if store.one("SELECT 1 FROM payments WHERE run_id=? AND item_key=?", (run_id, item_key)):
         return None
-    return _other_run_payment(store.conn.execute, run_id, item_key)
+    return other_run_payment(store.conn.execute, run_id, item_key)
 
 
 def paid_in_other_runs(store: Store, run_id: str) -> dict[str, dict]:
@@ -213,17 +139,7 @@ def paid_in_other_runs(store: Store, run_id: str) -> dict[str, dict]:
                      "WHERE p.run_id <> ? ORDER BY p.created_at, p.run_id", (run_id, run_id)):
         if r["item_key"] not in own:
             out.setdefault(r["item_key"], dict(r))
-    paid: dict[str, list[Any]] = {}
-    for r in store.q(_PAID_INVOICES, (run_id, "")):
-        paid.setdefault(_invoice(r["invoice_json"]).number, []).append(r)
-    for it in store.q("SELECT item_key, raw_json FROM items WHERE run_id=? AND kind='invoice' AND status='VERIFIED'",
-                      (run_id,)) if paid else []:
-        this = _invoice(it["raw_json"])
-        if it["item_key"] not in own and it["item_key"] not in out:
-            same = next((r for r in paid.get(this.number, []) if _same_invoice(this, _invoice(r["invoice_json"]))), None)
-            if same:
-                out[it["item_key"]] = _payment(same)
-    return out
+    return out | other_run_payments(store, run_id, own | out.keys())
 
 
 def _own_row(store: Store, run_id: str, item_key: str) -> dict:
@@ -257,7 +173,7 @@ def settle(store: Store, ledger: Ledger, provider: Provider, cfg: dict[str, Any]
             # Checked again inside the write transaction that records this payment as started: another run's worker
             # may have started paying the same line since the check above, under any receipt prefix. The write lock
             # (BEGIN IMMEDIATE) leaves no gap between this check and the insert, so only one run ever sends it.
-            taken = _other_run_payment(c.execute, run_id, item_key)
+            taken = other_run_payment(c.execute, run_id, item_key)
             if taken is None:
                 c.execute("INSERT OR IGNORE INTO payments (run_id, item_key, receipt, status, provider, amount_paise,"
                           " created_at, updated_at) VALUES (?,?,?,?,?,?,?,?)",

@@ -13,7 +13,6 @@ from typing import Any
 from .entities import canonical
 from .lookalike import compare_domains, compare_names, core_name, email_domain
 from .models import Decision, LineItem, Status
-from .normalize import invoice_number_forms
 from .pii_guard import mask_account
 from .registry_ids import compact, gstin_problem, mask_pan, pan_of_gstin, pan_problem, state_of_gstin
 
@@ -305,7 +304,7 @@ def check_invoice(item: LineItem, decision: Decision, master: dict[str, dict[str
         decision.missing = ids.problems
         decision.explanation = "A GSTIN or PAN on this invoice or in the vendor master is not valid. Held for a person."
         return decision
-    if not invoice_number_forms(item):
+    if not re.search(r"[^\W_]", str(item.invoice_no or "")):  # no letter or digit
         decision.status = Status.CANNOT_VERIFY
         decision.missing = ["The invoice has no invoice number, so there is no telling whether it was paid before."]
         decision.explanation = "No invoice number. Held for a person."

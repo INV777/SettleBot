@@ -95,7 +95,7 @@ BANK = {"account_number": "99887766554433", "ifsc": "HDFC0001234"}
     ({"date": "2026-03-31"}, {"date": "2026-04-02", "amount_inr": 9000}, False),
     ({"invoice_no": ""}, {"invoice_no": ""}, False)])
 def test_which_invoices_are_one(a, b, same):
-    from settlebot.payments import _invoice, _same_invoice
+    from settlebot.same_invoice import _invoice, _same_invoice
     x, y = (_invoice(json.dumps(invoice(**{"invoice_no": "INV-101", **c}))) for c in (a, b))
     assert _same_invoice(x, y) is _same_invoice(y, x) is same
 
