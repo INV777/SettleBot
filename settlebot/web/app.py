@@ -468,7 +468,9 @@ def create_app(data_dir: str | Path | None = None, config_path: str | Path | Non
                "posted_twice": store.one("SELECT COUNT(*) AS n FROM (SELECT item_key FROM journal WHERE run_id=? "
                                          "GROUP BY item_key HAVING COUNT(*) > 1)", (run_id,))["n"],  # ty: ignore[not-subscriptable]
                "paid_twice": sum(((row["payment"] or {}).get("orders") or 0) > 1 for row in report["lines"]),
+               # ... only those this run's provider can count.
                "payments_not_counted": sum(bool(row["payment"]) and row["payment"]["status"] == "CREATED"
+                                           and row["payment"]["provider"] == meta.get("pay_provider")
                                            and row["payment"]["orders"] is None for row in report["lines"])},
             "log": workers.log_tail(run_id) if worker["exit_code"] not in (None, 0) else "",
         }

@@ -101,7 +101,7 @@ Files from a bank or accounts package are read before step 1 by `settlebot/impor
   1. Write `IN_FLIGHT` with receipt `sb_` + 32 hex characters (under Razorpay's 40-character limit).
   2. On restart, look up the receipt it was started with at Razorpay first, and adopt the order if it exists.
   3. Create a new order only if none exists.
-  4. Count the receipt's orders at the provider and keep the answer. More than one is a double payment: the terminal, `report.json` (`payment.orders`) and the run page all say so. If the count fails, the payment stands and the next payment run counts it.
+  4. Once everything payable is paid, count each receipt's orders at the provider and keep the answer. More than one is a double payment: the terminal, `report.json` (`payment.orders`) and the run page all say so. The provider's list can lag, so payment runs in the first 10 minutes count again. If a count fails, the payment stands and the next payment run counts it.
 - **One payment per line across runs.** The receipt depends only on the file and the line, so the same file run again under a new run id has the same receipts. Such a run never pays or adopts a line another run paid or started paying: it asks no one to approve it, and says "paid in another run" (or "being paid" until that run confirms it). Before it records a payment as started, a run checks for another run's payment of the line inside the same write transaction, so two workers can't both send it, even under different receipt prefixes. The line is charged by the run that paid it.
 
 ## Approvals and privacy

@@ -12,6 +12,7 @@ from __future__ import annotations
 import json
 import sqlite3
 import time
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -158,25 +159,36 @@ def _own_row(store: Store, run_id: str, item_key: str) -> dict:
     return dict(row)
 
 
-def count_orders(store: Store, ledger: Ledger, provider: Provider, run_id: str, item_key: str, receipt: str) -> None:
-    """After a payment is recorded, count its orders at the provider: the one place a double payment shows. The answer
-    is kept in order_checks for the report and the console, which flag more than one.
+# A provider's list can lag behind the orders it takes, which is also how a restarted payment could miss its first order
+# and place a second. So a count of one is final only once the payment is this old; before that, each run counts again.
+COUNT_SETTLES_AFTER = timedelta(minutes=10)
 
-    The payment is already made and recorded, so a failure here is logged and changes nothing about it. It stays
-    unchecked, and the next payment run counts it. So does a count of none, right after the order was placed: the
-    provider's list has not caught up yet, and that says nothing about a second order."""
-    t0, n, problem = time.monotonic(), 0, None
-    try:
-        n = provider.order_count(receipt)
-    except (PaymentError, requests.RequestException, sqlite3.Error, ValueError) as e:
-        problem = f"{type(e).__name__}: {e}"[:200]
-    ledger.record(provider=provider.name, op="count_orders", ok=problem is None, item_key=item_key, step="pay",
-                  latency_ms=int((time.monotonic() - t0) * 1000), detail=problem or f"{receipt}: {n}")
-    if n:
-        with store.tx() as c:  # MAX: a later, lower count never hides a second order once seen
-            c.execute("INSERT INTO order_checks (run_id, item_key, orders, checked_at) VALUES (?,?,?,?) "
-                      "ON CONFLICT(run_id, item_key) DO UPDATE SET orders=MAX(orders, excluded.orders), "
-                      "checked_at=excluded.checked_at", (run_id, item_key, n, now_iso()))
+
+def count_orders(store: Store, ledger: Ledger, provider: Provider, run_id: str) -> None:
+    """Count the orders the provider has for each payment this run has made: the one place a double payment shows. The
+    answers are kept in order_checks for the report and the console, which flag more than one.
+
+    Called once everything payable is paid. The payments are already recorded, so whatever goes wrong here is logged and
+    changes nothing about them: a payment with no answer stays uncounted, and the next payment run counts it. A count of
+    none is no answer either, since the provider's list hasn't caught up with an order we know it took."""
+    for p in store.q("SELECT p.*, c.orders, c.checked_at FROM payments p LEFT JOIN order_checks c ON c.run_id = p.run_id "
+                     "AND c.item_key = p.item_key WHERE p.run_id=? AND p.status='CREATED' AND p.provider=? "
+                     "ORDER BY p.created_at, p.item_key", (run_id, provider.name)):
+        if p["orders"] and (p["orders"] > 1 or datetime.fromisoformat(p["checked_at"])
+                            >= datetime.fromisoformat(p["updated_at"]) + COUNT_SETTLES_AFTER):
+            continue
+        t0, n, problem = time.monotonic(), 0, None
+        try:
+            n = provider.order_count(p["receipt"])
+        except Exception as e:  # noqa: BLE001 - any odd answer: a check after the fact must not stop a payment run
+            problem = f"{type(e).__name__}: {e}"[:200]
+        ledger.record(provider=provider.name, op="count_orders", ok=problem is None, item_key=p["item_key"], step="pay",
+                      latency_ms=int((time.monotonic() - t0) * 1000), detail=problem or f"{p['receipt']}: {n}")
+        if n:
+            with store.tx() as c:  # MAX: a later, lower count never hides a second order once seen
+                c.execute("INSERT INTO order_checks (run_id, item_key, orders, checked_at) VALUES (?,?,?,?) "
+                          "ON CONFLICT(run_id, item_key) DO UPDATE SET orders=MAX(orders, excluded.orders), "
+                          "checked_at=excluded.checked_at", (run_id, p["item_key"], n, now_iso()))
 
 
 def settle(store: Store, ledger: Ledger, provider: Provider, cfg: dict[str, Any], run_id: str,
@@ -191,15 +203,9 @@ def settle(store: Store, ledger: Ledger, provider: Provider, cfg: dict[str, Any]
     order and there was no row of this run's to record it in.
 
     A payment this run started is looked up by the receipt it was started with, not one made from today's config, so
-    a changed receipt prefix finds the order it may already have placed instead of placing another.
-
-    Once paid, its orders are counted at the provider (count_orders). A payment whose count a crash or an error cut off
-    is counted by the next payment run."""
+    a changed receipt prefix finds the order it may already have placed instead of placing another."""
     row = store.one("SELECT * FROM payments WHERE run_id=? AND item_key=?", (run_id, item_key))
     if row and row["status"] == "CREATED":
-        if row["provider"] == provider.name and not store.one(
-                "SELECT 1 FROM order_checks WHERE run_id=? AND item_key=?", (run_id, item_key)):
-            count_orders(store, ledger, provider, run_id, item_key, row["receipt"])
         return dict(row)
     if row is None:
         other = paid_in_another_run(store, run_id, item_key)
@@ -237,5 +243,4 @@ def settle(store: Store, ledger: Ledger, provider: Provider, cfg: dict[str, Any]
     with store.tx() as c:
         c.execute("UPDATE payments SET status='CREATED', provider_id=?, updated_at=? WHERE run_id=? AND item_key=?",
                   (existing.get("id"), now_iso(), run_id, item_key))
-    count_orders(store, ledger, provider, run_id, item_key, receipt)
     return _own_row(store, run_id, item_key)

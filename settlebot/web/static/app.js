@@ -801,17 +801,19 @@ function readyToSettle(data) {
   return data.lines.filter((l) => l.waiting === "pay" || l.waiting === "post");
 }
 
-const notCountedText = (n) => `${plural(n, "payment has", "payments have")} not been checked for a second order at the provider yet.`;
-
 /* Something happened twice. Orders are counted at the provider after paying, so this catches a real double payment. */
 function problemHtml(data) {
   const t = data.totals;
-  if (!t || !(t.posted_twice || t.paid_twice)) return "";
+  if (!t || data.worker.running) return "";
+  // Counting comes last in a payment run, so a crash can cut it off. "Pay approved invoices" does it too when shown.
+  const uncounted = !t.payments_not_counted ? "" : `<div class="worker"><p>${plural(t.payments_not_counted, "payment has", "payments have")} not been checked for a second order at the provider yet.</p>
+    ${readyToSettle(data).length || (data.recovery || {}).can_resume ? "" : `<button class="primary" data-act="settle">Check payments</button>`}</div>`;
+  if (!(t.posted_twice || t.paid_twice)) return uncounted;
   const twice = data.lines.filter((l) => l.payment && l.payment.orders > 1);
   const out = [];
   if (twice.length) out.push(`The provider has more than one order for ${twice.map((l) => `line ${l.line} (${l.payment.orders} orders, receipt ${esc(l.payment.receipt)})`).join(", ")}. Check with the provider before anything else is paid.`);
   if (t.posted_twice) out.push(`${plural(t.posted_twice, "line was", "lines were")} posted to the books twice.`);
-  return `<div class="worker is-crashed" role="alert"><p><b>Problem found.</b> ${out.join(" ")}</p></div>`;
+  return `<div class="worker is-crashed" role="alert"><p><b>Problem found.</b> ${out.join(" ")}</p></div>${uncounted}`;
 }
 
 /* After a crash: what the resumed worker had to redo. While it is still running, only say what it has redone so
@@ -827,7 +829,6 @@ function recoveryText(m, t, running) {
   if (t && !running && !t.posted_twice && !t.paid_twice) {
     out += t.payments_not_counted ? "No duplicate postings detected." : "No duplicate postings or payments detected.";
   }
-  if (t && !running && t.payments_not_counted) out += ` ${notCountedText(t.payments_not_counted)}`;
   return out;
 }
 

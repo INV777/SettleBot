@@ -535,7 +535,7 @@ def settle_run(runner: Runner, provider, ask=None, approver: str | None = None) 
     """Pay approved invoices and post approved duplicate releases. `ask(card) -> (yes, reason)`
     is called for pending actions when a person is at the terminal; otherwise they wait."""
     from . import approvals
-    from .payments import paid_in_another_run, settle
+    from .payments import count_orders, paid_in_another_run, settle
 
     store, cfg, run_id = runner.store, runner.cfg, runner.run_id
     counts = {"paid": 0, "paid_elsewhere": 0, "paying_elsewhere": 0, "released": 0, "waiting": 0, "rejected": 0,
@@ -596,5 +596,6 @@ def settle_run(runner: Runner, provider, ask=None, approver: str | None = None) 
                 counts["waiting"] += 1
             else:
                 counts["rejected"] += 1
+    count_orders(store, runner.ledger, provider, run_id)
     store.export_ledger_jsonl(run_id, runner.ledger_path())
     return counts

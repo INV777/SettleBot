@@ -203,31 +203,43 @@ def _orders_seen(store):
     return [r["orders"] for r in store.q("SELECT orders FROM order_checks")]
 
 
-def test_orders_are_counted_at_the_provider_after_paying(env, tmp_path, capsys):
-    cfg, store, runner, provider, key = env
-    approvals.record(store, "p1", key, "PAY", "asha", True)
-    # Like Razorpay, a provider that takes a second order with the same receipt. The fake one's own table refuses it.
+def _razorpay_like(provider):
+    """Takes a second order with the same receipt, as Razorpay does. The fake provider's own table refuses one."""
     provider.conn.execute("DROP TABLE orders")
     provider.conn.execute("CREATE TABLE orders (id TEXT, receipt TEXT, amount INTEGER, notes TEXT, created_at TEXT)")
-    settle_run(runner, provider)
+
+
+def test_a_second_order_at_the_provider_is_reported(env, capsys):
+    cfg, store, runner, provider, key = env
+    approvals.record(store, "p1", key, "PAY", "asha", True)
+    _razorpay_like(provider)
     settle_run(runner, provider)
     assert orders(provider) == 1 and _orders_seen(store) == [1]
-    assert _count(store, "SELECT COUNT(*) AS n FROM ledger WHERE op='count_orders'") == 1   # once is enough
-
-    provider.create(receipt_for(cfg, key), 4800000, {})   # a second order for the same payment
-    payments.count_orders(store, runner.ledger, provider, "p1", key, receipt_for(cfg, key))
+    # The provider's list was behind: it now shows an earlier order that a restarted payment didn't find.
+    provider.create(receipt_for(cfg, key), 4800000, {})
+    settle_run(runner, provider)
     report = build_report(store, "p1")
     assert report["lines"][0]["payment"]["orders"] == 2
     print_report(report, line_outcomes(store, cfg, "p1", store.items("p1")))
     assert "[PROBLEM: 2 orders at the provider for this one payment]" in capsys.readouterr().out
     # Once seen, a second order is never forgotten because a later answer is shorter.
     provider.conn.execute("DELETE FROM orders WHERE rowid = 2")
-    payments.count_orders(store, runner.ledger, provider, "p1", key, receipt_for(cfg, key))
+    settle_run(runner, provider)
     assert _orders_seen(store) == [2]
 
 
-@pytest.mark.parametrize("answer", [payments.PaymentError("HTTP 500"), 0])
-def test_a_count_that_gives_no_answer_never_undoes_the_payment_and_is_made_again(env, monkeypatch, answer):
+def test_a_count_made_long_after_paying_is_final(env):
+    cfg, store, runner, provider, key = env
+    approvals.record(store, "p1", key, "PAY", "asha", True)
+    settle_run(runner, provider)
+    store.conn.execute("UPDATE payments SET updated_at='2026-01-01T00:00:00Z'")
+    for _ in range(2):
+        settle_run(runner, provider)
+    assert _count(store, "SELECT COUNT(*) AS n FROM ledger WHERE op='count_orders'") == 1
+
+
+@pytest.mark.parametrize("answer", [payments.PaymentError("HTTP 500"), TypeError("'NoneType' is not iterable"), 0])
+def test_a_count_that_gives_no_answer_never_undoes_the_payment_and_is_made_again(env, monkeypatch, capsys, answer):
     cfg, store, runner, provider, key = env
     approvals.record(store, "p1", key, "PAY", "asha", True)
 
@@ -239,7 +251,10 @@ def test_a_count_that_gives_no_answer_never_undoes_the_payment_and_is_made_again
     with monkeypatch.context() as m:
         m.setattr(provider, "order_count", no_answer)
         assert settle_run(runner, provider)["paid"] == 1
-    assert build_report(store, "p1")["lines"][0]["payment"]["orders"] is None and _orders_seen(store) == []
+    report = build_report(store, "p1")
+    assert report["lines"][0]["payment"]["orders"] is None and _orders_seen(store) == []
+    print_report(report, line_outcomes(store, cfg, "p1", store.items("p1")))
+    assert "[not checked for a second order yet]" in capsys.readouterr().out
     assert settle_run(runner, provider)["paid"] == 1       # the next payment run counts it, and pays nothing more
     assert _orders_seen(store) == [1] and orders(provider) == 1
 
@@ -435,6 +450,7 @@ def test_the_terminal_report_says_what_happened_to_each_line_since_checking(tmp_
     provider = FakeProvider(tmp_path / "remote.db")
     for n, paise in ((1, 4800000), (5, 1850000)):
         settle(store, runner.ledger, provider, cfg, "t1", keys[n], paise, {})
+    payments.count_orders(store, runner.ledger, provider, "t1")   # as settle_run does after paying
     order = {r["item_key"]: r["provider_id"] for r in store.q("SELECT * FROM payments WHERE status='CREATED'")}
 
     capsys.readouterr()

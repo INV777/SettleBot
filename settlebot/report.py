@@ -301,8 +301,9 @@ def _since_checking(r: dict[str, Any], outcome: str) -> str:
     stamps on the line, so the terminal and the console say the same."""
     if outcome == "paid":
         order = (r.get("payment") or {}).get("provider_id")
-        orders = (r.get("payment") or {}).get("orders") or 0
-        twice = f" [PROBLEM: {orders} orders at the provider for this one payment]" if orders > 1 else ""
+        orders = (r.get("payment") or {}).get("orders")
+        twice = ("  [not checked for a second order yet]" if orders is None else
+                 f"  [PROBLEM: {orders} orders at the provider for this one payment]" if orders > 1 else "")
         return (f"[paid {order}]" if order else "[paid]") + twice
     # Another run's payment of the same line is not named by its run id here: the public demo's payment workers print
     # this report into a log a crashed run's page shows, and another visitor's run is private. report.json names it.

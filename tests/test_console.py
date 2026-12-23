@@ -130,12 +130,12 @@ def test_invoice_is_paid_once_however_often_you_settle(client):
     orders = sqlite3.connect(client.data_dir / "fake_provider.db").execute("SELECT COUNT(*) FROM orders").fetchone()[0]
     assert orders == 1
     # The list of calls says what paying did, in plain words: asked the provider first, placed one order, then counted
-    # the orders there. Settling again finds that done.
+    # the orders there. Settling again soon after counts again, in case the provider's list was behind.
     info = client.get("/api/info").json()
     paying = [(info["step_labels"][c["step"]], info["call_labels"][c["op"]], c["provider"])
               for c in client.get(f"/api/runs/{run}/ledger").json() if c["step"] == "pay"]
     assert paying == [("Pay", "Look for an order already placed", "fake"), ("Pay", "Place the order", "fake"),
-                      ("Pay", "Check that only one order was placed", "fake")]
+                      ("Pay", "Count the orders placed", "fake"), ("Pay", "Count the orders placed", "fake")]
     assert d["lines"][0]["payment"]["orders"] == 1 and d["totals"]["payments_not_counted"] == 0
     # Charged once, when it was paid, however often the settle worker ran.
     assert d["lines"][0]["charge"]["outcome"] == "paid" and d["unit_economics"]["finished_lines"] == 1
@@ -252,7 +252,7 @@ def test_payment_cut_off_by_a_crash_can_be_resumed_and_is_paid_once(client, tmp_
     info = client.get("/api/info").json()        # ... which the list of calls says in plain words
     paying = [info["call_labels"][c["op"]] for c in client.get(f"/api/runs/{run}/ledger").json() if c["step"] == "pay"]
     assert paying[-3:] == ["Look for an order already placed", "Adopt the order already placed",
-                           "Check that only one order was placed"]
+                           "Count the orders placed"]
     assert d["lines"][0]["charge"]["outcome"] == "paid" and d["unit_economics"]["finished_lines"] == 1
     listed = next(r for r in client.get("/api/runs").json() if r["run_id"] == run)
     assert listed["payments_in_flight"] == []
