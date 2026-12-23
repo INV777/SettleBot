@@ -151,6 +151,29 @@ def test_a_gstr2b_download_is_read_as_a_list_of_bills():
         assert again.header_row == 5 and again.lines == r.lines
 
 
+def test_the_portals_current_gstr2b_layout_is_read_from_its_b2b_sheet():
+    """On the portal's real layout the B2B sheet was never chosen: B2BA (amendments) and B2B(Rejected) have a Remarks
+    column too, so each matched one more field. A month's bills were read as its amendments, or as "no lines"."""
+    known = {"VRL LOGISTICS": "V001", "TCI EXPRESS": "V002"}
+    r = read("gstr2b_v1_1.xlsx", known=known)
+    assert r.sheet == "B2B" and r.kind == "invoice" and r.header_row == 6 and not r.problems
+    assert [(ln["invoice_no"], ln["vendor_id"], ln["date"], ln["amount_inr"]) for ln in r.lines] == [
+        ("VRL/26-27/0412", "V001", "2026-10-05", 56640.0), ("SGT-55", None, "2026-10-21", 35400.0)]
+    assert any("Amended and rejected invoices" in n and "not read" in n for n in r.notes)
+    # A person may still pick another sheet. An amendment is then the revised invoice, not the original one's number and
+    # date beside the revised value.
+    r = read("gstr2b_v1_1.xlsx", {"sheet": "B2BA"}, known)
+    assert [(ln["invoice_no"], ln["date"], ln["amount_inr"]) for ln in r.lines] == [("TCI/7001-R", "2026-09-04", 11800.0)]
+    assert len(read("gstr2b_v1_1.xlsx", {"sheet": "B2B(Rejected)"}, known).lines) == 5
+
+
+def test_a_sheet_called_b2b_in_another_workbook_is_not_special():
+    from settlebot.importer import Sheet
+    bills = [["Invoice No", "Vendor Name", "Date", "Amount"], ["A-1", "VRL Logistics", "05/10/2026", "100"]]
+    sheets = [Sheet("B2B", [["Contact", "City"], ["Asha", "Pune"]]), Sheet("Bills", bills)]
+    assert analyse(sheets, "x.xlsx").sheet == "Bills"
+
+
 def test_a_header_on_two_rows_is_read_as_one():
     csv = (b"Date,Narration,Amount (INR),,Balance\n"
            b",,Withdrawal,Deposit,\n"
