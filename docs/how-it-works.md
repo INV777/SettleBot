@@ -76,7 +76,7 @@ flowchart TD
 Six steps, each checkpointed:
 
 1. **Normalize** the descriptor: `RAZ*SWIGGY BLR` becomes merchant `SWIGGY` (processor Razorpay, city BLR).
-2. **Dedupe** against earlier lines: bank lines on date, descriptor and amount; invoices on vendor and invoice number (a new amount is a revised invoice, held too). An invoice whose GSTIN and number match an earlier one's under another vendor record, or under none, is the same invoice (a supplier uses a number once per GSTIN in a financial year): it is still checked, and step 5 holds it as a duplicate if it would otherwise be payable, so a fraud hold it earns on its own is kept. The GSTIN is the invoice's own, else the one on file for its vendor.
+2. **Dedupe** against earlier lines: bank lines on date, descriptor and amount; invoices on vendor and invoice number (a new amount is a revised invoice, held too). An invoice whose number matches an earlier one's under another vendor record, or under none, with a GSTIN they share, is the same invoice (a supplier uses a number once per GSTIN in a financial year): it is still checked, and step 5 holds it as a duplicate if it would otherwise be payable, so a fraud hold it earns on its own is kept. When both invoices show their own GSTIN, those decide; when one shows none, its vendor's GSTIN on file stands in. The reason says where each GSTIN comes from, whether the earlier line is held itself, and when the two dates fall in different financial years (numbering may start again; still held).
 3. **Resolve** the payee. Crustdata identify runs first, then live web search, with results cached per run.
 4. **Decide.** A candidate legal name is kept only if:
    - its passage is verbatim in the stored response;
@@ -133,7 +133,7 @@ The suite earned its place on its first run: it found a re-sent invoice with a c
 
 | Requirement | How it is checked | Result |
 | --- | --- | --- |
-| Every `VERIFIED` fact is sourced: its quote appears verbatim in a response stored during the run | `grounding.py` on every fact; tests replay real Crustdata responses | 281 tests and the 62-case evaluation suite pass offline; CI runs both on Linux and Windows for every push |
+| Every `VERIFIED` fact is sourced: its quote appears verbatim in a response stored during the run | `grounding.py` on every fact; tests replay real Crustdata responses | 289 tests and the 62-case evaluation suite pass offline; CI runs both on Linux and Windows for every push |
 | Duplicates are never posted or paid; changed bank details are blocked; an unidentifiable payee gives `CANNOT_VERIFY`, not a guess | Fixture batches in `tests/` (`PAYTM*SHARMA TRD` must end as cannot verify) | Pass |
 | Restarts are exactly-once | `scripts/kill_test.py --rounds 20` (kills during verification) and `--pay --rounds 20` (kills during payment) | 20/20 rounds in each. In the payment test, 8 kills landed after the order reached Razorpay but before it was recorded; each restart adopted the order. Both tests also check that exactly the finished lines are charged, once each |
 | Limits hold: cost under `limits.max_cost_inr`, active time under `limits.max_time_seconds` | Guard checks before every paid call | Remaining lines fail closed to `CANNOT_VERIFY` |

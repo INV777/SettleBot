@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import re
 import time
+from datetime import date
 from pathlib import Path
 from typing import Any
 
@@ -20,7 +21,7 @@ from .rechecks import hold_invoice, holds_for_item, open_holds
 from .sources import SourceContext, build_sources
 from .sources.base import PermanentError, source_label, source_record
 from .store import Store, now_iso
-from .vendors import check_invoice, invoice_gstin, load_vendor_master
+from .vendors import check_invoice, invoice_gstins, load_vendor_master, shared_gstin
 
 STEPS = ["normalize", "dedupe", "resolve", "decide", "bank_check", "post"]
 # What people read for each step: the console's checks column, its crash panel and its list of calls. Paying ("pay")
@@ -76,6 +77,7 @@ class Runner:
         self.decider = decider
         self.limit_hit = False
         self.vendor_master = load_vendor_master(cfg)
+        self._gstin_cache: dict[int, tuple[str | None, str | None]] = {}
 
     # ---- main loop ------------------------------------------------------------
     def run(self) -> str:
@@ -128,33 +130,49 @@ class Runner:
         # An invoice number is unique per vendor: the same number with a different amount is a revised
         # or altered invoice, and paying both could pay twice. Hold it for a person.
         inv_key = invoice_number_key(item)
-        if not inv_key:
-            return {"duplicate_of_line": None}, []
-        number, gstin = invoice_number(item), invoice_gstin(item, self.vendor_master)
-        twin = None
-        for r in self.store.q("SELECT line_no, raw_json FROM items WHERE run_id=? AND kind='invoice' "
-                              "AND line_no < ? ORDER BY line_no", (self.run_id, item.line_no)):
-            earlier = LineItem.from_dict(r["line_no"], json.loads(r["raw_json"]))
-            if invoice_number_key(earlier) == inv_key:
-                return {"duplicate_of_line": r["line_no"], "amount_differs": True,
-                        "earlier_amount_inr": earlier.amount_inr, **self._unkeyed(item, r)}, []
-            if (twin is None and number and gstin and invoice_number(earlier) == number
-                    and invoice_gstin(earlier, self.vendor_master) == gstin):
-                twin = {"line": r["line_no"], "gstin": gstin, "vendor_id": earlier.vendor_id,
-                        "amount_inr": earlier.amount_inr}
-        # The same GSTIN and invoice number under another vendor record (or under none) is the same invoice. This line
-        # is still checked in full, and is held as a duplicate only if it would otherwise be payable (step_bank_check),
-        # so a fraud hold or a "cannot verify" it earns on its own stays as it is.
-        return {"duplicate_of_line": None, **({"same_invoice": twin} if twin else {})}, []
+        if inv_key:
+            for r in self.store.q("SELECT line_no, raw_json FROM items WHERE run_id=? AND kind='invoice' "
+                                  "AND line_no < ? ORDER BY line_no", (self.run_id, item.line_no)):
+                earlier = LineItem.from_dict(r["line_no"], json.loads(r["raw_json"]))
+                if invoice_number_key(earlier) == inv_key:
+                    return {"duplicate_of_line": r["line_no"], "amount_differs": True,
+                            "earlier_amount_inr": earlier.amount_inr, **self._unkeyed(item, r)}, []
+        # The same GSTIN and invoice number under another vendor record (or under none) is found later, by
+        # step_bank_check, once this line has been checked in full: see same_invoice_hold.
+        return {"duplicate_of_line": None}, []
 
     def _unkeyed(self, item: LineItem, earlier_row: Any) -> dict[str, Any]:
-        """For an invoice held as a repeat of an earlier one when neither has a vendor ID: both lines' GSTINs, which are
-        all that could tell their vendors apart, so the reason can say whether they do."""
-        if item.kind != "invoice" or str(item.vendor_id or "").strip():
-            return {}
+        """For an invoice held as a repeat of an earlier one's number when neither has a vendor ID: both lines' GSTINs,
+        which are all that could tell their vendors apart, so the reason can say whether they do."""
         earlier = LineItem.from_dict(earlier_row["line_no"], json.loads(earlier_row["raw_json"]))
-        return {"no_vendor_id": True, "gstins": [invoice_gstin(earlier, self.vendor_master),
-                                                 invoice_gstin(item, self.vendor_master)]}
+        if (item.kind != "invoice" or not invoice_number(item) or str(item.vendor_id or "").strip()
+                or str(earlier.vendor_id or "").strip()):
+            return {}
+        return {"no_vendor_id": True, "gstins": [self._gstins(earlier)[0], self._gstins(item)[0]]}
+
+    def _gstins(self, item: LineItem) -> tuple[str | None, str | None]:
+        if item.line_no not in self._gstin_cache:
+            self._gstin_cache[item.line_no] = invoice_gstins(item, self.vendor_master)
+        return self._gstin_cache[item.line_no]
+
+    def _same_invoice(self, item: LineItem) -> dict[str, Any] | None:
+        """The first earlier invoice with this one's number and a GSTIN it shares (shared_gstin), entered under another
+        vendor record or under none, with where each line's GSTIN comes from and how that line ended. Earlier lines
+        are final by now (lines run in order), and this reads only the items table, so a resumed run finds it too."""
+        number, mine = invoice_number(item), self._gstins(item)
+        if not number or not any(mine):
+            return None
+        for r in self.store.q("SELECT line_no, raw_json, status FROM items WHERE run_id=? AND kind='invoice' "
+                              "AND line_no < ? ORDER BY line_no", (self.run_id, item.line_no)):
+            earlier = LineItem.from_dict(r["line_no"], json.loads(r["raw_json"]))
+            if invoice_number(earlier) != number:
+                continue
+            theirs = self._gstins(earlier)
+            g = shared_gstin(mine, theirs)
+            if g:
+                return {"line": r["line_no"], "gstin": g, "status": r["status"], "amount_inr": earlier.amount_inr,
+                        "date": earlier.date, "vendor_id": earlier.vendor_id, "own": mine[0], "their_own": theirs[0]}
+        return None
 
     def step_resolve(self, item: LineItem, key: str, done: dict, attempt: int):
         if done["dedupe"]["duplicate_of_line"] is not None:
@@ -195,7 +213,7 @@ class Runner:
                 why = (f"Same vendor and invoice number as line {dup}, but the amount is INR {item.amount_inr:,.2f} "
                        f"instead of INR {done['dedupe']['earlier_amount_inr']:,.2f}. A revised or altered invoice: "
                        "held for a person, so the same invoice is not paid twice.")
-            elif item.kind == "invoice":
+            elif item.kind == "invoice" and invoice_number(item):  # an invoice without a number matches as a bank line
                 why = (f"Same vendor, invoice number and amount as line {dup}. "
                        "Held for approval as a possible duplicate invoice.")
             else:
@@ -245,9 +263,10 @@ class Runner:
                 d = hold_invoice(d, holds)
         if self.account_names and item.kind == "invoice" and d.status == Status.VERIFIED:
             d, effects = self._account_holder(key, d, attempt)
-        twin = done["dedupe"].get("same_invoice")
-        if twin and d.status == Status.VERIFIED:  # last, so it never replaces a stronger hold
-            d = same_invoice_hold(d, twin, item)
+        if item.kind == "invoice" and d.status == Status.VERIFIED:  # last, so it never replaces a stronger hold
+            twin = self._same_invoice(item)
+            if twin:
+                d = same_invoice_hold(d, twin, item)
         effects.append(("UPDATE items SET status=?, decision_json=?, updated_at=datetime('now') WHERE run_id=? "
                         "AND item_key=?", (d.status.value, d.to_json(), self.run_id, key)))
         return d.to_dict(), effects
@@ -338,22 +357,51 @@ def _amount_change(now: float, then: float) -> str:
     return f"INR {now:,.2f} instead of INR {then:,.2f}"
 
 
+def _financial_year(day: Any) -> int | None:
+    """The Indian financial year (April to March) a date falls in, by its starting year; None if it isn't a date."""
+    try:
+        d = date.fromisoformat(str(day)[:10])
+    except ValueError:
+        return None
+    return d.year if d.month >= 4 else d.year - 1
+
+
+_HELD_WORDS = {"HELD_FRAUD": "do not pay", "CANNOT_VERIFY": "cannot verify", "HELD_DUPLICATE": "as a duplicate"}
+
+
 def same_invoice_hold(d: Decision, twin: dict, item: LineItem) -> Decision:
-    """A line that passed every check but has the GSTIN and invoice number of an earlier line entered under another
-    vendor record (or under none): the same invoice entered twice. Held as a duplicate of that line, so it is never
-    paid; a person may release it, which posts it and pays nothing (settle_run). Only a VERIFIED decision comes here."""
+    """A line that passed every check but has the invoice number of an earlier line entered under another vendor record
+    (or under none), and a GSTIN they share (vendors.shared_gstin): the same invoice entered twice. Held as a duplicate
+    of that line, so it is never paid; a person may release it, which posts it and pays nothing (settle_run). Only a
+    VERIFIED decision comes here, so a fraud hold or a "cannot verify" the line earns on its own is never replaced."""
     n, g = twin["line"], twin["gstin"]
-    where = f"line {n}, which was entered under {_vendor_words(twin.get('vendor_id'))}"
-    rule = "A supplier uses an invoice number only once per GSTIN in a financial year"
-    if round(twin["amount_inr"] * 100) == item.amount_paise:
-        why = (f"Same GSTIN ({g}), invoice number and amount as {where} (this line: {_vendor_words(item.vendor_id)}). "
-               f"{rule}, so this is most likely the same invoice entered twice. Held for approval as a possible "
-               "duplicate invoice, so it is not paid twice.")
+
+    def has_it(own: str | None) -> str:
+        if own == g:
+            return "on the invoice"
+        return "on file for its vendor" + (f" (the invoice itself shows {own})" if own else "")
+
+    differs = round(twin["amount_inr"] * 100) != item.amount_paise
+    why = (f"Same GSTIN ({g}), invoice number{'' if differs else ' and amount'} as line {n}, under another vendor "
+           f"record: this line ({_vendor_words(item.vendor_id)}) has the GSTIN {has_it(twin['own'])}, "
+           f"line {n} ({_vendor_words(twin.get('vendor_id'))}) {has_it(twin['their_own'])}.")
+    if differs:
+        why += f" The amount is {_amount_change(item.amount_inr, twin['amount_inr'])}."
+    years = {_financial_year(item.date), _financial_year(twin.get("date"))}
+    if None not in years and len(years) == 2:
+        why += (" The two dates fall in different financial years, and a supplier may start its invoice numbers again "
+                "in a new one, so this may be a new invoice; a person checks.")
     else:
-        why = (f"Same GSTIN ({g}) and invoice number as {where} (this line: {_vendor_words(item.vendor_id)}), but the "
-               f"amount is {_amount_change(item.amount_inr, twin['amount_inr'])}. {rule}, so this is a revised or "
-               "altered copy of the same invoice: held for a person, so the same invoice is not paid twice.")
-    why += (f" Checked on its own, it passed: payee {d.payee}, and the bank details on file for vendor "
+        why += (" A supplier uses an invoice number only once per GSTIN in a financial year, so this is "
+                + ("a revised or altered copy of the same invoice." if differs
+                   else "most likely the same invoice entered twice."))
+    if twin.get("status") == "VERIFIED":
+        why += (" Held for a person, so the same invoice is not paid twice." if differs
+                else " Held for approval as a possible duplicate invoice, so it is not paid twice.")
+    else:
+        why += (f" Line {n} is held too ({_HELD_WORDS.get(twin.get('status') or '', 'not verified')}), so a person "
+                "checks which copy, if either, is genuine before anything is paid.")
+    why += (f" Checked on its own, this line passed: payee {d.payee}, and the bank details on file for vendor "
             f"{d.extra.get('vendor_id')}.")
     return Decision(status=Status.HELD_DUPLICATE, related_line=n, explanation=why, citations=d.citations,
                     extra={**d.extra, "same_invoice_as": {"line": n, "gstin": g}})
@@ -377,10 +425,10 @@ def _unkeyed_duplicate_why(dup: int, dd: dict, item: LineItem) -> str:
     same = f"Same invoice number as line {dup}, for {change}" if differs else f"Same invoice number and amount as line {dup}"
     if then and now:
         return (f"{same}, but under another GSTIN ({now}; line {dup} has {then}), and neither line has a vendor ID. "
-                f"Two suppliers can use the same invoice number, so a person checks whether these are two invoices. "
+                f"Invoices under two GSTINs can share a number, so a person checks whether these are two invoices. "
                 f"{held}")
-    return (f"{same}. Neither line has a vendor ID, and without a GSTIN on both, their vendors can't be told apart. "
-            f"{held}")
+    return (f"{same}. Neither line has a vendor ID, and without a valid GSTIN on both, their vendors can't be told "
+            f"apart. {held}")
 
 
 def citation_for(h: dict) -> Citation:

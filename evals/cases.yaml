@@ -222,7 +222,7 @@
        amount_inr: 27500, bank_account: {account_number: "60100200300101", ifsc: "HDFC0001234"}}
   expect:
     - {status: VERIFIED}
-    - {status: HELD_DUPLICATE, related_line: 1, says: "vendor V105"}
+    - {status: HELD_DUPLICATE, related_line: 1, says: "this line (vendor V105) has the GSTIN on file for its vendor"}
 
 - id: invoice-same-number-two-registrations
   category: Duplicate invoices

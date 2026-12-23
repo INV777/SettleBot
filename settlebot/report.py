@@ -65,7 +65,7 @@ def build_report(store: Store, run_id: str) -> dict[str, Any]:
             "posted_entry": posted.get(it["item_key"], {}).get("entry_id"),
             # Where the line is in the books. A verified line is posted under its own payee and account; a released
             # duplicate under those of the line it repeats (runner.settle_run), so its payee and account above stay
-            # empty: checking never names one for a duplicate.
+            # empty: a held duplicate carries none of its own.
             "posted_to": _posted_to(posted.get(it["item_key"])),
             "approvals": appr.get(it["item_key"], []),
             "payment": ({k: paid[it["item_key"]][k] for k in ("status", "provider", "provider_id", "receipt")}

@@ -12,7 +12,7 @@ class Status(str, Enum):
     PENDING = "PENDING"
     VERIFIED = "VERIFIED"              # payee and account backed by sources
     CANNOT_VERIFY = "CANNOT_VERIFY"    # no source settles it; held for a person
-    HELD_DUPLICATE = "HELD_DUPLICATE"  # same date, descriptor and amount as an earlier line
+    HELD_DUPLICATE = "HELD_DUPLICATE"  # repeats an earlier line (runner.step_dedupe, runner.same_invoice_hold)
     HELD_FRAUD = "HELD_FRAUD"          # bank details differ from the vendor master
     REJECTED = "REJECTED"              # a person rejected the action
 

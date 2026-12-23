@@ -530,7 +530,7 @@ function stampHtml(l, data) {
   return `<span class="stamp ${s.cls} ${isNew ? "is-new" : ""}">${esc(s.word)}${s.note ? `<small>${esc(s.note)}</small>` : ""}</span>`;
 }
 
-/* The payee column. A released duplicate has no payee of its own (checking stops at the duplicate), yet it is in the
+/* The payee column. A released duplicate has no payee of its own (a held duplicate carries none), yet it is in the
    books under the payee and account of the line it repeats, so it shows those and says whose they are. */
 function payeeHtml(l) {
   if (l.payee) return `${esc(l.payee)}${l.account ? `<br><span class="small muted">${esc(l.account)}</span>` : ""}`;
