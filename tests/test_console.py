@@ -149,6 +149,24 @@ def test_invoice_is_paid_once_however_often_you_settle(client):
     db.close()
 
 
+def test_a_real_double_payment_is_reported(client, tmp_path):
+    """"paid_twice" counted this run's payment rows per line, which the table's key caps at one, so it could never be
+    anything but 0. It now comes from the provider's own orders. Here the provider, like Razorpay, holds two orders with
+    one receipt (the simulated provider's own table refuses that)."""
+    run = start(client, sample="invoices", mode="fixtures")
+    wait_idle(client, run)
+    key = Store(tmp_path / "data" / "console.db").items(run)[0]["item_key"]
+    con = sqlite3.connect(tmp_path / "data" / "fake_provider.db")
+    con.execute("CREATE TABLE orders (id TEXT, receipt TEXT, amount INTEGER, notes TEXT, created_at TEXT)")
+    con.executemany("INSERT INTO orders VALUES (?, ?, 4800000, '{}', 'x')", [(i, "sb_" + key[:32]) for i in ("o1", "o2")])
+    con.commit()
+    con.close()
+    client.post(f"/api/runs/{run}/decisions", json={"line": 1, "action": "PAY", "approve": True, "approver": "Asha"})
+    assert client.post(f"/api/runs/{run}/settle").status_code == 200
+    d = wait_idle(client, run)
+    assert d["totals"]["paid_twice"] == 1 and d["lines"][0]["payment"]["orders"] == 2
+
+
 def test_crash_the_worker_then_resume(client, tmp_path):
     run = start(client, sample="bank-lines", mode="replay", slow=True)
     end = time.time() + 30
@@ -528,21 +546,3 @@ def test_public_demo_starts_with_finished_example_runs(tmp_path, monkeypatch):
     # A restart with runs already present does not add more.
     with TestClient(create_app(data_dir=tmp_path / "d", config_path=ROOT / "config.yaml", demo=True)) as c:
         assert len(c.get("/api/runs").json()) == 2
-
-
-def test_a_real_double_payment_is_reported(client, tmp_path):
-    """"paid_twice" counted this run's payment rows per line, which the table's key caps at one, so it could never be
-    anything but 0. It now comes from the provider's own orders. Here the provider, like Razorpay, holds two orders with
-    one receipt (the simulated provider's own table refuses that)."""
-    run = start(client, sample="invoices", mode="fixtures")
-    wait_idle(client, run)
-    key = Store(tmp_path / "data" / "console.db").items(run)[0]["item_key"]
-    con = sqlite3.connect(tmp_path / "data" / "fake_provider.db")
-    con.execute("CREATE TABLE orders (id TEXT, receipt TEXT, amount INTEGER, notes TEXT, created_at TEXT)")
-    con.executemany("INSERT INTO orders VALUES (?, ?, 4800000, '{}', 'x')", [(i, "sb_" + key[:32]) for i in ("o1", "o2")])
-    con.commit()
-    con.close()
-    client.post(f"/api/runs/{run}/decisions", json={"line": 1, "action": "PAY", "approve": True, "approver": "Asha"})
-    assert client.post(f"/api/runs/{run}/settle").status_code == 200
-    d = wait_idle(client, run)
-    assert d["totals"]["paid_twice"] == 1 and d["lines"][0]["payment"]["orders"] == 2
