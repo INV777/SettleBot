@@ -490,42 +490,6 @@ def test_counts_at_the_top_of_a_run_page_say_where_lines_ended_up(client):
     assert counts(bank) == {"verified": 2, "released": 1, "cannot_verify": 1}   # posted, so no longer held
 
 
-def test_bad_requests_are_explained(client):
-    assert client.post("/api/runs", json={"sample": "bank-lines", "mode": "live"}).status_code == 400
-    assert client.post("/api/runs", json={"sample": "nope", "mode": "replay"}).status_code == 400
-    assert client.post("/api/runs", json={"mode": "replay"}).status_code == 400
-    r = client.post("/api/runs", json={"lines": [{"amount_inr": "lots"}], "mode": "replay"})
-    assert r.status_code == 400 and "could not be read" in r.json()["detail"]
-    assert client.get("/api/runs/does-not-exist").status_code == 404
-
-
-def test_demo_mode_never_allows_live(tmp_path, monkeypatch):
-    monkeypatch.setenv("CRUSTDATA_API_KEY", "not-a-real-key")
-    app = create_app(data_dir=tmp_path / "d", config_path=ROOT / "config.yaml", demo=True, seed=False)
-    with TestClient(app) as c:
-        info = c.get("/api/info").json()
-        assert info["demo"] and not info["modes"]["live"]["available"] and info["payments"] == "simulated provider"
-        assert c.post("/api/runs", json={"sample": "bank-lines", "mode": "live"}).status_code == 400
-        too_many = [{"date": "2026-10-01", "description": "X", "amount_inr": 1}] * 301
-        assert c.post("/api/runs", json={"lines": too_many, "mode": "fixtures"}).status_code == 413
-        assert c.get("/").status_code == 200 and "SettleBot" in c.get("/").text
-
-
-def test_public_demo_starts_with_finished_example_runs(tmp_path, monkeypatch):
-    monkeypatch.delenv("CRUSTDATA_API_KEY", raising=False)
-    monkeypatch.chdir(tmp_path)
-    app = create_app(data_dir=tmp_path / "d", config_path=ROOT / "config.yaml", demo=True)
-    with TestClient(app) as c:
-        runs = c.get("/api/runs").json()
-        assert {r["label"] for r in runs} == {"Bank lines from the problem statement", "Freight vendor invoices"}
-        for r in runs:
-            d = wait_idle(c, r["run_id"])
-            assert d["lines"] and all(l["status"] != "PENDING" for l in d["lines"])
-    # A restart with runs already present does not add more.
-    with TestClient(create_app(data_dir=tmp_path / "d", config_path=ROOT / "config.yaml", demo=True)) as c:
-        assert len(c.get("/api/runs").json()) == 2
-
-
 def _hold(store, vid, status, check_id, name=None):
     cfg = load_config(ROOT / "config.yaml")
     vendor = load_vendor_master({**cfg, "vendor_master": ROOT / cfg["vendor_master"]})[vid]
@@ -571,3 +535,39 @@ def test_the_public_demo_lists_holds_but_never_clears_them(tmp_path):
         hold = rechecks.open_holds(store)[0]["hold_id"]
         r = c.post("/api/holds/clear", json={"vendor_id": "V001", "holds": [hold], "approver": "Asha", "reason": "x"})
         assert r.status_code == 403 and len(rechecks.open_holds(store)) == 1
+
+
+def test_bad_requests_are_explained(client):
+    assert client.post("/api/runs", json={"sample": "bank-lines", "mode": "live"}).status_code == 400
+    assert client.post("/api/runs", json={"sample": "nope", "mode": "replay"}).status_code == 400
+    assert client.post("/api/runs", json={"mode": "replay"}).status_code == 400
+    r = client.post("/api/runs", json={"lines": [{"amount_inr": "lots"}], "mode": "replay"})
+    assert r.status_code == 400 and "could not be read" in r.json()["detail"]
+    assert client.get("/api/runs/does-not-exist").status_code == 404
+
+
+def test_demo_mode_never_allows_live(tmp_path, monkeypatch):
+    monkeypatch.setenv("CRUSTDATA_API_KEY", "not-a-real-key")
+    app = create_app(data_dir=tmp_path / "d", config_path=ROOT / "config.yaml", demo=True, seed=False)
+    with TestClient(app) as c:
+        info = c.get("/api/info").json()
+        assert info["demo"] and not info["modes"]["live"]["available"] and info["payments"] == "simulated provider"
+        assert c.post("/api/runs", json={"sample": "bank-lines", "mode": "live"}).status_code == 400
+        too_many = [{"date": "2026-10-01", "description": "X", "amount_inr": 1}] * 301
+        assert c.post("/api/runs", json={"lines": too_many, "mode": "fixtures"}).status_code == 413
+        assert c.get("/").status_code == 200 and "SettleBot" in c.get("/").text
+
+
+def test_public_demo_starts_with_finished_example_runs(tmp_path, monkeypatch):
+    monkeypatch.delenv("CRUSTDATA_API_KEY", raising=False)
+    monkeypatch.chdir(tmp_path)
+    app = create_app(data_dir=tmp_path / "d", config_path=ROOT / "config.yaml", demo=True)
+    with TestClient(app) as c:
+        runs = c.get("/api/runs").json()
+        assert {r["label"] for r in runs} == {"Bank lines from the problem statement", "Freight vendor invoices"}
+        for r in runs:
+            d = wait_idle(c, r["run_id"])
+            assert d["lines"] and all(l["status"] != "PENDING" for l in d["lines"])
+    # A restart with runs already present does not add more.
+    with TestClient(create_app(data_dir=tmp_path / "d", config_path=ROOT / "config.yaml", demo=True)) as c:
+        assert len(c.get("/api/runs").json()) == 2
