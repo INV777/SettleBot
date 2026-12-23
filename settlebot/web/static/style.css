@@ -277,6 +277,7 @@ dt { color: var(--muted); }
 .cite button { display: block; margin-top: .7rem; }
 blockquote { padding: 1rem; background: #1a2033; border-radius: 8px; color: var(--ink); }
 .missing { margin-top: .45rem; padding-left: 1.1rem; }
+.next { margin-top: .45rem; }
 .comparison { display: grid; grid-template-columns: auto 1fr; align-items: baseline; gap: .5rem 1.25rem;
   padding: 1rem; border-radius: 8px; background: var(--raised); margin-bottom: 1rem; }
 .comparison span { font-size: .8rem; color: var(--muted); }

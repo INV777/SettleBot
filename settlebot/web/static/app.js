@@ -733,6 +733,27 @@ function comparisonHtml(pair) {
   </div>`;
 }
 
+/* What a person does about a line SettleBot stopped at. Nothing else on the page can move a "cannot verify" or a
+   "do not pay" line, so without this it was a dead end. A line goes in a file of its own to be checked again: running the
+   same file as a new run would post its other lines a second time. */
+function nextStep(l, running) {
+  if (running || !l.explanation) return "";
+  const again = `put this ${l.invoice_no || l.vendor_id ? "invoice" : "line"} in a new file on its own and run that`;
+  const missing = l.missing || [];
+  if (l.status === "HELD_FRAUD") {
+    return `Don’t pay this. Contact the vendor through a number or address you already have, never one from this invoice. If the new details turn out to be right, update your vendor records, then ${again}.`;
+  }
+  if (l.status === "HELD_DUPLICATE" && l.waiting === "decide") {
+    return `Compare it with line ${l.related_line}. Reject it if it is the same one again. Release it if it is separate${l.invoice_no ? ". A released invoice is posted to the books, but never paid here" : ", which posts it to the books"}.`;
+  }
+  if (l.status !== "CANNOT_VERIFY") return "";
+  if (missing.some((m) => /^(cost|time) limit reached/.test(m))) return `This line was not checked. Raise the limit in config.yaml, then ${again}.`;
+  if (l.explanation.startsWith("Not looked up")) return "The recorded responses can’t check this payee. A live run can.";
+  return l.invoice_no || l.vendor_id
+    ? `Settle the point above with the vendor, through a contact you already have. Correct the invoice or your vendor records, then ${again}. This run won’t pay it.`
+    : "Find out who was paid, from the receipt or whoever made the payment, and book it in your accounts yourself. This run won’t post it.";
+}
+
 function detailHtml(l, running) {
   const cites = (l.citations || []).map((c, i) => `
     <figure class="cite">
@@ -773,6 +794,7 @@ function detailHtml(l, running) {
         ${comparisonHtml(l.comparison)}
         <p class="why">${esc(l.explanation || "Not decided yet.")}</p>
         ${l.missing && l.missing.length ? `<h3>What’s missing</h3><ul class="missing">${l.missing.map((m) => `<li>${esc(m)}</li>`).join("")}</ul>` : ""}
+        ${nextStep(l, running) ? `<h3>What to do next</h3><p class="next">${esc(nextStep(l, running))}</p>` : ""}
         ${cites ? `<h3>Evidence</h3>${cites}` : ""}
       </div>
       <dl class="facts">${facts.map(([k, v]) => `<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join("")}</dl>
