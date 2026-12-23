@@ -101,7 +101,10 @@ def test_gstin_and_the_pan_inside_it_are_masked():
     ("+91 98765 43210", "[PHONE]"), ("+91-98765-43210", "[PHONE]"), ("098765 43210", "[PHONE]"),
     ("98765-43210", "[PHONE]"), ("9876 543 210", "[PHONE]"), ("080-4123 4567", "[PHONE]"),
     ("+91 22 6655 4433", "[PHONE]"), ("+91 (80) 4123-4567", "[PHONE]"),
-    ("27AAEPT 4821K1Z7", "[GSTIN]"), ("27 AAEPT4821K 1Z7", "[GSTIN]"), ("27-aaept4821k-1z7", "[GSTIN]"),
+    ("98765 43210 98765 43211", "[PHONE] [PHONE]"), ("560001 98765 43210", "560001 [PHONE]"),
+    ("05-10-2026 98765 43210", "05-10-2026 [PHONE]"), ("98765 43210 1,18,500.00", "[PHONE] 1,18,500.00"),
+    ("Mob98765 43210", "Mob[PHONE]"), ("98765\u202f43210", "[PHONE]"),
+    ("27AAEPT 4821K1Z7", "[GSTIN]"), ("27  AAEPT  4821K 1Z7", "[GSTIN]"), ("GSTIN27AAEPT 4821K1Z7", "GSTIN[GSTIN]"), ("27 AAEPT4821K 1Z7", "[GSTIN]"), ("27-aaept4821k-1z7", "[GSTIN]"),
 ])
 def test_spaced_out_identifiers_are_masked_whole(text, tag):
     """Common on company pages and invoices, and all of these used to pass through as they were (the PAN inside a
@@ -116,6 +119,12 @@ def test_a_pan_run_into_letters_is_masked_and_ordinary_text_is_not():
     for text in ("INR 1,18,500.00 on 05/10/2026", "INR 98,765.43 210", "2026-10-05 98765", "INV-2026-10-0098765",
                  "qty 20 x 4000 = 80,000", "CIN U74110KA2013PLC096530", "FY 2025-26 to 2026-27"):
         assert mask(text) == text
+
+
+def test_a_upi_id_with_a_pan_in_it_is_still_masked_whole():
+    from settlebot.pii_guard import mask
+    assert mask("rameshAAEPT4821K@ybl") == "[UPI]"
+    assert mask("UPI/ramesh.kumarAAEPT4821K@okhdfcbank/pay") == "UPI/[UPI]/pay"
 
 
 def test_masking_leaves_the_recorded_responses_as_they_were():
