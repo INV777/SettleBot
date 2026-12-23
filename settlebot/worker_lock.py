@@ -6,6 +6,7 @@ not refuse a second order with the same receipt.
 
 The operating system drops the lock the moment the process ends, `kill -9` included, so a crash never leaves a stale
 lock and the next worker can resume at once. The file itself stays, empty; only a lock held on it means anything.
+Nothing may delete it while a worker runs: on Linux the next worker would then lock a new file beside the old one.
 It works between processes on one computer. A state file shared over a network drive is not covered.
 """
 from __future__ import annotations
@@ -22,7 +23,7 @@ WAIT_SECONDS = 3.0
 
 
 class RunBusy(Exception):
-    """Another worker has this run."""
+    """Another worker has this run, or its lock can't be used, so nobody can tell."""
 
 
 def lock_path(db: str | Path, run_id: str) -> Path:
@@ -49,11 +50,15 @@ def hold_run(db: str | Path, run_id: str, wait: float = WAIT_SECONDS) -> FileLoc
     except Timeout:
         raise RunBusy(f"run '{run_id}' already has a worker running, started from another terminal or the console. "
                       "Nothing was done here. Let it finish, then run this again.") from None
+    except OSError as e:  # another user's file, a read-only folder, or a file system without locks
+        raise RunBusy(f"can't lock run '{run_id}', so another worker could be on it. Nothing was done here. Check that "
+                      f"you can write to {path} ({e.strerror or e}).") from e
     return lock
 
 
 def is_held(db: str | Path, run_id: str) -> bool:
-    """Whether some process is working on this run now, whoever started it. Tests the lock by taking it for an instant,
+    """Whether some process is working on this run now, whoever started it. A lock that can't be tested counts as held,
+    so nothing is offered that might start a second worker. Tests the lock by taking it for an instant,
     so callers in one process must not test the same run at the same time (Workers holds its own lock around this)."""
     path = lock_path(db, run_id)
     if not path.exists():
@@ -61,7 +66,7 @@ def is_held(db: str | Path, run_id: str) -> bool:
     lock = _lock(path)
     try:
         lock.acquire(timeout=0)
-    except Timeout:
+    except (Timeout, OSError):
         return True
     lock.release()
     return False

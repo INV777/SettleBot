@@ -543,7 +543,7 @@ def test_a_restarted_console_sees_the_worker_the_old_one_left(client, tmp_path):
         assert again.post(f"/api/runs/{run}/resume").status_code == 409
         assert again.post(f"/api/runs/{run}/settle").status_code == 409
         refused = again.post(f"/api/runs/{run}/kill")
-        assert refused.status_code == 409 and "before the console restarted" in refused.json()["detail"]
+        assert refused.status_code == 409 and "outside this console" in refused.json()["detail"]
         # Once that worker dies, however it dies, the restarted console can resume the run.
         assert client.post(f"/api/runs/{run}/kill").status_code == 200
         d = again.get(f"/api/runs/{run}").json()

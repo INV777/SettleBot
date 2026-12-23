@@ -487,8 +487,8 @@ def create_app(data_dir: str | Path | None = None, config_path: str | Path | Non
         meta = meta_or_404(run_id, owner)
         if not workers.kill(run_id):
             if workers.state(run_id)["running"]:
-                raise HTTPException(409, "This worker was started before the console restarted, so it can't be crashed "
-                                         "from here. It finishes on its own.")
+                raise HTTPException(409, "This worker was started outside this console, from a terminal or before the "
+                                         "console restarted, so it can't be crashed from here.")
             raise HTTPException(409, "No worker is running for this run, so there is nothing to crash.")
         meta["kills"] = int(meta.get("kills", 0)) + 1
         meta["killed_last"] = True  # the latest worker was stopped by a kill, not by an error; cleared on the next start

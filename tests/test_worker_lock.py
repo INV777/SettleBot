@@ -114,3 +114,12 @@ def test_lock_files_are_one_per_run_and_state_file(tmp_path, monkeypatch):
     paths = [lock_path("s.db", r) for r in odd]
     assert len({str(p).lower() for p in paths}) == len(odd)                  # also where file names ignore case
     assert all(p.parent == tmp_path.resolve() and len(p.name) < 120 for p in paths)
+
+
+def test_a_lock_that_cannot_be_used_counts_as_taken(tmp_path, capsys):
+    """Another user's lock file, or a file system without locks. It must neither start a worker nor break the console's
+    list of runs. (A folder in the file's place gives an OSError for every user, root included.)"""
+    lock_path(tmp_path / "s.db", "r1").mkdir()
+    assert is_held(tmp_path / "s.db", "r1")
+    assert cli.main(_args(tmp_path)) == 5
+    assert "can't lock run 'r1'" in capsys.readouterr().err

@@ -17,7 +17,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from ..worker_lock import is_held, lock_path
+from ..worker_lock import WAIT_SECONDS, is_held
 
 ROOT = Path(__file__).resolve().parents[2]
 MAIN = ROOT / "main.py"
@@ -155,14 +155,17 @@ class Workers:
                 return False
             job.proc.kill()  # SIGKILL on POSIX, TerminateProcess on Windows: no cleanup runs
             job.proc.wait()
+            end = time.monotonic() + WAIT_SECONDS
+            while is_held(self.paths.db, run_id) and time.monotonic() < end:  # Windows can take a moment to let go
+                time.sleep(0.05)
             if job.log:
                 job.log.write(f"--- killed from the console {time.strftime('%Y-%m-%d %H:%M:%S')}\n")
                 job.log.close()
             return True
 
     def state(self, run_id: str) -> dict[str, Any]:
-        """Whether a worker has this run now. `ours` is False for one this console did not start: a worker outlives a
-        console that was itself killed, and it still holds the run's lock, so the restarted console sees it."""
+        """Whether a worker has this run now. `ours` is False for one this console did not start: from a terminal,
+        or by a console that was itself killed. It still holds the run's lock, so this console sees it."""
         with self.lock:
             job = self.jobs.get(run_id)
             code = job.proc.poll() if job else None
@@ -181,7 +184,7 @@ class Workers:
         self.kill(run_id)
         with self.lock:
             self.jobs.pop(run_id, None)
-        for p in (self.meta_path(run_id), self.paths.meta / f"{run_id}.log", lock_path(self.paths.db, run_id)):
+        for p in (self.meta_path(run_id), self.paths.meta / f"{run_id}.log"):
             p.unlink(missing_ok=True)
 
     def log_tail(self, run_id: str, chars: int = 1500) -> str:
