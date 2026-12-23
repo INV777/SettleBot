@@ -152,6 +152,9 @@ def create_app(data_dir: str | Path | None = None, config_path: str | Path | Non
         now = time.time()
         for m in workers.all_meta():
             if m.get("owner") and now - float(m.get("created_ts", now)) > DEMO_PRIVATE_TTL_SECONDS:
+                worker = workers.state(m["run_id"])
+                if worker["running"] and not worker["ours"]:
+                    continue  # it can't be stopped from here, so its rows go once it has ended
                 workers.forget(m["run_id"])
                 store.delete_run(m["run_id"])
                 Path(m["input_path"]).unlink(missing_ok=True)
@@ -178,6 +181,14 @@ def create_app(data_dir: str | Path | None = None, config_path: str | Path | Non
 
     app = FastAPI(title="SettleBot console", lifespan=lifespan, docs_url="/api/docs", redoc_url=None)
     app.state.workers, app.state.paths, app.state.demo = workers, paths, demo
+
+    def worker_state(run_id: str, run: Any) -> dict[str, Any]:
+        """Workers.state, saying what a worker this console did not start is doing, from the run's own status: a run is
+        RUNNING until every line is checked, and only a payment worker starts on it after that."""
+        worker = workers.state(run_id)
+        if worker["running"] and not worker["ours"]:
+            worker["kind"] = "settle" if run and run["status"] != "RUNNING" else "run"
+        return worker
 
     def live_allowed() -> bool:
         return not demo and bool(env("CRUSTDATA_API_KEY"))
@@ -310,7 +321,7 @@ def create_app(data_dir: str | Path | None = None, config_path: str | Path | Non
             counts: dict[str, int] = {}
             for it in items:
                 counts[it["status"]] = counts.get(it["status"], 0) + 1
-            worker = workers.state(m["run_id"])
+            worker = worker_state(m["run_id"], run)
             outcomes, waiting = _run_outcomes(store, cfg, m["run_id"], items, idle=not worker["running"])
             out.append({**_public_meta(m), "status": run["status"] if run else "STARTING",
                         "counts": counts, "outcomes": outcomes, "waiting": waiting, "worker": worker,
@@ -386,8 +397,8 @@ def create_app(data_dir: str | Path | None = None, config_path: str | Path | Non
     @app.get("/api/runs/{run_id}")
     def get_run(run_id: str, owner: str | None = Depends(owner_dep)):
         meta = meta_or_404(run_id, owner)
-        run = store.get_run(run_id)
-        worker = workers.state(run_id)
+        worker = worker_state(run_id, store.get_run(run_id))
+        run = store.get_run(run_id)  # read again: a worker that ended in between has recorded everything by now
         if run is None:  # the worker has not created the run yet
             return {"meta": _public_meta(meta), "status": "STARTING", "worker": worker, "lines": [], "outcomes": {},
                     "pending": [], "totals": None, "unit_economics": None, "log": workers.log_tail(run_id),
@@ -475,6 +486,9 @@ def create_app(data_dir: str | Path | None = None, config_path: str | Path | Non
     def kill(run_id: str, owner: str | None = Depends(owner_dep)):
         meta = meta_or_404(run_id, owner)
         if not workers.kill(run_id):
+            if workers.state(run_id)["running"]:
+                raise HTTPException(409, "This worker was started before the console restarted, so it can't be crashed "
+                                         "from here. It finishes on its own.")
             raise HTTPException(409, "No worker is running for this run, so there is nothing to crash.")
         meta["kills"] = int(meta.get("kills", 0)) + 1
         meta["killed_last"] = True  # the latest worker was stopped by a kill, not by an error; cleared on the next start

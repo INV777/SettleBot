@@ -842,6 +842,10 @@ function workerHtml(data) {
   const failed = w.exit_code && w.exit_code !== 0 && !m.killed_last;
   if (w.running) {
     const doing = w.kind === "settle" ? "Settling approved items." : "Checking lines.";
+    // A worker outlives a console that was itself killed. The restarted console can see it, but not stop it.
+    if (w.ours === false) {
+      return `<div class="worker is-running"><p><span class="pulse" aria-hidden="true"></span><b>${doing}</b> This worker was started before the console restarted. It finishes on its own, and no second one can start meanwhile.</p></div>`;
+    }
     return `<div class="worker is-running"><p><span class="pulse" aria-hidden="true"></span><b>${doing}</b> ${m.kills ? recoveryText(m, t, true) : "Crash the worker to test recovery from the last saved step."}</p>
       <button class="danger" data-act="kill">Crash the worker</button></div>`;
   }

@@ -524,3 +524,30 @@ def test_public_demo_starts_with_finished_example_runs(tmp_path, monkeypatch):
     # A restart with runs already present does not add more.
     with TestClient(create_app(data_dir=tmp_path / "d", config_path=ROOT / "config.yaml", demo=True)) as c:
         assert len(c.get("/api/runs").json()) == 2
+
+
+def test_a_restarted_console_sees_the_worker_the_old_one_left(client, tmp_path):
+    """Workers were tracked in the console's memory only, so a console that was killed and started again offered "Resume"
+    and "Pay approved invoices" for a run whose worker was still going, and started a second one beside it."""
+    run = start(client, sample="bank-lines", mode="replay", slow=True)
+    end = time.time() + 30
+    while time.time() < end and client.get(f"/api/runs/{run}").json()["status"] != "RUNNING":
+        time.sleep(0.05)
+    # A second console on the same data stands in for the restarted one: it knows nothing of the first one's worker.
+    with TestClient(create_app(data_dir=tmp_path / "data", config_path=ROOT / "config.yaml", demo=False)) as again:
+        d = again.get(f"/api/runs/{run}").json()
+        assert d["worker"] == {"running": True, "ours": False, "kind": "run", "exit_code": None}
+        assert not d["recovery"]["can_resume"]
+        listed = next(r for r in again.get("/api/runs").json() if r["run_id"] == run)
+        assert listed["worker"]["running"]
+        assert again.post(f"/api/runs/{run}/resume").status_code == 409
+        assert again.post(f"/api/runs/{run}/settle").status_code == 409
+        refused = again.post(f"/api/runs/{run}/kill")
+        assert refused.status_code == 409 and "before the console restarted" in refused.json()["detail"]
+        # Once that worker dies, however it dies, the restarted console can resume the run.
+        assert client.post(f"/api/runs/{run}/kill").status_code == 200
+        d = again.get(f"/api/runs/{run}").json()
+        assert not d["worker"]["running"] and d["recovery"]["can_resume"]
+        assert again.post(f"/api/runs/{run}/resume").status_code == 200
+        d = wait_idle(again, run)
+        assert d["totals"]["posted"] == 2 and d["totals"]["posted_twice"] == 0
