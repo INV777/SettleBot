@@ -34,6 +34,7 @@ from settlebot.report import (
     write_report,
 )
 from settlebot.runner import RunError, Runner, settle_run
+from settlebot.spreadsheet import results_workbook
 from settlebot.store import Store
 from settlebot.worker_lock import RunBusy, hold_run
 
@@ -95,6 +96,7 @@ def main(argv: list[str] | None = None) -> int:
 
     rep = sub.add_parser("report", help="print the audit report for a run")
     rep.add_argument("--run-id", required=True)
+    rep.add_argument("--excel", metavar="FILE", help="also write the results to this .xlsx file")
     _common(rep)
 
     rc = sub.add_parser("recheck", help="re-check every vendor's status; hold the vendors that changed")
@@ -238,6 +240,18 @@ def _batch(args, cfg, store) -> int:
     print_report(report, line_outcomes(store, cfg, args.run_id, store.items(args.run_id)))
     print_unit_economics(report["unit_economics"])
     print(f"report: {path}")
+    if getattr(args, "excel", None):
+        items = store.items(args.run_id)
+        recorded = billing.recorded_data(store, args.run_id)
+        facts = [("Run ID", args.run_id), ("Data used", "Recorded responses or test fixtures, not a live check"
+                                           if recorded else "Live sources")]
+        book = results_workbook(report, line_outcomes(store, cfg, args.run_id, items), items, facts)
+        try:
+            Path(args.excel).write_bytes(book)
+        except OSError as e:
+            print(f"error: can't write {args.excel}: {e.strerror}. If it is open in Excel, close it first.", file=sys.stderr)
+            return 2
+        print(f"excel: {args.excel}")
     print(f"charges: {charges}")
     return 0
 

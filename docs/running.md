@@ -30,6 +30,8 @@ When you upload a file with Recorded responses chosen, the preview says which li
 
 Runs and their database live in `console_data/` (git-ignored). Payments go to a simulated provider unless the run is live and Razorpay test keys are set.
 
+**Download all lines for Excel**, under a run's lines, saves its results as a workbook: one row per line with the result, payee, account, reason, decisions, payment and sources, and a second sheet that says where the run's data came from. In the terminal: `python main.py report --run-id <id> --excel results.xlsx`.
+
 Choose **Bank statement** to replay four recorded transactions or **Freight invoices** to test invoice checks with fictional vendors. **Upload file** includes sample exports you can download and inspect. The public demo uses simulated payments. Sample decisions are shared, so choose a fictional approver name.
 
 In **Recent runs**, search by batch, run ID or outcome. The status filter can isolate runs that need review, are in progress or have stopped. Open a run and select an outcome count to filter the ledger. Select it again or use **Show all lines** to clear the filter. The counts reflect the current state, including payments made in another run.
