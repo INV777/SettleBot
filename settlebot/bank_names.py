@@ -31,7 +31,7 @@ DEFAULT_FAKE_FIXTURE = Path(__file__).resolve().parents[1] / "tests" / "fixtures
 def account_and_ifsc(bank: dict[str, Any] | None) -> tuple[str, str]:
     """Account number as digits only, and IFSC in capitals, from a bank_account record."""
     bank = bank if isinstance(bank, dict) else {}  # a file can hold a bare number here: read as no details
-    return re.sub(r"\D", "", str(bank.get("account_number", ""))), str(bank.get("ifsc", "")).upper().strip()
+    return re.sub(r"\D", "", str(bank.get("account_number", ""))), str(bank.get("ifsc") or "").upper().strip()
 
 
 @dataclass
