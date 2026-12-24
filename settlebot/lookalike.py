@@ -65,7 +65,22 @@ def _dl_edit(a: str, b: str) -> tuple[int, str]:
 
 
 def compare_domains(known: str, candidate: str) -> str | None:
-    """Return why `candidate` imitates `known`, or None if it is the same or unrelated."""
+    """Return why `candidate` imitates `known`, or None if it is the same or unrelated. A subdomain in front doesn't hide
+    an imitation: mail.vrll0gistics.com is compared as vrll0gistics.com too. Only names of 5 letters or more are compared
+    that way, since shorter parts are mostly endings and server names (.ne.jp, .co.in, ap., ads.) that a short vendor
+    name would match by chance."""
+    why = _compare_domains(known, candidate)
+    known, labels = known.lower().strip().rstrip("."), candidate.lower().strip().rstrip(".").split(".")
+    if why or len(known.partition(".")[0]) < 5 or ".".join(labels).endswith("." + known):
+        return why
+    for i in range(max(1, len(labels) - 5), len(labels) - 1):
+        why = _compare_domains(known, ".".join(labels[i:])) if len(labels[i]) >= 5 else None
+        if why:
+            return why
+    return None
+
+
+def _compare_domains(known: str, candidate: str) -> str | None:
     known, candidate = known.lower().strip().rstrip("."), candidate.lower().strip().rstrip(".")
     if not known or not candidate or known == candidate or candidate.endswith("." + known):
         return None

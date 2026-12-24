@@ -36,3 +36,19 @@ def test_email_domain():
 
 def test_missing_legal_form_is_not_a_different_form():
     assert compare_names("VRL Logistics Limited", "VRL Logistics") is None
+
+
+def test_a_subdomain_does_not_hide_a_lookalike_domain():
+    """Only the first part of the sender's domain was compared, so mail.<lookalike> passed as an unknown domain."""
+    known = "vrllogistics.com"
+    for imitation in ("vrll0gistics.com", "vrllogistic.com", "vrl-logistics.com", "vrllogistics.co.in"):
+        assert compare_domains(known, f"mail.{imitation}") == compare_domains(known, imitation) is not None
+        assert compare_domains(known, f"a.b.{imitation}") is not None
+    for fine in ("vrllogistics.com", "mail.vrllogistics.com", "a.b.vrllogistics.com", "mail.tciexpress.in",
+                 "accounts.example.co.in"):
+        assert compare_domains(known, fine) is None, fine
+    for short, sender in (("nec.com", "billing.biglobe.ne.jp"), ("ltd.in", "acme.ltd.uk"), ("hp.com", "billing.ap.ariba.com"),
+                          ("aws.amazon.com", "mail.ads.google.com"), ("cam.in", "billing.example.com.au")):
+        assert compare_domains(short, sender) is None, sender              # short parts match by chance
+    assert compare_domains(known, "mail.vrllogistics.com.evil.in") is not None
+    assert compare_domains("", "mail.example.com") is None
