@@ -19,7 +19,7 @@ RESULTS = {"paid": "Paid", "paid_elsewhere": "Paid in another run", "verified": 
 WAITING = {"decide": "A person's approval", "pay": "Approved, not paid yet", "post": "Approved, not posted yet"}
 SIMULATED = {"fake": "simulated", "razorpay": "Razorpay test mode"}
 COLUMNS = [("Line", 6), ("Date", 12), ("Description", 34), ("Invoice no.", 16), ("Vendor ID", 11), ("Amount (INR)", 14),
-           ("Result", 18), ("Waiting for", 22), ("Payee", 32), ("Account", 26), ("In the books", 13), ("Why", 60),
+           ("Result", 18), ("Waiting for", 22), ("Payee", 32), ("Account", 26), ("In the books", 15), ("Why", 60),
            ("What is missing", 50), ("Decisions", 36), ("Payment", 40), ("Sources", 40)]
 
 
@@ -66,12 +66,13 @@ def results_workbook(report: dict[str, Any], outcomes: dict[int, tuple[str, str 
         own, posted = raw.get(row["line"], {}), row["posted_to"] or {}
         why = " ".join(x for x in (row["vendor_hold"], row["explanation"]) if x)
         decisions = "; ".join(f"{'Approved' if a['decision'] == 'APPROVE' else 'Rejected'} by {a['approver']}"
-                              f"{': ' + a['reason'] if a['reason'] else ''}" for a in row["approvals"])
+                              f"{': ' + a['reason'] if a['reason'] else ''}{' (in another run)' if a.get('run_id') else ''}"
+                              for a in row["approvals"])
         links = "\n".join(dict.fromkeys(c["source_url"] for c in row["citations"] if c.get("source_url")))
         ws.append([row["line"], _day(row["date"]), _text(row["description"]), _text(own.get("invoice_no")),
                    _text(own.get("vendor_id")), _amount(row["amount_inr"]), RESULTS.get(outcome, outcome),
                    WAITING.get(waiting or "", ""), _text(row["payee"] or posted.get("payee")),
-                   _text(row["account"] or posted.get("account")), "Yes" if row["posted_entry"] else "No", _text(why),
+                   _text(row["account"] or posted.get("account")), "Yes" if row["posted_entry"] else "By another run" if row["posted_in"] else "No", _text(why),
                    _text("\n".join(row["missing"])), _text(decisions), _text(_payment(row)), _text(links)])
     for i, (_, width) in enumerate(COLUMNS, start=1):
         ws.column_dimensions[get_column_letter(i)].width = width

@@ -183,11 +183,17 @@ def test_other_spellings_across_two_files_both_ways_round(env, first, second):
         assert [p["run_id"] for p in paid_in_other_runs(store, f"b{n}").values()] == [f"a{n}"]
 
 
-@pytest.mark.parametrize("bank", ["50100123450001", ["x"], 5, None])
-def test_an_odd_bank_account_on_another_line_does_not_stop_the_run(env, bank):
+@pytest.mark.parametrize("bank, status", [
+    ("50100123450001", "HELD_FRAUD"), (["x"], "HELD_FRAUD"), (5, "HELD_FRAUD"),    # given, but not readable as details
+    ({"account_number": "N/A"}, "HELD_FRAUD"), ({"ifsc": "HDFC0000060"}, "HELD_FRAUD"),
+    (None, "CANNOT_VERIFY"), ({}, "CANNOT_VERIFY"), ({"account_number": " ", "ifsc": None, "name": "VRL"}, "CANNOT_VERIFY")])
+def test_an_odd_or_missing_bank_account_does_not_stop_the_run_and_is_never_paid(env, bank, status):
     cfg, store, provider, run = env
-    run("a", [invoice(vendor_id="V777", bank_account=bank), invoice(), invoice(invoice_no="N-2", bank_account=bank)])
-    assert [ln["status"] for ln in build_report(store, "a")["lines"]][1:] == ["VERIFIED", "HELD_FRAUD"]
+    a = run("a", [invoice(vendor_id="V777", bank_account=bank), invoice(), invoice(invoice_no="N-2", bank_account=bank)])
+    assert [ln["status"] for ln in build_report(store, "a")["lines"]][1:] == ["VERIFIED", status]
+    approvals.record(store, "a", store.items("a")[2]["item_key"], "PAY", "asha", True)   # approved anyway
+    assert settle_run(a, provider)["paid"] == 1 and orders(provider) == 1                # only the good invoice, line 2
+    assert [r["line_no"] for r in store.q("SELECT line_no FROM journal")] == [2]
 
 
 def test_a_missing_number_never_hides_a_stronger_reason(env, monkeypatch):

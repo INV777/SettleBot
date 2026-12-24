@@ -7,6 +7,9 @@ from phonenumbers import Leniency, PhoneNumberMatcher
 
 _RULES: list[tuple[str, re.Pattern, str]] = [
     ("email", re.compile(r"\b[\w.+-]+@[\w-]+\.[\w.-]+\b"), "[EMAIL]"),
+    # Whatever stands before the @, a phone number included, so no part of the ID is left behind. Any bank's name counts:
+    # new ones appear too often for a list. After the email rule, which takes an address with a domain.
+    ("upi", re.compile(r"\b[\w.-]{2,}@[a-z][a-z0-9]+\b", re.I), "[UPI]"),
     # A GSTIN is the state code, the holder's PAN, an entity number, Z and a check character. A proprietor's GSTIN
     # carries their personal PAN, so the whole GSTIN is masked, in any case.
     ("gstin", re.compile(r"(?<![0-9A-Za-z])[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][0-9A-Z]{3}(?![0-9A-Za-z])", re.I), "[GSTIN]"),
@@ -22,14 +25,15 @@ _RULES: list[tuple[str, re.Pattern, str]] = [
     ("ifsc", re.compile(r"\b[A-Z]{4}0[A-Z0-9]{6}\b"), "[IFSC]"),
     ("phone", re.compile(r"(?<!\d)(?:\+?91[\s-]?)?[6-9]\d{9}(?!\d)"), "[PHONE]"),
     ("account", re.compile(r"(?<!\d)\d{9,18}(?!\d)"), "[ACCOUNT]"),
-    ("upi", re.compile(r"\b[\w.-]{2,}@(?:ok\w+|ybl|ibl|axl|upi|paytm|apl|icici|sbi|hdfcbank)\b", re.I), "[UPI]"),
     # Run into letters ("PANAAEPT4821K"), it is masked when its fourth letter is a real PAN holder type.
-    # After the UPI rule, so a UPI ID with a PAN in its handle is still masked whole.
     ("pan", re.compile(r"[A-Z]{3}[ABCFGHJLPT][A-Z][0-9]{4}[A-Z]", re.I), "[PAN]"),
     # A mobile number in two groups. The library below gives up on one that stands next to another number, such as a PIN
     # code, a date or an amount.
     ("phone", re.compile(r"(?<!\d)(?:\+?91[\s-]?|0)?[6-9]\d{4}[\s-]\d{5}(?!\d)"), "[PHONE]"),
 ]
+
+# What mask() puts in. Other text in square brackets is the bank's own.
+TAG = re.compile(rf"\[({'|'.join(sorted({repl.strip('[]') for _, _, repl in _RULES}))})\]")
 
 
 def mask(text: str) -> str:

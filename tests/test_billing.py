@@ -138,7 +138,9 @@ def test_a_run_is_charged_at_the_price_it_was_started_with(tmp_path, store, cfg)
     assert billing.meter(store, later, "r1") == 2         # e.g. `report --config` with another file
     assert billing.summary(store, "r1")["charged_inr"] == 24.0
     assert {c["customer"] for c in charged(store).values()} == {cfg["client"]["name"]}
-    run(tmp_path, store, later, BANK_LINES, run_id="r2")  # a new run is a new job, at the new price
+    november = tmp_path / "november.json"  # another file is a new job, at the new price
+    november.write_bytes(BANK_LINES.read_bytes() + b"\n")
+    run(tmp_path, store, later, november, run_id="r2")
     billing.meter(store, later, "r2")
     assert billing.summary(store, "r2")["charged_inr"] == 40.0
 

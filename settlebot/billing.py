@@ -10,9 +10,9 @@ invoice waiting for approval or payment is charged when it is paid.
 
 Each charge is one row in `charges`, with a fixed id made from the run and the line, written with INSERT OR IGNORE.
 Metering again (the next command, a restart after a crash, the console showing the run) finds the row and adds
-nothing, so a line is charged at most once in a run. Each run is billed on its own: the same file run again under a new
-run id is charged again, except for an invoice another run paid or started paying: this run never pays it
-(payments.paid_in_another_run), so it never charges it either. The price and the customer come from the config the run
+nothing, so a line is charged at most once in a run. The same file run again under a new run id is not charged again for
+a bank line another run posted (books.posted_in_another_run), nor for an invoice another run paid or started paying
+(payments.paid_in_another_run): this run never posts or pays those. The price and the customer come from the config the run
 was started with, so a later config or command can't change them, and a row is never changed once written.
 
 `out/<run-id>/charges.jsonl` has one CloudEvents 1.0 record per charge. Its `id` is the charge id, so a billing system
@@ -25,6 +25,8 @@ import json
 from pathlib import Path
 from typing import Any
 
+from .approvals import rejected_in_other_runs
+from .books import posted_in_another_run, recorded_data
 from .models import sha256
 from .payments import paid_in_another_run
 from .store import Store, now_iso
@@ -42,7 +44,7 @@ def charge_id(run_id: str, item_key: str) -> str:
 def classify(store: Store, run_id: str, item: Any) -> tuple[str, dict[str, Any] | None]:
     """("charge", {outcome, reference, simulated}) for a line finished without a person, ("later", None) for one that
     may still be, ("never", None) for one a person had to handle or said no to, and ("elsewhere", None) for an invoice
-    another run paid or started paying (the same line of the same file), which this run never pays."""
+    another run paid or started paying, or a bank line another run posted, which this run never pays or posts."""
     if item["kind"] == "invoice" and paid_in_another_run(store, run_id, item["item_key"]):
         return "elsewhere", None                 # the same line of the same file is paid by another run, never here
     if item["status"] == "PENDING":
@@ -50,10 +52,13 @@ def classify(store: Store, run_id: str, item: Any) -> tuple[str, dict[str, Any] 
     if item["status"] != "VERIFIED":
         return "never", None                     # held for a person: duplicate, do not pay, cannot verify
     key = item["item_key"]
-    post = store.step_output(run_id, key, "post")
-    if not (post and post.get("posted")):        # posted by SettleBot itself; a person's release never counts
+    post = store.one("SELECT entry_id FROM journal WHERE run_id=? AND item_key=?", (run_id, key))
+    elsewhere = post is None and posted_in_another_run(store, run_id, key) is not None
+    if post is None and not elsewhere:           # posted by SettleBot itself; a person's release never counts
         return "later", None
     if item["kind"] != "invoice":
+        if post is None:
+            return "elsewhere", None
         return "charge", {"outcome": "posted", "reference": post["entry_id"], "simulated": False}
     pay = store.one("SELECT receipt, provider, status, created_at FROM payments WHERE run_id=? AND item_key=?",
                     (run_id, key))
@@ -63,8 +68,8 @@ def classify(store: Store, run_id: str, item: Any) -> tuple[str, dict[str, Any] 
         return "charge", {"outcome": "paid", "reference": pay["receipt"],
                           "simulated": pay["provider"] in SIMULATED_PAYMENTS}
     if store.one("SELECT 1 FROM approvals WHERE run_id=? AND item_key=? AND action='PAY' AND decision='REJECT'",
-                 (run_id, key)):
-        return "never", None                     # a person rejected the payment
+                 (run_id, key)) or rejected_in_other_runs(store, run_id, key):
+        return "never", None                     # a person rejected the payment, here or in another run of the file
     return "later", None                         # waiting for approval or payment
 
 
@@ -80,13 +85,6 @@ def _vendor_held(store: Store, run_id: str, item: Any, payment_started: str | No
     if payment_started:
         sql, params = sql + " AND raised_at <= ?", params + [payment_started]
     return store.one(sql + " LIMIT 1", tuple(params)) is not None
-
-
-def recorded_data(store: Store, run_id: str) -> bool:
-    """True when the run checked lines against recorded or fixture data instead of live sources. Payment calls don't
-    count here: a simulated payment marks only the invoice it paid (SIMULATED_PAYMENTS)."""
-    return store.one("SELECT 1 FROM ledger WHERE run_id=? AND (provider='fake' OR provider LIKE '%-replay') "
-                     "AND COALESCE(step, '') != 'pay' LIMIT 1", (run_id,)) is not None
 
 
 def terms(store: Store, run_id: str, cfg: dict[str, Any]) -> tuple[int, str]:

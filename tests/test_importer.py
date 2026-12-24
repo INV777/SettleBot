@@ -143,10 +143,12 @@ def test_a_gstr2b_download_is_read_as_a_list_of_bills():
                                                     "Invoice type", "Invoice Date", "Invoice Value(₹)"]
     assert [(ln["invoice_no"], ln["vendor_id"], ln["date"], ln["amount_inr"]) for ln in r.lines] == [
         ("VRL/26-27/0412", "V001", "2026-10-05", 56640.0), ("TCI/7781", "V002", "2026-10-06", 14600.0),
-        ("TCI/7781", "V002", "2026-10-06", 14600.0), ("SGT-55", None, "2026-10-21", 23600.0)]
-    assert [ln["gstin"][:2] for ln in r.lines] == ["29", "06", "06", "27"] and not r.skipped
+        ("SGT-55", None, "2026-10-21", 23600.0)]
+    assert [ln["gstin"][:2] for ln in r.lines] == ["29", "06", "27"]
     assert any("two rows (4 and 5)" in n for n in r.notes)
-    assert any(n.startswith("1 invoice is on more than one row") for n in r.notes)   # TCI/7781, once per tax rate
+    # TCI/7781 is on two rows, one per tax rate, each with the whole value: one bill, and the preview says so.
+    assert [(s["row"], s["reason"]) for s in r.skipped] == [(8, "Same invoice as row 7, at another tax rate")]
+    assert any(n.startswith("1 invoice is listed once per tax rate") for n in r.notes)
     # A person who picks either header row gets the same reading.
     for row in (4, 5):
         again = read("gstr2b_october.xlsx", {"header_row": row}, known)
@@ -459,3 +461,30 @@ def test_an_opening_balance_row_helps_to_tell_a_reversal():
 def test_a_cr_amount_among_withdrawals_is_not_counted_as_a_payment():
     r = bills("Date,Narration,Withdrawal,Deposit\n03/10/2026,A,-500,\n04/10/2026,B,500 Cr,\n05/10/2026,C,-30,\n")
     assert [ln["description"] for ln in r.lines] == ["A", "C"] and r.money_in == 1
+
+
+@pytest.mark.parametrize("cell, value", [
+    ("I8", 18), ("I8", None),                                 # the same rate again, or none given
+    ("F8", 14601), ("E8", "07-10-2026"), ("C8", "TCI/7782"),  # another value, date or number
+    ("A8", "29AAACV7310K1Z5")])                               # another supplier
+def test_gstr2b_rows_that_are_not_one_invoice_split_by_rate_stay_apart(cell, value):
+    """Only rows that agree on supplier, number, date and value, at different rates, are one bill. The rest are left as
+    lines of their own, so a real duplicate is still held for a person."""
+    book = openpyxl.load_workbook(FILES / "gstr2b_october.xlsx")
+    book["B2B"][cell] = value
+    out = io.BytesIO()
+    book.save(out)
+    r = analyse(read_tables(out.getvalue(), "g.xlsx"), "g.xlsx", None, {})
+    assert len(r.lines) == 4 and not r.skipped
+
+
+def test_rows_of_any_other_list_are_never_joined_by_rate():
+    csv = ("GSTIN,Vendor Name,Invoice No,Invoice Date,Rate,Amount\n"
+           "06AAACT5528L1Z5,TCI EXPRESS,T-1,06-10-2026,5,1000\n06AAACT5528L1Z5,TCI EXPRESS,T-1,06-10-2026,18,1000\n")
+    assert len(analyse(read_tables(csv.encode(), "r.csv"), "r.csv", None, {}).lines) == 2
+
+
+def test_an_ifsc_without_an_account_number_is_kept():
+    csv = "Vendor Code,Vendor Name,Invoice No,Invoice Date,Amount,Account No,IFSC\nV001,VRL,V-1,06-10-2026,1000,,hdfc0000060\n"
+    (line,) = analyse(read_tables(csv.encode(), "r.csv"), "r.csv", None, {}).lines
+    assert line["bank_account"]["ifsc"] == "HDFC0000060"

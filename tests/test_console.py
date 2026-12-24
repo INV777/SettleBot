@@ -309,7 +309,8 @@ def test_list_of_runs_says_what_was_paid_released_and_waiting(client, tmp_path):
     where each line ended up, and what is waiting for a person, as the run page does."""
     invoices = start(client, sample="invoices", mode="fixtures")
     bank = start(client, sample="bank-lines", mode="replay")
-    rejected = start(client, sample="invoices", mode="fixtures")
+    lines = json.loads((ROOT / "tests" / "fixtures" / "invoices_sample.json").read_text(encoding="utf-8"))
+    rejected = start(client, lines=lines, mode="fixtures")   # the same invoices in another file
     for run in (invoices, bank, rejected):
         wait_idle(client, run)
 
@@ -327,7 +328,7 @@ def test_list_of_runs_says_what_was_paid_released_and_waiting(client, tmp_path):
     assert listed(invoices) == ({"verified": 1, "held": 4, "cannot_verify": 1}, {"decide": 2})
 
     # A payment a person rejected is not "verified": it will not be paid. (Decided before the first run pays line 1:
-    # both runs are the same sample file, so once one of them has paid the line, the other is asked nothing about it.)
+    # both runs have the same invoice, so once one of them has paid it, the other is asked nothing about it.)
     decide(rejected, 1, "PAY", False)
     assert listed(rejected) == ({"payment_rejected": 1, "held": 4, "cannot_verify": 1}, {"decide": 1})
 
@@ -349,7 +350,7 @@ def test_list_of_runs_says_what_was_paid_released_and_waiting(client, tmp_path):
     assert listed(invoices) == ({"paid": 1, "held": 4, "cannot_verify": 1}, {"decide": 1})
     decide(invoices, 3, "RELEASE_HOLD", False)    # the duplicate stays held, and nothing is waiting any more
     assert listed(invoices) == ({"paid": 1, "held": 4, "cannot_verify": 1}, {})
-    # The other run of the same file never pays line 1 now: it was paid once, by the first run, whatever this run's
+    # The other run with this invoice never pays line 1 now: it was paid once, by the first run, whatever this run's
     # own rejection said.
     assert listed(rejected) == ({"paid_elsewhere": 1, "held": 4, "cannot_verify": 1}, {"decide": 1})
 

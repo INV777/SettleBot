@@ -478,7 +478,7 @@ class ImportResult:
     def to_dict(self, preview: int = 12) -> dict[str, Any]:
         d = asdict(self)
         d["line_count"] = len(self.lines)
-        d["lines"] = self.lines[:preview]
+        d["lines"] = d["lines"][:preview]  # asdict's copies: masking a preview must not change the lines themselves
         reasons: dict[str, int] = {}
         for s in self.skipped:
             reasons[s["reason"]] = reasons.get(s["reason"], 0) + 1
@@ -499,6 +499,7 @@ def analyse(sheets: list[Sheet], filename: str, choices: dict[str, Any] | None =
 
     # sheet: the person's choice, else the one whose header looks most like a transaction table
     by_name = {s.name: s for s in sheets}
+    gst = _gst_invoice_sheet(sheets)
     if choices.get("sheet") in by_name:
         sheet = by_name[choices["sheet"]]
     else:
@@ -506,7 +507,6 @@ def analyse(sheets: list[Sheet], filename: str, choices: dict[str, Any] | None =
             h = find_header(s.rows)
             matched = len({f for c in header_names(s.rows, h)[0] for f in _field_scores(c)}) if h is not None else 0
             return matched, len(s.rows)
-        gst = _gst_invoice_sheet(sheets)
         sheet = gst or max(sheets, key=sheet_score)
         if gst:
             notes.append(f"This looks like a GST return: '{sheet.name}' lists the supplier invoices. Amended and rejected "
@@ -597,7 +597,8 @@ def analyse(sheets: list[Sheet], filename: str, choices: dict[str, Any] | None =
         bills = _bill_rows(res, body)
         _check_bill_amount(res, headers, bills, chosen)
         _check_bill_side(res, bills, choices.get("amount_mode"))
-    _convert(res, body, body_start, known_vendors or {})
+    rate = next((i for i, name in enumerate(headers) if norm_header(name) == "rate"), None) if sheet is gst else None
+    _convert(res, body, body_start, known_vendors or {}, rate)
     if sheet.cut:
         res.problems.append(f"This sheet has more than {MAX_ROWS:,} rows. SettleBot would leave the rest out, so split the "
                             "file and check each part.")
@@ -832,7 +833,10 @@ def _infer_bank_columns(mapping: dict[str, int], col, width: int, notes: list[st
                         return
 
 
-def _convert(res: ImportResult, body: list[list[Any]], body_start: int, known_vendors: dict[str, str]) -> None:
+def _convert(res: ImportResult, body: list[list[Any]], body_start: int, known_vendors: dict[str, str],
+             rate_col: int | None = None) -> None:
+    """`rate_col` is the tax rate column of a GSTR-2B's B2B sheet, which repeats an invoice, with its whole value, on a row
+    for each rate. Those rows are one bill. Anywhere else a repeat stays a line of its own, to be held as a duplicate."""
     m, kind = res.mapping, res.kind
     get = lambda r, f: (r[m[f]] if m.get(f) is not None and m[f] < len(r) else "")  # noqa: E731  # ty: ignore[unsupported-operator]
     need = ["date", "description"] if kind == "bank_line" else ["invoice_no", "amount"]
@@ -856,6 +860,7 @@ def _convert(res: ImportResult, body: list[list[Any]], body_start: int, known_ve
 
     vendors = _vendor_words([_text(get(r, "vendor_name")) or _text(get(r, "vendor_id")) for r in body]) if kind != "bank_line" else []
 
+    rates_of: dict[tuple[str, ...], tuple[int, set[float]]] = {}  # the first row of each invoice, and its rates
     for k, r in enumerate(body):
         row_no = body_start + k + 1
         cells = [_text(c) for c in r]
@@ -914,19 +919,33 @@ def _convert(res: ImportResult, body: list[list[Any]], body_start: int, known_ve
             if _text(get(r, "gstin")):
                 line["gstin"] = _text(get(r, "gstin"))
             acct = get(r, "account_number")
-            if _text(acct):
+            if _text(acct) or _text(get(r, "ifsc")):
                 if isinstance(acct, float) and acct >= 1e15:
                     res.notes.append(f"Row {row_no}: the account number has more than 15 digits and was stored as a "
                                      "number, so Excel may have changed its last digits. Save that column as text.")
                 line["bank_account"] = {"account_number": re.sub(r"\s", "", _text(acct)),
                                         "ifsc": _text(get(r, "ifsc")).upper() or None,
                                         "name": _text(get(r, "account_name")) or None}
+            rate = parse_amount(r[rate_col])[0] if rate_col is not None and rate_col < len(r) else None
+            gstin = _text(get(r, "gstin")).upper()
+            if rate is not None and gstin:
+                first, rates = rates_of.setdefault((gstin, inv.upper(), date, f"{amount:.2f}"), (row_no, set()))
+                if rates and rate not in rates:
+                    rates.add(rate)
+                    res.skipped.append({"row": row_no, "reason": f"Same invoice as row {first}, at another tax rate",
+                                        "text": text[:90]})
+                    continue
+                rates.add(rate)
         res.lines.append(line)
         if len(res.lines) >= MAX_ROWS:
             break
     if res.money_in:
         res.notes.append(f"{_n(res.money_in, 'incoming payment was', 'incoming payments were')} left out: "
                          "SettleBot checks money going out.")
+    joined = sum(len(rates) > 1 for _, rates in rates_of.values())
+    if joined:
+        res.notes.append(f"{_n(joined, 'invoice is', 'invoices are')} listed once per tax rate, each time with the whole invoice "
+                         "value. Those rows are read as one bill; the rows left out are listed below.")
     if kind == "invoice":
         rows_of: dict[tuple[str, str], int] = {}
         for ln in res.lines:

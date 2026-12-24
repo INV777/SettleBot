@@ -28,7 +28,12 @@ def load_vendor_master(cfg: dict[str, Any]) -> dict[str, dict[str, Any]]:
 
 def _acct(a: dict[str, Any] | None) -> tuple[str, str]:
     a = a if isinstance(a, dict) else {}
-    return re.sub(r"\D", "", str(a.get("account_number", ""))), str(a.get("ifsc", "")).upper().strip()
+    return re.sub(r"\D", "", str(a.get("account_number", ""))), str(a.get("ifsc") or "").upper().strip()
+
+
+def _no_bank_details(a: Any) -> bool:
+    """True when the bill gives none. Details that are given but can't be read are not "none": those stay a fraud hold."""
+    return not (any(str(a.get(f) or "").strip() for f in ("account_number", "ifsc")) if isinstance(a, dict) else a)
 
 
 def _hold_fraud(decision: Decision, explanation: str, **extra) -> Decision:
@@ -287,6 +292,12 @@ def check_invoice(item: LineItem, decision: Decision, master: dict[str, dict[str
         decision.explanation = "The live record does not match the vendor master. Held for a person."
         return decision
     got, want = _acct(item.bank_account), _acct(vendor.get("bank_account"))
+    if _no_bank_details(item.bank_account):  # nothing changed, as nothing is given: a GSTR-2B never has bank details
+        decision.status = Status.CANNOT_VERIFY
+        decision.missing = ["This bill has no bank account or IFSC to compare with the vendor's on file."] + ids.problems
+        decision.explanation = ("The bill has no bank details, so there is nothing to check the vendor's account on file "
+                                "against. Not paid; held for a person.")
+        return decision
     if not got[0] or got != want:
         decision.status = Status.HELD_FRAUD
         decision.missing = []

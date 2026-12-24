@@ -6,6 +6,7 @@ import json
 import unicodedata
 from typing import Any
 
+from . import books
 from .payments import paid_in_another_run
 from .pii_guard import mask_account
 from .rechecks import holds_for_item
@@ -49,11 +50,24 @@ def record(store: Store, run_id: str, item_key: str, action: str, approver: str,
                   (run_id, item_key, action, approver, "APPROVE" if approve else "REJECT", reason, now_iso()))
 
 
+def rejected_in_other_runs(store: Store, run_id: str, item_key: str | None = None) -> list[dict]:
+    """Refusals, made in other runs of the same file, to pay a line of this run (one line, or all). They hold here too, or
+    running the file again would get round them. To pay after all, the invoice is corrected and uploaded: a new file.
+    A line this run has started paying is left out: its order may exist already, and only finishing it will tell."""
+    return [dict(r) for r in store.q(
+        "SELECT a.* FROM approvals a JOIN items i ON i.item_key = a.item_key AND i.run_id = :run WHERE a.run_id <> :run "
+        "AND a.action='PAY' AND a.decision='REJECT' AND (:key IS NULL OR a.item_key = :key) AND NOT EXISTS (SELECT 1 FROM "
+        "payments p WHERE p.run_id = :run AND p.item_key = a.item_key) ORDER BY a.decided_at, a.run_id",
+        {"run": run_id, "key": item_key})]
+
+
 def state(store: Store, cfg: dict[str, Any], run_id: str, item_key: str, action: str,
           amount_inr: float) -> tuple[str, list[dict]]:
     """('APPROVED' | 'REJECTED' | 'PENDING', approvals so far)."""
     rows = [dict(r) for r in store.q("SELECT * FROM approvals WHERE run_id=? AND item_key=? AND action=? "
                                      "ORDER BY decided_at", (run_id, item_key, action))]
+    if action == "PAY":
+        rows += rejected_in_other_runs(store, run_id, item_key)
     if any(r["decision"] == "REJECT" for r in rows):
         return "REJECTED", rows
     need = required_approvers(cfg, action, amount_inr)
@@ -78,7 +92,8 @@ def pending_actions(store: Store, cfg: dict[str, Any], run_id: str) -> list[dict
     whose vendor a re-check has put on hold gets no PAY action until a person clears the hold. A release carries
     `posts_to` (release_target), which the console and the terminal's decision card show before anyone decides.
     An invoice another run paid or started paying (the same invoice) gets no action at all: it is never
-    paid again (payments.paid_in_another_run), so there is nothing to decide."""
+    paid again (payments.paid_in_another_run), so there is nothing to decide. Neither does a payment someone refused in
+    another run of the same file, nor a duplicate another run has released and posted."""
     out = []
     for it in store.items(run_id):
         raw = json.loads(it["raw_json"])
@@ -91,7 +106,7 @@ def pending_actions(store: Store, cfg: dict[str, Any], run_id: str) -> list[dict
                                                       "status='CREATED'", (run_id, it["item_key"])):
                 continue  # paid already: there is nothing left to decide, however its approvals are counted now
             action = "PAY"
-        elif it["status"] == "HELD_DUPLICATE":
+        elif it["status"] == "HELD_DUPLICATE" and not books.posted_in_another_run(store, run_id, it["item_key"]):
             action = "RELEASE_HOLD"
         if not action:
             continue

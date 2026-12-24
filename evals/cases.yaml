@@ -262,12 +262,17 @@
 
 - id: invoice-no-bank-details
   category: Bank-detail fraud
-  about: An invoice with no bank details is never paid to whatever account comes next.
+  about: >-
+    An invoice with no bank details is never paid to whatever account comes next: a person finds out why it has none. One
+    that gives an IFSC and no account number doesn't match the vendor's details on file, so it is do-not-pay.
   lines:
     - {kind: invoice, invoice_no: "MR-80", vendor_id: V102, date: "2026-10-15", description: "Mekhala Roadlines",
        amount_inr: 9000}
+    - {kind: invoice, invoice_no: "MR-81", vendor_id: V102, date: "2026-10-16", description: "Mekhala Roadlines",
+       amount_inr: 9500, bank_account: {ifsc: "ICIC0004321"}}
   expect:
-    - {status: HELD_FRAUD}
+    - {status: CANNOT_VERIFY, says: "no bank account or IFSC"}
+    - {status: HELD_FRAUD, says: "account missing"}
 
 - id: holder-is-the-vendor
   category: Account holder
@@ -715,15 +720,14 @@
   category: Reading messy files
   about: >-
     A GSTR-2B from the GST portal: the B2B sheet among others, a header on two rows, and one invoice listed once per
-    tax rate, whose repeat is held. It has no bank details to compare, so a known vendor's bills are not payable.
+    tax rate, which is one bill. It has no bank details to compare, so a known vendor's bills are held for a person.
   file: tests/fixtures/imports/gstr2b_october.xlsx
   vendor_master: data/vendor_master.json
   fixture: tests/fixtures/fake_sources.json
   read: {kind: invoice, sheet: B2B, header_row: 5}
   expect:
-    - {status: HELD_FRAUD, says: "account missing"}
-    - {status: HELD_FRAUD, says: "account missing"}
-    - {status: HELD_DUPLICATE, related_line: 2}
+    - {status: CANNOT_VERIFY, says: "no bank account or IFSC"}
+    - {status: CANNOT_VERIFY, says: "no bank account or IFSC"}
     - {status: CANNOT_VERIFY}
 
 - id: recheck-struck-off

@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import Any
 
 from . import approvals, billing
+from .books import posted_in_other_runs
 from .payments import paid_in_other_runs
 from .rechecks import holds_for_item
 from .store import Store
@@ -41,11 +42,16 @@ def build_report(store: Store, run_id: str) -> dict[str, Any]:
     order_counts = {r["item_key"]: r["orders"] for r in store.q("SELECT item_key, orders FROM order_checks WHERE "
                                                                  "run_id=?", (run_id,))}
     paid_elsewhere = paid_in_other_runs(store, run_id)
+    posted_elsewhere = posted_in_other_runs(store, run_id)
     appr: dict[str, list] = {}
     for r in store.q("SELECT * FROM approvals WHERE run_id=? ORDER BY decided_at", (run_id,)):
         appr.setdefault(r["item_key"], []).append({"action": r["action"], "approver": r["approver"],
                                                    "decision": r["decision"], "reason": r["reason"],
                                                    "decided_at": r["decided_at"]})
+    for r in approvals.rejected_in_other_runs(store, run_id):
+        if r["item_key"] not in paid_elsewhere:
+            appr.setdefault(r["item_key"], []).append({k: r[k] for k in ("action", "approver", "decision", "reason",
+                                                                         "decided_at", "run_id")})
     charged = billing.charges(store, run_id)
     rows = []
     for it in store.items(run_id):
@@ -68,7 +74,10 @@ def build_report(store: Store, run_id: str) -> dict[str, Any]:
             # Where the line is in the books. A verified line is posted under its own payee and account; a released
             # duplicate under those of the line it repeats (runner.settle_run), so its payee and account above stay
             # empty: a held duplicate carries none of its own.
-            "posted_to": _posted_to(posted.get(it["item_key"])),
+            "posted_to": _posted_to(posted.get(it["item_key"]) or posted_elsewhere.get(it["item_key"])),
+            # The entry another run of the same file made for this line, which this run doesn't make again (books.py).
+            "posted_in": ({k: posted_elsewhere[it["item_key"]][k] for k in ("run_id", "entry_id")}
+                          if it["item_key"] in posted_elsewhere else None),
             "approvals": appr.get(it["item_key"], []),
             # "orders" is how many the provider itself has for the receipt (payments.count_orders): more than one is a
             # double payment, None is not counted yet.
@@ -112,7 +121,7 @@ def line_outcomes(store: Store, cfg: dict[str, Any], run_id: str,
 
     Outcomes, one per line: paid, paid_elsewhere, verified, released, held, payment_rejected, cannot_verify, paying and
     to_check. They follow what settle_run does with each line: "paid" is an order the provider has; "paid_elsewhere" is
-    an invoice another run paid (the same line of the same file, so the same receipt: payments.paid_in_another_run),
+    an invoice another run paid (payments.paid_in_another_run),
     which this run never pays and asks no one about, whatever its own checks and approvals say, and one whose payment
     another run started and hasn't confirmed is "paying" here too, never paid by this run; a duplicate is "released"
     once a person's release was posted; an invoice whose payment a person rejected is "payment_rejected", hold or no
@@ -128,6 +137,7 @@ def line_outcomes(store: Store, cfg: dict[str, Any], run_id: str,
                                                               (run_id,))}
     elsewhere = paid_in_other_runs(store, run_id)
     posted = {r["item_key"] for r in store.q("SELECT item_key FROM journal WHERE run_id=?", (run_id,))}
+    posted |= posted_in_other_runs(store, run_id).keys()
     out: dict[int, tuple[str, str | None]] = {}
     for it in items:
         key, status, wait = it["item_key"], it["status"], None
@@ -272,7 +282,7 @@ def print_unit_economics(ue: dict[str, Any]) -> None:
     if ue.get("never_charged"):
         later.append(f"{ue['never_charged']} needed a person, never charged")
     if ue.get("paid_in_other_runs"):
-        later.append(f"{ue['paid_in_other_runs']} paid or being paid by another run, not charged here")
+        later.append(f"{ue['paid_in_other_runs']} already paid, being paid or posted by another run, not charged here")
     if later:
         print("Not charged: " + "; ".join(later))
     if ue.get("test_charges"):
@@ -313,12 +323,15 @@ def _since_checking(r: dict[str, Any], outcome: str) -> str:
     if outcome == "paying" and r.get("paid_in"):
         return "[payment started in another run, not confirmed yet; this run never pays it]"
     if outcome == "payment_rejected":
-        by = [a["approver"] for a in r["approvals"] if a["action"] == "PAY" and a["decision"] == "REJECT"]
-        return f"[payment rejected by {', '.join(by)}]" if by else "[payment rejected]"
+        no = [a for a in r["approvals"] if a["action"] == "PAY" and a["decision"] == "REJECT"]
+        where = " in another run" if no and all(a.get("run_id") for a in no) else ""
+        return f"[payment rejected by {', '.join(dict.fromkeys(a['approver'] for a in no))}{where}]" if no else "[payment rejected]"
     if outcome == "held" and r.get("vendor_hold"):
         return "[payment held: vendor re-check]"
     if outcome == "paying":
         return "[payment started, not confirmed yet]"
+    if r.get("posted_in"):
+        return "[already in the books from another run]"
     return ""
 
 

@@ -751,13 +751,15 @@ function stampFor(l) {
   if (l.outcome === "held" && l.vendor_hold) return { word: "Held", note: "vendor re-check" };
   if (p && p.status === "IN_FLIGHT") return { word: "Paying", note: "order being placed" };
   if (l.outcome === "payment_rejected") {
-    const by = l.approvals.filter((a) => a.action === "PAY" && a.decision === "REJECT").map((a) => a.approver);
-    return { word: "Rejected", note: `payment${by.length ? `, by ${by.join(", ")}` : ""}` };
+    const no = l.approvals.filter((a) => a.action === "PAY" && a.decision === "REJECT");
+    const by = [...new Set(no.map((a) => a.approver))].join(", ");
+    return { word: "Rejected", note: `payment${by ? `, by ${by}` : ""}${no.length && no.every((a) => a.run_id) ? " in another run" : ""}` };
   }
   switch (l.status) {
-    case "VERIFIED": return { word: "Verified", note: l.posted_entry ? "posted" : "" };
+    case "VERIFIED": return { word: "Verified", note: l.posted_entry ? "posted" : l.posted_in ? "posted in another run" : "" };
     case "HELD_DUPLICATE":
       if (l.posted_entry) return { word: "Released", note: "posted after approval" };
+      if (l.posted_in) return { word: "Released", note: "in another run" };
       return { word: "Held", note: `duplicate of line ${l.related_line}` };
     case "HELD_FRAUD": return { word: "Held", note: "do not pay" };
     case "CANNOT_VERIFY": return { word: "Cannot verify", note: "not posted" };
@@ -825,8 +827,8 @@ function comparisonHtml(pair) {
 }
 
 /* What a person does about a line SettleBot stopped at. Nothing else on the page can move a "cannot verify" or a
-   "do not pay" line, so without this it was a dead end. A line goes in a file of its own to be checked again: running the
-   same file as a new run would post its other lines a second time. */
+   "do not pay" line, so without this it was a dead end. A line goes in a file of its own to be checked again: a
+   corrected copy of the whole file is a new file, so running it would post the other lines a second time. */
 function nextStep(l, running) {
   if (running || !l.explanation) return "";
   const again = `put this ${l.invoice_no || l.vendor_id ? "invoice" : "line"} in a new file on its own and run that`;
@@ -865,16 +867,17 @@ function detailHtml(l, running) {
   else if (l.posted_to) facts.push(["Posted to", [l.posted_to.payee, l.posted_to.account].filter(Boolean).join(", ") +
     (l.related_line ? `: the payee and account of line ${l.related_line}, which this line repeats` : "")]);
   if (l.posted_entry) facts.push(["Journal entry", l.posted_entry]);
+  else if (l.posted_in) facts.push(["Journal entry", `${l.posted_in.entry_id}, made by ${otherRun(l.posted_in)}. It is the same line of the same file, so this run doesn’t post it again.`]);
   // What the hold means for this line: only a line it holds (outcome "held") waits for a person to clear it. A paid
   // line was paid before the hold, and a rejected payment is not paid whatever happens to the hold.
   if (l.vendor_hold) facts.push(["Vendor on hold", l.outcome !== "held" ? l.vendor_hold
     : l.payment ? `${l.vendor_hold} No new payment is sent until a person clears the hold. This payment was started before the hold, so the order may already be with the provider; it is looked up there, never sent again.`
     : `${l.vendor_hold} No payment is sent until a person clears the hold.`]);
-  for (const a of l.approvals || []) facts.push([a.decision === "APPROVE" ? "Approved" : "Rejected", `${a.action === "PAY" ? "payment" : "release"} by ${a.approver}, ${fmtWhen(a.decided_at)}${a.reason ? `: ${a.reason}` : ""}`]);
+  for (const a of l.approvals || []) facts.push([a.decision === "APPROVE" ? "Approved" : "Rejected", `${a.action === "PAY" ? "payment" : "release"} by ${a.approver}, ${fmtWhen(a.decided_at)}${a.reason ? `: ${a.reason}` : ""}${a.run_id ? `${/[.!?]$/.test(a.reason || "") ? "" : "."} That was in another run of the same file, and it holds here too. To pay this invoice, correct it and upload the new file.` : ""}`]);
   // A release that is approved (nothing left to decide, none rejected) yet not ready to post, once checking is over:
   // settling posts a release against the line it duplicates, and that line was not verified.
   const release = (l.approvals || []).filter((a) => a.action === "RELEASE_HOLD");
-  if (!running && l.status === "HELD_DUPLICATE" && !l.posted_entry && !l.waiting && release.some((a) => a.decision === "APPROVE") &&
+  if (!running && l.status === "HELD_DUPLICATE" && !l.posted_entry && !l.posted_in && !l.waiting && release.some((a) => a.decision === "APPROVE") &&
       !release.some((a) => a.decision === "REJECT"))
     facts.push(["Not posted", `Line ${l.related_line}, which this line repeats, has not been verified. A release is posted only under the payee and account of a verified line.`]);
   if (l.payment) facts.push(["Payment", `${l.payment.status === "CREATED" ? "order placed" : l.payment.status.toLowerCase()} with ${l.payment.provider === "fake" ? "the simulated provider" : l.payment.provider}, order ${l.payment.provider_id || "pending"}, receipt ${l.payment.receipt}`]);
@@ -892,11 +895,13 @@ function detailHtml(l, running) {
     </div>`;
 }
 
-/* An invoice another run paid or started paying, from the same file or another one. The other run is
-   named only when this browser may open it (the server leaves run_id empty otherwise). */
+/* The run that paid or posted a line before this one, named only when this browser may open it (the server leaves run_id
+   empty otherwise). */
+const otherRun = (o) => (o.run_id ? `run “${o.label || o.run_id}”${o.created_at ? `, started ${fmtWhen(o.created_at)}` : ""}` : "another run");
+
+/* An invoice another run paid or started paying, from the same file or another one. */
 function paidInText(o) {
-  const run = o.run_id ? `run “${o.label || o.run_id}”${o.created_at ? `, started ${fmtWhen(o.created_at)}` : ""}`
-    : "another run";
+  const run = otherRun(o);
   const by = o.provider === "fake" ? "the simulated provider" : o.provider === "razorpay" ? "Razorpay in test mode" : o.provider;
   const what = o.status === "CREATED"
     ? `Paid by ${run}, with ${by}: order ${o.provider_id || "pending"}, receipt ${o.receipt}.`
@@ -1125,7 +1130,7 @@ function renderRun(data) {
         <div><dt>Outsourced AP, per invoice</dt><dd>${ue.benchmark_inr_per_line ? money(ue.benchmark_inr_per_line) : "–"}</dd></div>
         <div><dt>Margin${ue.replay ? " at live cost" : ""}</dt><dd>${ue.margin_pct == null ? "–" : ue.margin_pct + "%"}</dd></div>
       </dl>
-      <p class="small muted">Each verified bank line is charged once per run when posted. An invoice is charged when paid. So far, ${ue.finished_lines} of ${ue.lines} lines qualify${ue.not_charged_yet ? `, and ${plural(ue.not_charged_yet, "line isn’t", "lines aren’t")} finished yet` : ""}.${ue.paid_in_other_runs ? ` ${plural(ue.paid_in_other_runs, "invoice is", "invoices are")} paid (or being paid) by another run of the same file, so not charged here.` : ""}${testChargesText(ue)} Benchmark: <a href="${esc(ue.benchmark_source_url)}">Pazy’s guide to AP outsourcing in India</a>, low end of ₹50–80 per invoice.</p>` : ""}
+      <p class="small muted">Each verified bank line is charged once per run when posted. An invoice is charged when paid. So far, ${ue.finished_lines} of ${ue.lines} lines qualify${ue.not_charged_yet ? `, and ${plural(ue.not_charged_yet, "line isn’t", "lines aren’t")} finished yet` : ""}.${ue.paid_in_other_runs ? ` ${plural(ue.paid_in_other_runs, "line was", "lines were")} already paid or posted by another run, so not charged here.` : ""}${testChargesText(ue)} Benchmark: <a href="${esc(ue.benchmark_source_url)}">Pazy’s guide to AP outsourcing in India</a>, low end of ₹50–80 per invoice.</p>` : ""}
       <div id="calls"><p class="muted small">Open this section to load every call this run made.</p></div>
     </details>`;
 

@@ -97,6 +97,17 @@ def test_invoice_list_without_ids_and_account_numbers_masked(local):
     assert "50100123450001" not in shown and "XXXXXXXXXX0001" in shown  # last digits only
 
 
+def test_long_numbers_in_a_description_are_masked_in_the_preview_only(local):
+    csv = (b"Date,Narration,Withdrawal,Balance\n01/10/2026,UPI/PAYTM*SHARMA TRD/50100123450001,500,1000\n"
+           b"02/10/2026,NEFT 60100200300101 SWIGGY,700,300\n")
+    imp = upload(local, "s.csv", data=csv).json()
+    assert [ln["description"] for ln in imp["lines"]] == ["UPI/PAYTM*SHARMA TRD/XXXXXXXXXX0001", "NEFT XXXXXXXXXX0101 SWIGGY"]
+    assert "50100123450001" not in json.dumps(imp) and "60100200300101" not in json.dumps(imp)
+    run = local.post("/api/runs", json={"import_id": imp["import_id"], "mode": "replay"}).json()["run_id"]
+    assert [ln["description"] for ln in wait_idle(local, run)["lines"]] == [
+        "UPI/PAYTM*SHARMA TRD/50100123450001", "NEFT 60100200300101 SWIGGY"]
+
+
 def test_preview_says_which_lines_recorded_responses_cannot_check(local):
     """The console's own sample list of bills, started with the default data choice (recorded responses), came back as
     3 "cannot verify" and 1 held, with notes saying Crustdata had found no match for VRL Logistics Limited: the
@@ -197,10 +208,9 @@ def test_demo_runs_from_your_own_file_are_private(demo):
     assert posted in seen_by(ALICE) and posted not in seen_by(BOB)
 
 
-def test_demo_never_names_another_visitors_run_that_paid_a_line(demo):
-    """In the public demo every run shares one database and one simulated provider, so when two visitors run the same
-    invoices, the second never pays the line the first one paid. The second visitor's page says it was paid in another
-    run, without naming that run: it is private to the first visitor's browser."""
+def test_each_demo_run_starts_clean(demo):
+    """In the public demo every run shares one database and one simulated provider. Once a visitor had paid the sample
+    invoice, nobody else could try the payment. Each demo run now ignores the others, and never shows anything of them."""
     lines = json.loads((ROOT / "tests" / "fixtures" / "invoices_sample.json").read_text(encoding="utf-8"))
     alice = demo.post("/api/runs", headers=ALICE, json={"mode": "fixtures", "lines": lines}).json()["run_id"]
     wait_idle(demo, alice, ALICE)
@@ -211,19 +221,15 @@ def test_demo_never_names_another_visitors_run_that_paid_a_line(demo):
     assert demo.get(f"/api/runs/{alice}", headers=ALICE).json()["lines"][0]["outcome"] == "paid"
 
     bob = demo.post("/api/runs", headers=BOB, json={"mode": "fixtures", "lines": lines}).json()["run_id"]
-    line = wait_idle(demo, bob, BOB)["lines"][0]
-    assert line["outcome"] == "paid_elsewhere" and line["paid_in"]["status"] == "CREATED"
-    assert line["paid_in"]["run_id"] is None and line["paid_in"]["label"] is None
-    assert line["paid_in"]["created_at"] is None and alice not in json.dumps(line)
-    # Bob's payment worker prints its report into a log that his page shows if the worker is crashed: it doesn't name
-    # Alice's run either.
+    d = wait_idle(demo, bob, BOB)
+    assert (d["lines"][0]["outcome"], d["lines"][0]["waiting"]) == ("verified", "decide")
+    assert d["lines"][0]["posted_entry"] and alice not in json.dumps(d)
+    assert demo.post(f"/api/runs/{bob}/decisions", headers=BOB,
+                     json={"line": 1, "action": "PAY", "approver": "Bob", "approve": True}).status_code == 200
     assert demo.post(f"/api/runs/{bob}/settle", headers=BOB).status_code == 200
-    wait_idle(demo, bob, BOB)
-    log = demo.app_.state.workers.log_tail(bob, chars=1_000_000)
-    assert "[paid in another run (order_fake_" in log and alice not in log
-    # Alice, had she run the same lines twice, would see her own run named.
-    again = demo.post("/api/runs", headers=ALICE, json={"mode": "fixtures", "lines": lines}).json()["run_id"]
-    assert wait_idle(demo, again, ALICE)["lines"][0]["paid_in"]["run_id"] == alice
+    d = wait_idle(demo, bob, BOB)
+    assert d["lines"][0]["outcome"] == "paid" and d["totals"]["paid_twice"] == 0
+    assert alice not in demo.app_.state.workers.log_tail(bob, chars=1_000_000)
 
 
 def test_demo_deletes_private_runs_and_uploads_after_an_hour(demo):
