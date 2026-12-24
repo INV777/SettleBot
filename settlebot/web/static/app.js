@@ -801,6 +801,21 @@ function readyToSettle(data) {
   return data.lines.filter((l) => l.waiting === "pay" || l.waiting === "post");
 }
 
+/* Something happened twice. Orders are counted at the provider after paying, so this catches a real double payment. */
+function problemHtml(data) {
+  const t = data.totals;
+  if (!t || data.worker.running) return "";
+  // Counting comes last in a payment run, so a crash can cut it off. "Pay approved invoices" does it too when shown.
+  const uncounted = !t.payments_not_counted ? "" : `<div class="worker"><p>${plural(t.payments_not_counted, "payment has", "payments have")} not been checked for a second order at the provider yet.</p>
+    ${readyToSettle(data).length || (data.recovery || {}).can_resume ? "" : `<button class="primary" data-act="settle">Check payments</button>`}</div>`;
+  if (!(t.posted_twice || t.paid_twice)) return uncounted;
+  const twice = data.lines.filter((l) => l.payment && l.payment.orders > 1);
+  const out = [];
+  if (twice.length) out.push(`The provider has more than one order for ${twice.map((l) => `line ${l.line} (${l.payment.orders} orders, receipt ${esc(l.payment.receipt)})`).join(", ")}. Check with the provider before anything else is paid.`);
+  if (t.posted_twice) out.push(`${plural(t.posted_twice, "line was", "lines were")} posted to the books twice.`);
+  return `<div class="worker is-crashed" role="alert"><p><b>Problem found.</b> ${out.join(" ")}</p></div>${uncounted}`;
+}
+
 /* After a crash: what the resumed worker had to redo. While it is still running, only say what it has redone so
    far; "nothing was cut off" can only be known once it has finished. */
 function recoveryText(m, t, running) {
@@ -810,8 +825,10 @@ function recoveryText(m, t, running) {
   if (redone) out += `${plural(redone, "step was", "steps were")} cut off and redone from saved state. `;
   else if (!running) out += "No step was cut off mid-way, so no step had to be redone. ";
   if (adopted) out += `${plural(adopted, "payment order", "payment orders")} placed just before a crash ${adopted === 1 ? "was" : "were"} found at the provider and adopted, not placed again. `;
-  if (t && !running) out += t.posted_twice || t.paid_twice ? `Problem: ${t.posted_twice} lines posted twice, ${t.paid_twice} paid twice.`
-    : "No duplicate postings or payments detected.";
+  // A problem has its own message (problemHtml), with or without a crash.
+  if (t && !running && !t.posted_twice && !t.paid_twice) {
+    out += t.payments_not_counted ? "No duplicate postings detected." : "No duplicate postings or payments detected.";
+  }
   return out;
 }
 
@@ -927,7 +944,7 @@ function renderRun(data) {
     ${m.private ? `<p class="mode">Only this browser can open this run. It will be deleted at ${esc(new Date(m.deleted_after_ts * 1000).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" }))}.</p>` : ""}
     <section class="run-panel panel" aria-label="Run results">
     ${t ? tallyHtml(data) : ""}
-    ${workerHtml(data)}
+    ${problemHtml(data)}${workerHtml(data)}
     <div id="filtered" hidden><span id="filter-count"></span>
       <button type="button" class="link" data-outcome="">Show all lines</button>
     </div>

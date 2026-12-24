@@ -12,6 +12,7 @@ from __future__ import annotations
 import json
 import sqlite3
 import time
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -33,6 +34,10 @@ class Provider:
         raise NotImplementedError
 
     def create(self, receipt: str, amount_paise: int, notes: dict[str, str]) -> dict:
+        raise NotImplementedError
+
+    def order_count(self, receipt: str) -> int:
+        """How many orders the provider itself has for a receipt. Counted there, never from our own rows."""
         raise NotImplementedError
 
 
@@ -63,6 +68,10 @@ class RazorpayOrders(Provider):
                 return o
         return None
 
+    def order_count(self, receipt: str) -> int:
+        data = self._req("GET", "/orders", params={"receipt": receipt, "count": 100})
+        return sum(o.get("receipt") == receipt for o in data.get("items", []))
+
     def create(self, receipt: str, amount_paise: int, notes: dict[str, str]) -> dict:
         return self._req("POST", "/orders", json={"amount": amount_paise, "currency": self.currency,
                                                   "receipt": receipt, "notes": notes})
@@ -82,6 +91,9 @@ class FakeProvider(Provider):
     def find_by_receipt(self, receipt: str) -> dict | None:
         row = self.conn.execute("SELECT id, receipt, amount FROM orders WHERE receipt=?", (receipt,)).fetchone()
         return {"id": row[0], "receipt": row[1], "amount": row[2]} if row else None
+
+    def order_count(self, receipt: str) -> int:
+        return int(self.conn.execute("SELECT COUNT(*) FROM orders WHERE receipt=?", (receipt,)).fetchone()[0])
 
     def create(self, receipt: str, amount_paise: int, notes: dict[str, str]) -> dict:
         if self.slow:
@@ -145,6 +157,38 @@ def _own_row(store: Store, run_id: str, item_key: str) -> dict:
     if row is None:  # settle() wrote this row before calling here, and payment rows are never deleted mid-run
         raise PaymentError(f"payment row for line {item_key} of run {run_id} is missing")
     return dict(row)
+
+
+# A provider's list can lag behind the orders it takes, which is also how a restarted payment could miss its first order
+# and place a second. So a count of one is final only once the payment is this old; before that, each run counts again.
+COUNT_SETTLES_AFTER = timedelta(minutes=10)
+
+
+def count_orders(store: Store, ledger: Ledger, provider: Provider, run_id: str) -> None:
+    """Count the orders the provider has for each payment this run has made: the one place a double payment shows. The
+    answers are kept in order_checks for the report and the console, which flag more than one.
+
+    Called once everything payable is paid. The payments are already recorded, so whatever goes wrong here is logged and
+    changes nothing about them: a payment with no answer stays uncounted, and the next payment run counts it. A count of
+    none is no answer either, since the provider's list hasn't caught up with an order we know it took."""
+    for p in store.q("SELECT p.*, c.orders, c.checked_at FROM payments p LEFT JOIN order_checks c ON c.run_id = p.run_id "
+                     "AND c.item_key = p.item_key WHERE p.run_id=? AND p.status='CREATED' AND p.provider=? "
+                     "ORDER BY p.created_at, p.item_key", (run_id, provider.name)):
+        if p["orders"] and (p["orders"] > 1 or datetime.fromisoformat(p["checked_at"])
+                            >= datetime.fromisoformat(p["updated_at"]) + COUNT_SETTLES_AFTER):
+            continue
+        t0, n, problem = time.monotonic(), 0, None
+        try:
+            n = provider.order_count(p["receipt"])
+        except Exception as e:  # noqa: BLE001 - any odd answer: a check after the fact must not stop a payment run
+            problem = f"{type(e).__name__}: {e}"[:200]
+        ledger.record(provider=provider.name, op="count_orders", ok=problem is None, item_key=p["item_key"], step="pay",
+                      latency_ms=int((time.monotonic() - t0) * 1000), detail=problem or f"{p['receipt']}: {n}")
+        if n:
+            with store.tx() as c:  # MAX: a later, lower count never hides a second order once seen
+                c.execute("INSERT INTO order_checks (run_id, item_key, orders, checked_at) VALUES (?,?,?,?) "
+                          "ON CONFLICT(run_id, item_key) DO UPDATE SET orders=MAX(orders, excluded.orders), "
+                          "checked_at=excluded.checked_at", (run_id, p["item_key"], n, now_iso()))
 
 
 def settle(store: Store, ledger: Ledger, provider: Provider, cfg: dict[str, Any], run_id: str,
