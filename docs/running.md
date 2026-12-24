@@ -115,6 +115,8 @@ python main.py holds --clear V001 --reason "Confirmed with the vendor by phone" 
 
 `recheck` is meant to run on a schedule, before payment runs, for example daily from cron (`0 6 * * * cd /path/to/settlebot && python main.py recheck`) or Windows Task Scheduler. It needs `rechecks.provider` in config; `--fake` tries it on the fixture provider. It exits with 1 when some vendors could not be re-checked; `--check-id` resumes that pass.
 
+One worker at a time has a run. If `run` says `run '…' already has a worker running` (exit code 5), another terminal or the console is still working on it: let it finish, then repeat the command. A crashed worker never blocks the next one. If the console itself was killed while a worker ran, the restarted console shows that worker as running and offers nothing that would start a second.
+
 ## Screening demo
 
 One command, which also works in Windows PowerShell:
@@ -188,6 +190,7 @@ settlebot/
   rechecks.py           scheduled vendor re-checks and the holds they raise (provider interface, fake provider)
   approvals.py          rules, decision cards
   payments.py           Razorpay Orders (test) and reconcile-before-retry
+  worker_lock.py        one worker per run: a lock the operating system drops when the worker dies
   billing.py            outcome billing: one charge per line finished without a person, charges.jsonl
   ledger.py, report.py, pii_guard.py, normalize.py, accounts.py
   importer.py           reads raw bank and accounts exports (Excel, CSV, text) offline, no AI

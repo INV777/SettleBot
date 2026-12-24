@@ -35,6 +35,7 @@ from settlebot.report import (
 )
 from settlebot.runner import RunError, Runner, settle_run
 from settlebot.store import Store
+from settlebot.worker_lock import RunBusy, hold_run
 
 
 def _common(p: argparse.ArgumentParser) -> None:
@@ -117,7 +118,21 @@ def main(argv: list[str] | None = None) -> int:
         return _recheck(args, cfg, store)
     if args.cmd == "holds":
         return _holds(args, store)
+    if args.cmd != "run":
+        return _batch(args, cfg, store)
+    try:
+        lock = hold_run(args.db, args.run_id)  # until this process ends: one worker per run, even after a console crash
+    except RunBusy as e:
+        print(f"error: {e}", file=sys.stderr)
+        return 5
+    try:
+        return _batch(args, cfg, store)
+    finally:
+        lock.release()
 
+
+def _batch(args, cfg, store) -> int:
+    """The commands about one run: run, approve and report. Each ends by printing the run's report."""
     if args.cmd == "run":
         options = {"out_dir": args.out, "slow": args.slow, "no_llm": args.no_llm, "pace": args.pace}
         if args.fake and args.replay:

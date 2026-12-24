@@ -1,6 +1,8 @@
 pyyaml>=6.0
 requests>=2.31
 anthropic>=0.40
+# one worker per run: a lock the OS drops when the worker dies
+filelock>=4.7
 # reading Excel files people upload (offline)
 openpyxl>=3.1
 xlrd>=2.0

@@ -842,6 +842,10 @@ function workerHtml(data) {
   const failed = w.exit_code && w.exit_code !== 0 && !m.killed_last;
   if (w.running) {
     const doing = w.kind === "settle" ? "Settling approved items." : "Checking lines.";
+    // Started from a terminal, or by a console that was itself killed. This console can see it, but not stop it.
+    if (w.ours === false) {
+      return `<div class="worker is-running"><p><span class="pulse" aria-hidden="true"></span><b>${doing}</b> This worker was started outside this console, from a terminal or before the console restarted. No second one can start meanwhile. If a terminal is waiting for an answer, answer it there.</p></div>`;
+    }
     return `<div class="worker is-running"><p><span class="pulse" aria-hidden="true"></span><b>${doing}</b> ${m.kills ? recoveryText(m, t, true) : "Crash the worker to test recovery from the last saved step."}</p>
       <button class="danger" data-act="kill">Crash the worker</button></div>`;
   }
