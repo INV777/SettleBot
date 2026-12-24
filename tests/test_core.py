@@ -91,6 +91,20 @@ def test_cost_limit_fails_closed(tmp_path, cfg):
     assert store.one("SELECT COUNT(*) AS n FROM journal")["n"] == 0
 
 
+@pytest.mark.parametrize("limits", [{"max_cost_inr": 0.0}, {"max_time_seconds": 0}])
+def test_repeating_a_run_stopped_at_a_limit_never_makes_it_finished(tmp_path, cfg, limits):
+    """The status came from the current process only. Repeating the command skipped the lines the limit had cut off, so
+    nothing hit it again and the run was recorded as DONE with those lines never verified."""
+    cut_off = {**cfg, "limits": {**cfg["limits"], **limits}}
+    for used in (cut_off, cut_off, cfg):                      # also when it is repeated with room to spare
+        store = run_fake(tmp_path, used)
+        report = build_report(store, "t1")
+        assert report["status"] == "LIMIT_REACHED"
+        assert [r["status"] for r in report["lines"]][:2] == ["CANNOT_VERIFY", "CANNOT_VERIFY"]
+    store = run_fake(tmp_path, cfg, run_id="t2")               # a line that can't be verified for another reason
+    assert build_report(store, "t2")["status"] == "DONE"
+
+
 INVOICES = ROOT / "tests" / "fixtures" / "invoices_sample.json"
 
 
