@@ -81,6 +81,7 @@ class Runner:
 
     # ---- main loop ------------------------------------------------------------
     def run(self) -> str:
+        next_export = 0.0
         for item in self.items:
             key = item.item_key(self.input_sha)
             done: dict[str, Any] = {}
@@ -96,7 +97,11 @@ class Runner:
                 done[step] = out
                 if self.options.get("pace"):  # demos only: let a viewer watch each step land
                     time.sleep(float(self.options["pace"]))
-            self.store.export_ledger_jsonl(self.run_id, self.ledger_path())
+            # The file is written whole each time, so on a long list it is written less and less often: never more than
+            # about a twentieth of the run's time. The database has every row at once, and the end always writes it.
+            if (began := time.monotonic()) >= next_export:
+                self.store.export_ledger_jsonl(self.run_id, self.ledger_path())
+                next_export = time.monotonic() + 20 * (time.monotonic() - began)
         status = "LIMIT_REACHED" if self.limit_hit else "DONE"
         self.store.set_run_status(self.run_id, status)
         self.store.export_ledger_jsonl(self.run_id, self.ledger_path())

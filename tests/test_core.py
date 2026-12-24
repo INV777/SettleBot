@@ -263,3 +263,18 @@ def test_quoted_passage_is_cut_at_a_word_and_says_so():
     part = {**title, "passage": "GrabPay Malaysia Berhad", "extra": {"title": "Grab: GrabPay Malaysia Berhad app"}}
     assert says(part) == "A Crustdata web search result states"
     assert says({"source": "fake", "field": None, "passage": "Legal name: Swiggy Limited"}) == "A test fixture record states"
+
+
+def test_the_ledger_file_is_not_rewritten_for_every_line(tmp_path, cfg):
+    """It is written whole each time, so 1,800 lines spent most of their time on it. The end always writes all of it."""
+    import json as j
+    lines = [{"date": "2026-10-03", "description": f"SWIGGY {i}", "amount_inr": 10 + i} for i in range(60)]
+    (tmp_path / "b.json").write_text(j.dumps(lines), encoding="utf-8")
+    store = Store(tmp_path / "s.db")
+    runner = Runner(store, cfg, "r", tmp_path / "b.json", {"sources": ["fake"], "no_llm": True, "out_dir": str(tmp_path / "o")})
+    real, written = store.export_ledger_jsonl, []
+    store.export_ledger_jsonl = lambda *args: (written.append(1), real(*args))[1]  # ty: ignore[invalid-assignment]
+    runner.run()
+    assert 2 <= len(written) < 60
+    rows = store.one("SELECT COUNT(*) AS n FROM ledger WHERE run_id='r'")["n"]  # ty: ignore[not-subscriptable]
+    assert len(runner.ledger_path().read_text(encoding="utf-8").splitlines()) == rows > 0
