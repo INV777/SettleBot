@@ -44,7 +44,7 @@ The same file run again, as a new run, has the same lines, and each line of a fi
 
 A duplicate that a person releases is never looked up itself: it is posted under the payee and account of the line it repeats, and only when that line was verified. The request to release it, in the console and on the terminal's decision card, names that payee and account, or says the release won't be posted; a release is never paid. Once it is posted, its row shows them, marked "same as line 2" (or whichever line it repeats). `report.json` has the same in each line's `posted_to`, and the terminal says "released, posted to line 2's payee and account".
 
-Open a line to read why it ended up there. The explanation names each source in plain words ("A Crustdata web search result states …"), and so does "What's missing"; the exact field the quote came from, such as `results[2].snippet`, is under Evidence, with the stored response one click away.
+Open a line to read why it ended up there. The explanation names each source in plain words ("A Crustdata web search result states …"), and so does "What's missing"; the exact field the quote came from, such as `results[2].snippet`, is under Evidence, with the stored response one click away. For a line that needs a person, "What to do next" says what to check and with whom.
 
 Under "What this run cost", the list of every call the run made names each step and call in plain words ("Look up payee", "Web search", "Place the order"), the same step names as the checks column. `cost_ledger.jsonl` and the console's API keep the internal names (`resolve`, `web_search_live`, `create_order`).
 
