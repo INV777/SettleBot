@@ -41,7 +41,6 @@ from ..sources.crustdata import DEFAULT_CASSETTE, ReplayClient, search_name
 from ..spreadsheet import results_workbook
 from ..store import Store
 from ..vendors import load_vendor_master
-from .body_limit import BodyLimit
 from .workers import MODES, ROOT, Paths, Workers
 
 STATIC = Path(__file__).resolve().parent / "static"
@@ -635,6 +634,7 @@ def create_app(data_dir: str | Path | None = None, config_path: str | Path | Non
     def health():
         return {"ok": True}
 
+    from .body_limit import BodyLimit
     # The person's own limit for a file, and room for the largest batch of lines for anything else.
     app.add_middleware(BodyLimit, limit=lambda path: (LOCAL_MAX_FILE_BYTES if not demo else
                                                       DEMO_MAX_FILE_BYTES if path == "/api/imports" else 5 * DEMO_MAX_BYTES))
