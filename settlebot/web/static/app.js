@@ -4,7 +4,7 @@
 const $ = (sel, el = document) => el.querySelector(sel);
 const main = $("#main");
 const state = { pollSeq: 0, info: null, timer: null, runId: null, lastJson: "", expanded: new Set(), stamps: new Map(), busy: false,
-  imp: null, impChoices: {}, impSeq: 0 };
+  imp: null, impChoices: {}, impPending: null, impSeq: 0 };
 
 const inr = new Intl.NumberFormat("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const money = (n) => (n == null ? "–" : "₹" + inr.format(n));
@@ -56,7 +56,8 @@ async function api(path, opts = {}) {
   try { body = await r.json(); } catch { /* empty body */ }
   if (!r.ok) {
     const d = body && body.detail;
-    throw new Error(typeof d === "string" ? d : Array.isArray(d) ? d.map((x) => x.msg).join("; ") : `The server answered ${r.status}.`);
+    throw Object.assign(new Error(typeof d === "string" ? d : Array.isArray(d) ? d.map((x) => x.msg).join("; ")
+      : `The server answered ${r.status}.`), { status: r.status });
   }
   return body;
 }
@@ -150,6 +151,7 @@ async function showHome() {
   state.runId = null;
   state.imp = null;
   state.impChoices = {};
+  state.impPending = null;
   state.runs = [];
   state.limit = 6;
   document.title = "SettleBot console";
@@ -267,9 +269,10 @@ const AMOUNT_MODES = { debit_column: "Separate money-out and money-in columns", 
 function clearImport() {
   state.imp = null;
   state.impChoices = {};
+  state.impPending = null;
   state.impSeq++;
   const box = $("#import");
-  if (box) { box.removeAttribute("aria-busy"); box.classList.remove("invalid"); box.hidden = true; box.innerHTML = ""; }
+  if (box) { box.removeAttribute("aria-busy"); box.hidden = true; box.innerHTML = ""; }
   startLabel();
 }
 
@@ -281,7 +284,7 @@ function startLabel() {
   const title = imp && imp.line_count && !imp.problems.length ? `Start run with ${plural(imp.line_count, "line", "lines")}` : "Start run";
   btn.innerHTML = title + icon("arrow");
   btn.disabled = state.busy || Boolean(upload && $("#file").files[0] && !/\.json$/i.test($("#file").files[0].name) &&
-    (!imp || imp.problems.length || !imp.line_count || $("#import").matches("[aria-busy], .invalid")));
+    (!imp || imp.problems.length || !imp.line_count || $("#import").matches("[aria-busy]")));
 }
 
 async function uploadFile(f) {
@@ -311,7 +314,9 @@ async function uploadFile(f) {
 }
 
 async function changeImport(e) {
-  const t = e.target, c = state.impChoices, imp = state.imp;
+  // A copy, kept only once the server has accepted it: one wrong row number must not fail every later change. A second
+  // change made while the first is still being read builds on it (impPending).
+  const t = e.target, c = { ...(state.impPending || state.impChoices) }, imp = state.imp;
   if (!imp || !t.name) return;
   const resetColumns = () => { delete c.mapping; delete c.amount_mode; };
   if (t.name === "kind") { c.kind = t.value; resetColumns(); }
@@ -325,6 +330,7 @@ async function changeImport(e) {
   else if (t.name === "amount_mode") c.amount_mode = t.value;
   else if (t.name.startsWith("map:")) c.mapping = { ...imp.mapping, [t.name.slice(4)]: t.value === "" ? null : Number(t.value) };
   else return;
+  state.impPending = c;
   const seq = ++state.impSeq, focusId = t.id;
   $("#import").setAttribute("aria-busy", "true");
   $("#import button.primary").disabled = true;
@@ -333,13 +339,14 @@ async function changeImport(e) {
     const next = await api(`/api/imports/${imp.import_id}/preview`, { method: "POST", body: JSON.stringify(c) });
     if (seq !== state.impSeq) return;
     state.imp = next;
+    state.impChoices = c;
+    state.impPending = null;
     renderImport();
   } catch (x) {
     if (seq !== state.impSeq) return;
-    renderImport(x.message);  // The last good reading stays visible, but stale choices cannot be submitted.
+    state.impPending = null;
+    renderImport(`${x.message} The last reading is still shown; nothing was changed.`);
     $("#import").removeAttribute("aria-busy");
-    $("#import").classList.add("invalid");
-    $("#import button.primary").disabled = true;
   }
   const el = focusId && document.getElementById(focusId);
   if (el) el.focus();
@@ -395,7 +402,6 @@ function renderImport(error) {
   const skippedTotal = Object.values(imp.skipped_by_reason || {}).reduce((a, b) => a + b, 0);
   box.hidden = !$('input[name="batch"][value="upload"]').checked;
   box.removeAttribute("aria-busy");
-  box.classList.remove("invalid");
   box.innerHTML = `
     <h2 id="import-title" tabindex="-1">What SettleBot read from ${esc(imp.filename)}</h2>
     <p class="import-summary">${esc(importSummary(imp))}</p>
@@ -472,7 +478,7 @@ async function startRun(e) {
   const body = { mode, slow: mode !== "live" && $("#slow").checked };
   const f = $("#file").files[0];
   if (batch === "upload" && f && !/\.json$/i.test(f.name)) {
-    if ($("#import").matches("[aria-busy], .invalid")) { err.textContent = "Wait for a valid preview before starting."; return; }
+    if ($("#import").matches("[aria-busy]")) { err.textContent = "Wait for a valid preview before starting."; return; }
     if (!state.imp) { err.textContent = "SettleBot couldn’t read that file. Choose another, or pick one of the samples."; return; }
     if (state.imp.problems.length) { err.textContent = "Fix the choices under “What SettleBot read” first."; return; }
     body.import_id = state.imp.import_id;
@@ -610,6 +616,7 @@ async function loadRuns() {
 /* ================= run page ================= */
 async function showRun(runId) {
   state.runId = runId;
+  state.offline = false;
   state.reasons = new Map();
   state.outcome = "";
   state.expanded = new Set();
@@ -627,10 +634,20 @@ async function poll() {
     data = await api(`/api/runs/${runId}`);
   } catch (x) {
     if (runId !== state.runId || seq !== state.pollSeq) return;
-    main.innerHTML = `<p><a class="back" href="#/">All runs</a></p><p>${esc(x.message)}</p>`;
+    if (x.status === 404) {
+      main.innerHTML = `<p><a class="back" href="#/">All runs</a></p><p>${esc(x.message)}</p>`;
+      return;
+    }
+    // The connection dropped or the console is restarting: what is on the page, and anything half typed, stays.
+    if (!state.offline) toast("Can’t reach SettleBot. This page may be out of date. Reconnecting…", true);
+    state.offline = true;
+    if (!state.lastJson) main.innerHTML = `<p><a class="back" href="#/">All runs</a></p><p>Couldn’t load this run. Retrying…</p>`;
+    state.timer = setTimeout(poll, 3000);
     return;
   }
   if (runId !== state.runId || seq !== state.pollSeq) return;
+  if (state.offline) toast("Connected again.");
+  state.offline = false;
   const json = JSON.stringify(data);
   if (json !== state.lastJson) {
     // A refresh must not dismiss an approver’s on-screen keyboard mid-entry.
