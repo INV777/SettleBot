@@ -272,7 +272,7 @@ def print_unit_economics(ue: dict[str, Any]) -> None:
     if ue.get("never_charged"):
         later.append(f"{ue['never_charged']} needed a person, never charged")
     if ue.get("paid_in_other_runs"):
-        later.append(f"{ue['paid_in_other_runs']} paid or being paid by another run of the same file, not charged here")
+        later.append(f"{ue['paid_in_other_runs']} paid or being paid by another run, not charged here")
     if later:
         print("Not charged: " + "; ".join(later))
     if ue.get("test_charges"):

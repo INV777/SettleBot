@@ -5,7 +5,8 @@
 2. On any (re)start, an IN_FLIGHT payment is first looked up at the provider by receipt;
    if it exists it is adopted, and only if it does not is a new order created.
 3. The receipt depends only on the file and the line, so a line has one payment across runs: another run of the same
-   file finds the first run's payment and never pays or adopts it (paid_in_another_run).
+   file finds the first run's payment and never pays or adopts it (paid_in_another_run). The same goes for the same
+   invoice in another file (same_invoice.py).
 """
 from __future__ import annotations
 
@@ -20,6 +21,7 @@ import requests
 
 from .config import env
 from .ledger import Ledger
+from .same_invoice import other_run_payment, other_run_payments
 from .store import Store, now_iso
 
 
@@ -122,23 +124,23 @@ def receipt_for(cfg: dict[str, Any], item_key: str) -> str:
     return receipt
 
 
-# The first payment another run made or started for a line (by item key), oldest first.
-_OTHER_RUN_PAYMENT = "SELECT * FROM payments WHERE item_key=? AND run_id<>? ORDER BY created_at, run_id LIMIT 1"
-
-
 def paid_in_another_run(store: Store, run_id: str, item_key: str) -> dict | None:
-    """The payment another run made or started for this line, when this run has none of its own; else None.
+    """The payment another run made or started for this line, or for the same invoice in another file, when this run has
+    none of its own; else None.
 
     An item key is the line's position in a file of the same bytes (LineItem.item_key), so another run with the same
     key was given the same file: it is the same invoice. Its receipt is the same too, and receipts are unique, so this
     run could never record a payment of its own for it. settle() never pays or adopts such a line: it is paid once,
     by the run that started paying it, whichever provider that run used. Matched on the item key, not only on the
     receipt, so a changed receipt prefix can't turn it into a new order. pending_actions asks no one to approve paying
-    it, and line_outcomes, settle_run, build_report and billing all say where it was paid or is being paid."""
+    it, and line_outcomes, settle_run, build_report and billing all say where it was paid or is being paid.
+
+    The same invoice in another file (a corrected export, overlapping months) has another item key and receipt, so it is
+    matched on its number and its supplier (same_invoice.py). Only a verified line could be paid, so only a verified line
+    is matched that way: one held for a reason of its own keeps saying so."""
     if store.one("SELECT 1 FROM payments WHERE run_id=? AND item_key=?", (run_id, item_key)):
         return None
-    row = store.one(_OTHER_RUN_PAYMENT, (item_key, run_id))
-    return dict(row) if row else None
+    return other_run_payment(store, run_id, item_key)
 
 
 def paid_in_other_runs(store: Store, run_id: str) -> dict[str, dict]:
@@ -149,7 +151,7 @@ def paid_in_other_runs(store: Store, run_id: str) -> dict[str, dict]:
                      "WHERE p.run_id <> ? ORDER BY p.created_at, p.run_id", (run_id, run_id)):
         if r["item_key"] not in own:
             out.setdefault(r["item_key"], dict(r))
-    return out
+    return out | other_run_payments(store, run_id, own | out.keys())
 
 
 def _own_row(store: Store, run_id: str, item_key: str) -> dict:
@@ -197,7 +199,7 @@ def settle(store: Store, ledger: Ledger, provider: Provider, cfg: dict[str, Any]
     in flight is still looked up and adopted if the provider has it, and otherwise waits. Returns the payment
     row, or None when no payment was ever started.
 
-    A line that another run paid or started paying (paid_in_another_run: the same line of the same file) is never paid
+    A line that another run paid or started paying (paid_in_another_run: the same invoice) is never paid
     or adopted here, and nothing is sent to the provider: the other run's row is returned untouched, so check
     row["run_id"]. A second run of the same file used to crash here, after the provider lookup found the first run's
     order and there was no row of this run's to record it in.
@@ -215,14 +217,14 @@ def settle(store: Store, ledger: Ledger, provider: Provider, cfg: dict[str, Any]
             # Checked again inside the write transaction that records this payment as started: another run's worker
             # may have started paying the same line since the check above, under any receipt prefix. The write lock
             # (BEGIN IMMEDIATE) leaves no gap between this check and the insert, so only one run ever sends it.
-            taken = c.execute(_OTHER_RUN_PAYMENT, (item_key, run_id)).fetchone()
+            taken = other_run_payment(store, run_id, item_key)
             if taken is None:
                 c.execute("INSERT OR IGNORE INTO payments (run_id, item_key, receipt, status, provider, amount_paise,"
                           " created_at, updated_at) VALUES (?,?,?,?,?,?,?,?)",
                           (run_id, item_key, receipt_for(cfg, item_key), "IN_FLIGHT", provider.name, amount_paise,
                            now_iso(), now_iso()))
         if taken is not None:
-            return dict(taken)
+            return taken
         row = _own_row(store, run_id, item_key)
     receipt = row["receipt"]
 

@@ -5,7 +5,6 @@ from __future__ import annotations
 import json
 import re
 import time
-from datetime import date
 from pathlib import Path
 from typing import Any
 
@@ -18,6 +17,7 @@ from .models import Citation, Decision, LineItem, Status, sha256
 from .normalize import fingerprint, invoice_number, invoice_number_key, normalize_descriptor
 from .pii_guard import mask_account
 from .rechecks import hold_invoice, holds_for_item, open_holds
+from .same_invoice import financial_year, invoice_number_forms
 from .sources import SourceContext, build_sources
 from .sources.base import PermanentError, source_label, source_record
 from .store import Store, now_iso
@@ -92,6 +92,7 @@ class Runner:
         self.limit_hit = False
         self.vendor_master = load_vendor_master(cfg)
         self._gstin_cache: dict[int, tuple[str | None, str | None]] = {}
+        self._by_number: dict[str, list[LineItem]] | None = None
 
     # ---- main loop ------------------------------------------------------------
     def run(self) -> str:
@@ -158,6 +159,11 @@ class Runner:
                 if invoice_number_key(earlier) == inv_key:
                     return {"duplicate_of_line": r["line_no"], "amount_differs": True,
                             "earlier_amount_inr": earlier.amount_inr, **self._unkeyed(item, r)}, []
+            for earlier in self._earlier_with_number(item):  # typed another way: 2026-27/045 and 2026-27/45
+                if earlier.vendor_id == item.vendor_id:
+                    row = {"line_no": earlier.line_no, "raw_json": json.dumps(earlier.raw)}
+                    return {"duplicate_of_line": earlier.line_no, "amount_differs": earlier.amount_paise != item.amount_paise,
+                            "earlier_amount_inr": earlier.amount_inr, **self._unkeyed(item, row)}, []
         # The same GSTIN and invoice number under another vendor record (or under none) is found later, by
         # step_bank_check, once this line has been checked in full: see same_invoice_hold.
         return {"duplicate_of_line": None}, []
@@ -193,6 +199,32 @@ class Runner:
             if g:
                 return {"line": r["line_no"], "gstin": g, "status": r["status"], "amount_inr": earlier.amount_inr,
                         "date": earlier.date, "vendor_id": earlier.vendor_id, "own": mine[0], "their_own": theirs[0]}
+        return None
+
+    def _earlier_with_number(self, item: LineItem) -> list[LineItem]:
+        """The invoices on earlier lines that share this one's number in any form (invoice_number_forms), in line order.
+        From the lines this run was given, which are the ones stored, so a long list isn't read again for every line."""
+        if self._by_number is None:
+            self._by_number = {}
+            for it in self.items:
+                for form in invoice_number_forms(it) if it.kind == "invoice" else ():
+                    self._by_number.setdefault(form, []).append(it)
+        found = {it.line_no: it for form in invoice_number_forms(item) for it in self._by_number.get(form, [])
+                 if it.line_no < item.line_no}
+        return [found[n] for n in sorted(found)]
+
+    def _same_invoice_by_account(self, item: LineItem) -> dict[str, Any] | None:
+        """As _same_invoice, for two more cases: a number typed another way, and two lines that can't be told apart by
+        GSTIN because one has none, but that share a bank account and IFSC (one vendor set up twice)."""
+        mine, account = self._gstins(item), account_and_ifsc(item.bank_account)
+        for earlier in self._earlier_with_number(item):
+            theirs = self._gstins(earlier)
+            g = shared_gstin(mine, theirs)
+            if g or (not (any(mine) and any(theirs)) and account[0] and account == account_and_ifsc(earlier.bank_account)):
+                row = self.store.one("SELECT status FROM items WHERE run_id=? AND line_no=?", (self.run_id, earlier.line_no))
+                return {"line": earlier.line_no, "gstin": g, "status": row["status"] if row else None,
+                        "amount_inr": earlier.amount_inr, "date": earlier.date, "vendor_id": earlier.vendor_id,
+                        "own": mine[0], "their_own": theirs[0]}
         return None
 
     def step_resolve(self, item: LineItem, key: str, done: dict, attempt: int):
@@ -285,7 +317,11 @@ class Runner:
         if self.account_names and item.kind == "invoice" and d.status == Status.VERIFIED:
             d, effects = self._account_holder(key, d, attempt)
         if item.kind == "invoice" and d.status == Status.VERIFIED:  # last, so it never replaces a stronger hold
-            twin = self._same_invoice(item)
+            if not invoice_number_forms(item):
+                d = Decision(status=Status.CANNOT_VERIFY, payee=d.payee, citations=d.citations, extra=d.extra,
+                             missing=["The invoice has no invoice number, so there is no telling whether it was paid before."],
+                             explanation="No invoice number. Held for a person.")
+            twin = None if d.status != Status.VERIFIED else self._same_invoice(item) or self._same_invoice_by_account(item)
             if twin:
                 d = same_invoice_hold(d, twin, item)
         effects.append(("UPDATE items SET status=?, decision_json=?, updated_at=datetime('now') WHERE run_id=? "
@@ -378,21 +414,12 @@ def _amount_change(now: float, then: float) -> str:
     return f"INR {now:,.2f} instead of INR {then:,.2f}"
 
 
-def _financial_year(day: Any) -> int | None:
-    """The Indian financial year (April to March) a date falls in, by its starting year; None if it isn't a date."""
-    try:
-        d = date.fromisoformat(str(day)[:10])
-    except ValueError:
-        return None
-    return d.year if d.month >= 4 else d.year - 1
-
-
 _HELD_WORDS = {"HELD_FRAUD": "do not pay", "CANNOT_VERIFY": "cannot verify", "HELD_DUPLICATE": "as a duplicate"}
 
 
 def same_invoice_hold(d: Decision, twin: dict, item: LineItem) -> Decision:
     """A line that passed every check but has the invoice number of an earlier line entered under another vendor record
-    (or under none), and a GSTIN they share (vendors.shared_gstin): the same invoice entered twice. Held as a duplicate
+    (or under none), and a GSTIN they share (vendors.shared_gstin) or, with no GSTIN to compare, a bank account: the same invoice entered twice. Held as a duplicate
     of that line, so it is never paid; a person may release it, which posts it and pays nothing (settle_run). Only a
     VERIFIED decision comes here, so a fraud hold or a "cannot verify" the line earns on its own is never replaced."""
     n, g = twin["line"], twin["gstin"]
@@ -406,14 +433,18 @@ def same_invoice_hold(d: Decision, twin: dict, item: LineItem) -> Decision:
     why = (f"Same GSTIN ({g}), invoice number{'' if differs else ' and amount'} as line {n}, under another vendor "
            f"record: this line ({_vendor_words(item.vendor_id)}) has the GSTIN {has_it(twin['own'])}, "
            f"line {n} ({_vendor_words(twin.get('vendor_id'))}) {has_it(twin['their_own'])}.")
+    if not g:
+        why = (f"Same bank account, invoice number{'' if differs else ' and amount'} as line {n}, under another vendor "
+               f"record: this line is under {_vendor_words(item.vendor_id)}, line {n} under "
+               f"{_vendor_words(twin.get('vendor_id'))}, and there is no GSTIN on both to tell them apart.")
     if differs:
         why += f" The amount is {_amount_change(item.amount_inr, twin['amount_inr'])}."
-    years = {_financial_year(item.date), _financial_year(twin.get("date"))}
+    years = {financial_year(item.date), financial_year(twin.get("date"))}
     if None not in years and len(years) == 2:
         why += (" The two dates fall in different financial years, and a supplier may start its invoice numbers again "
                 "in a new one, so this may be a new invoice; a person checks.")
     else:
-        why += (" A supplier uses an invoice number only once per GSTIN in a financial year, so this is "
+        why += (f" A supplier uses an invoice number only once{' per GSTIN' if g else ''} in a financial year, so this is "
                 + ("a revised or altered copy of the same invoice." if differs
                    else "most likely the same invoice entered twice."))
     if twin.get("status") == "VERIFIED":

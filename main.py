@@ -188,8 +188,12 @@ def _batch(args, cfg, store) -> int:
             if not match:
                 item = next((it for it in store.items(args.run_id) if it["line_no"] == args.line), None)
                 other = paid_in_another_run(store, args.run_id, item["item_key"]) if item else None
-                why = (f": run {other['run_id']} {'paid' if other['status'] == 'CREATED' else 'started paying'} it (the "
-                       "same line of the same file), and it is never paid again" if other else "")
+                why = ""
+                if other and item:
+                    same = ("the same line of the same file" if other["item_key"] == item["item_key"]
+                            else "the same invoice, in another file")
+                    why = (f": run {other['run_id']} {'paid' if other['status'] == 'CREATED' else 'started paying'} it "
+                           f"({same}), and it is never paid again")
                 print(f"nothing pending for line {args.line}{why}", file=sys.stderr)
                 return 4
             if not (args.yes or args.no):

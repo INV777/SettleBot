@@ -77,6 +77,9 @@ Six steps, each checkpointed:
 
 1. **Normalize** the descriptor: `RAZ*SWIGGY BLR` becomes merchant `SWIGGY` (processor Razorpay, city BLR).
 2. **Dedupe** against earlier lines: bank lines on date, descriptor and amount; invoices on vendor and invoice number (a new amount is a revised invoice, held too). An invoice whose number matches an earlier one's under another vendor record, or under none, with a GSTIN they share, is the same invoice (a supplier uses a number once per GSTIN in a financial year): it is still checked, and step 5 holds it as a duplicate if it would otherwise be payable, so a fraud hold it earns on its own is kept. When both invoices show their own GSTIN, those decide; when one shows none, its vendor's GSTIN on file stands in. The reason says where each GSTIN comes from, whether the earlier line is held itself, and when the two dates fall in different financial years (numbering may start again; still held).
+
+   **An invoice is paid once**, in whichever file it comes. Numbers typed two ways count as one (`2026-27/045` is `2026-27/45`), a vendor set up twice with no GSTIN to compare is caught by its bank account, and an invoice with no number is held. An invoice another run paid, from any file, is never paid again: it is matched on its number and its supplier (the GSTINs when both copies show one, else the vendor ID or the bank account) within one financial year, or across 31 March when the amount is the same and the dates are within 90 days. A date that can't be read counts as the same year. Not caught: one supplier under two vendor records with different bank accounts, in two files.
+
 3. **Resolve** the payee. Crustdata identify runs first, then live web search, with results cached per run.
 4. **Decide.** A candidate legal name is kept only if:
    - its passage is verbatim in the stored response;
