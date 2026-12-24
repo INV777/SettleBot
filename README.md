@@ -82,7 +82,7 @@ Open [localhost:8000](http://127.0.0.1:8000). For live lookups, configure `CRUST
 
 ## What the tests show
 
-<a href="evals/RESULTS.md"><img src="docs/readme/stats.svg" width="100%" alt="62 cases and 110 lines. 109 correct, one unresolved, zero wrong and zero unsafe."></a>
+<a href="evals/RESULTS.md"><img src="docs/readme/stats.svg" width="100%" alt="67 cases and 120 lines. 119 correct, one unresolved, zero wrong and zero unsafe."></a>
 
 The [one miss](evals/RESULTS.md) was Parvati Fuels Limited. The correct answer was Verified. SettleBot returned Cannot verify and left the line unposted.
 
