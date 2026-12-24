@@ -65,7 +65,7 @@ Recorded responses cover the sample bank payees. With optional Claude assistance
 </details>
 
 > [!NOTE]
-> Sample runs and decisions are shared. Use a fictional approver name and made-up bank details. If a sample invoice shows **Paid in another run**, open its details to see why it cannot be paid again. Runs from uploads are visible only in your browser and expire after one hour.
+> Sample runs and decisions are shared. Use a fictional approver name and made-up bank details. Each demo run starts clean, so you can try the payment step whatever other visitors have paid. (In real use, an invoice is paid once however many runs it turns up in.) Runs from uploads are visible only in your browser and expire after one hour.
 
 ## Run locally
 
@@ -86,7 +86,7 @@ Open [localhost:8000](http://127.0.0.1:8000). For live lookups, configure `CRUST
 
 The [one miss](evals/RESULTS.md) was Parvati Fuels Limited. The correct answer was Verified. SettleBot returned Cannot verify and left the line unposted.
 
-**Crash recovery.** SQLite stores each step. If a worker dies after sending an order, its replacement checks the provider for the same receipt before creating anything. The same line in a rerun of the same file keeps its receipt. [See the recovery logic](docs/how-it-works.md#crash-recovery).
+**Crash recovery.** SQLite stores each step. If a worker dies after sending an order, its replacement checks the provider for the same receipt before creating anything. The same line in a rerun of the same file keeps its receipt, and is not posted to the books again. [See the recovery logic](docs/how-it-works.md#crash-recovery).
 
 [CI](.github/workflows/ci.yml) runs offline tests, the evaluation and ten forced-stop rounds each for verification and payment on Linux and Windows. The account-holder check and scheduled vendor rechecks still use fake providers and are off by default.
 
