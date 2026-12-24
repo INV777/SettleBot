@@ -26,6 +26,11 @@ IDENTIFIERS = [
     ("SWIGGY HDFC0001234", "SWIGGY", "HDFC0001234"),
     ("SWIGGY ravi.kumar@example.com", "SWIGGY", "KUMAR"),   # normalising splits these at the @
     ("SWIGGY ravikumar@ybl", "SWIGGY", "RAVIKUMAR"),
+    ("SWIGGY ravi.kumar@kotak", "SWIGGY", "KUMAR"),         # any bank's UPI IDs, not a list of them
+    ("SWIGGY 9876543210@pthdfc", "SWIGGY", "PTHDFC"),       # the whole ID goes, not only the number in it
+    ("SWIGGY 4111-1111-1111-1111", "SWIGGY", "1111"),
+    ("SWIGGY 50100-12345-6789", "SWIGGY", "12345"),
+    ("UPI-SWIGGY-SWIGGY8@YBL-YESB0YBLUPI-412345678901-PAYMENT", "UPI SWIGGY PAYMENT", "SWIGGY8"),   # keeps the name
 ]
 
 
@@ -56,7 +61,8 @@ def test_identifiers_are_left_out_of_every_search(tmp_path, monkeypatch, descrip
     assert not any(private in s.upper() for s in sent)
 
 
-@pytest.mark.parametrize("descriptor", ["9876543210", "UPI 9876543210", "NEFT/50100123456789", "UPI/ravi@ybl/PAYMENT"])
+@pytest.mark.parametrize("descriptor", ["9876543210", "UPI 9876543210", "NEFT/50100123456789", "UPI/ravi@ybl/PAYMENT",
+                                        "UPI/9876543210@ybl"])   # not searched as YBL, a real company
 def test_a_descriptor_of_only_identifiers_is_not_searched(tmp_path, monkeypatch, descriptor):
     """Searched as UPI or NEFT, it could match a company of that name."""
     lines, sent = run(tmp_path, monkeypatch, [descriptor])
@@ -67,6 +73,7 @@ def test_a_descriptor_of_only_identifiers_is_not_searched(tmp_path, monkeypatch,
 
 @pytest.mark.parametrize("descriptor, verified", [
     ("SWIGGY ravikumar@ybl", False), ("SWIGGY ravi.kumar@example.com", False),   # searched as SWIGGY: says nothing of Ravi
+    ("SWIGGY 9876543210@ybl", False), ("UPI-SWIGGY-RAVIKUMAR@YBL-YESB0YBLUPI-412345678901-PAYMENT", False),
     ("SWIGGY swiggystores@icici", True), ("SWIGGY 9876543210", True)])
 def test_a_brand_match_is_not_used_when_an_unsearched_id_names_someone_else(tmp_path, monkeypatch, descriptor, verified):
     lines, sent = run(tmp_path, monkeypatch, [descriptor])
@@ -76,6 +83,7 @@ def test_a_brand_match_is_not_used_when_an_unsearched_id_names_someone_else(tmp_
 
 def test_plain_descriptors_are_searched_exactly_as_before():
     lines = json.loads((ROOT / "tests" / "fixtures" / "pdf_example_bank_lines.json").read_text(encoding="utf-8"))
-    names = [ln["description"] for ln in lines] + ["VRL LOGISTICS LIMITED", "RAZ*SWIGGY BLR", "H&M INDIA", "7-ELEVEN 24", "UPI", "NEFT PAYMENT"]
+    names = [ln["description"] for ln in lines] + ["VRL LOGISTICS LIMITED", "RAZ*SWIGGY BLR", "H&M INDIA", "7-ELEVEN 24", "UPI", "NEFT PAYMENT",
+                                              "PAYMENT [SWIGGY]", "SWIGGY 2026-10-03"]
     for d in names:
         assert cd.search_name(d, CFG) == normalize_descriptor(d, CFG)["merchant"]

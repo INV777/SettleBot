@@ -18,7 +18,7 @@ from .entities import corroborates
 from .grounding import name_in_passage
 from .models import Decision, LineItem, Status, sha256
 from .normalize import normalize_descriptor
-from .pii_guard import mask
+from .pii_guard import TAG, mask
 from .runner import RulesDecider, ambiguous, cannot_verify_no_payee, grounded_by_name
 from .store import now_iso
 
@@ -61,7 +61,6 @@ class ClaudeUnavailable(Exception):
     pass
 
 
-_TAG = re.compile(r"\[([A-Z]+)\]")
 _KEPT_TAG = re.compile(r"MASKED-([A-Z]+)-MASKED")
 
 
@@ -70,7 +69,7 @@ def masked_merchant_words(description: str, cfg: dict[str, Any]) -> str:
     normalizing first splits an email or UPI ID at its @, after which mask() no longer sees it. Each [TAG] is carried
     through normalizing (which drops brackets) and put back. Code still checks Claude's answer against the
     unmasked merchant words."""
-    text = _TAG.sub(lambda m: f" MASKED-{m.group(1)}-MASKED ", mask(description))
+    text = TAG.sub(lambda m: f" MASKED-{m.group(1)}-MASKED ", mask(description))
     return _KEPT_TAG.sub(r"[\1]", normalize_descriptor(text, cfg)["merchant"])
 
 

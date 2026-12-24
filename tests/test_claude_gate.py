@@ -127,6 +127,14 @@ def test_a_upi_id_with_a_pan_in_it_is_still_masked_whole():
     assert mask("UPI/ramesh.kumarAAEPT4821K@okhdfcbank/pay") == "UPI/[UPI]/pay"
 
 
+def test_a_upi_id_is_masked_whole_at_any_bank():
+    from settlebot.pii_guard import mask
+    assert mask("9876543210@ybl") == mask("ravi.kumar@kotak") == mask("ravi_kumar@pthdfc") == "[UPI]"
+    assert mask("write to ravi@example.com") == "write to [EMAIL]"
+    for text in ("4 kg @ INR 200", "10@450", "follow @swiggy"):
+        assert mask(text) == text
+
+
 def test_masking_leaves_the_recorded_responses_as_they_were():
     """Nothing in what Crustdata really returned for the sample payees is mistaken for an identifier."""
     from settlebot.pii_guard import mask

@@ -17,7 +17,7 @@ import requests
 from ..config import env
 from ..entities import canonical, defined_term_names, token_names
 from ..llm import masked_merchant_words
-from ..pii_guard import mask
+from ..pii_guard import TAG, mask
 from .base import Fetched, PermanentError, Source, SourceHit, TransientError, source_label
 
 DEFAULT_CREDITS = {"/company/identify": 0.2, "/web/search/live": 1.0}
@@ -96,17 +96,27 @@ def _web_query(merchant: str) -> str:
 # Words for how money moved, not who got it. Alone, they would search for a company called "UPI" or "NEFT".
 _CHANNEL_WORDS = {"UPI", "NEFT", "RTGS", "IMPS", "ACH", "NACH", "ECS", "P2P", "P2M", "P2A", "CR", "DR", "TO", "BY", "FROM",
                   "PAY", "PAYMENT", "TRANSFER", "TRF", "TXN", "REF", "NO"}
+# Nine or more digits, also in groups: a card or account number that mask() doesn't take, such as 4111-1111-1111-1111.
+# Only searches use it, because in the text of an answer it could be a date next to a number.
+_LONG_NUMBER = re.compile(r"\d(?:[ -]?\d){8,}")
+
+
+def _upi_fields(descriptor: str) -> str:
+    """Some banks write UPI-SWIGGY-SWIGGY8@YBL-IFSC-reference. A UPI ID may contain hyphens too, so without spaces
+    between the fields the payee's name would be taken for part of the ID."""
+    return descriptor.replace("-", " ") if re.match(r"\s*UPI-.*@", descriptor, re.I) else descriptor
 
 
 def search_name(descriptor: str, cfg: dict[str, Any]) -> str:
     """The merchant words that may leave the machine in a search: those of the masked descriptor, without the [TAG]s.
     The same as the normalised merchant when there is nothing to mask, and "" when leaving the identifiers out leaves
     no name. Only the request is cut down: answers are still matched against the full merchant words."""
-    masked = masked_merchant_words(descriptor, cfg)
-    words = re.sub(r"\[[A-Z]+\]", " ", masked).split()
-    if len(words) < len(masked.split()) and all(w.strip(".-&") in _CHANNEL_WORDS | {""} for w in words):
-        return ""
-    return " ".join(words)
+    masked = masked_merchant_words(_upi_fields(descriptor), cfg)
+    kept = _LONG_NUMBER.sub(" ", TAG.sub(" ", masked))
+    if kept == masked:
+        return masked
+    words = [w for w in (w.strip(".-&") for w in kept.split()) if w]
+    return "" if all(w in _CHANNEL_WORDS for w in words) else " ".join(words)
 
 
 def unsearched_handle(descriptor: str, brand: str) -> bool:
@@ -115,7 +125,7 @@ def unsearched_handle(descriptor: str, brand: str) -> bool:
     if not re.search(r"\[(?:EMAIL|UPI)\]", mask(descriptor)):
         return False
     plain = lambda s: re.sub(r"[\W_]", "", s).casefold()  # noqa: E731
-    return any(plain(brand) not in plain(h) for h in re.findall(r"([\w.+-]+)@", descriptor))
+    return any(plain(brand) not in plain(h) for h in re.findall(r"([\w.+-]+)@", _upi_fields(descriptor)))
 
 
 class ReplayClient:

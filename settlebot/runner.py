@@ -518,8 +518,7 @@ def shorten(passage: str, limit: int = 160) -> str:
 
 
 def cannot_verify_no_payee(item: LineItem, norm: dict, res: dict) -> Decision:
-    searched = "merchant" if res.get("not_recorded") else "searched merchant"
-    missing = [f"No source names a payee for descriptor '{item.description}' ({searched} '{norm['merchant']}')."]
+    missing = [f"No source names a payee for descriptor '{item.description}' (merchant '{norm['merchant']}')."]
     missing += res.get("problems", [])
     if res.get("not_recorded"):
         # Recorded responses only: nothing was recorded for this payee, so nothing was searched. Saying "no source
