@@ -109,6 +109,8 @@ def main(argv: list[str] | None = None) -> int:
     _common(hl)
 
     args = ap.parse_args(argv)
+    if getattr(args, "approver", None) and not approvals.person(args.approver):
+        ap.error("--approver needs a name: it is recorded with the decision")
     load_dotenv()
     if args.cmd == "console":
         return _console(args)
@@ -179,7 +181,7 @@ def _batch(args, cfg, store) -> int:
         def decided(p: dict) -> bool:
             """This approver has already answered this action. A second answer is never recorded (one row per approver),
             so such an action waits for another approver; settle_run's cards and the console skip it too."""
-            return any(h["approver"] == approver for h in p["have"])
+            return approvals.has_decided(p["have"], approver)
 
         if args.line is not None:
             match = [p for p in pending if p["item"]["line_no"] == args.line and (not args.action or p["action"] == args.action)]

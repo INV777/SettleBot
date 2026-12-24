@@ -529,13 +529,15 @@ def create_app(data_dir: str | Path | None = None, config_path: str | Path | Non
             raise HTTPException(409, f"Line {body.line} has no {body.action} waiting for a decision.")
         p = match[0]
         name = body.approver.strip()
-        if any(h["approver"] == name for h in p["have"]):
+        if not approvals.person(name):
+            raise HTTPException(400, "Type your name. It is recorded with the decision.")
+        if approvals.has_decided(p["have"], name):
             raise HTTPException(409, f"{name} has already decided this. A second approval must come from "
                                      "someone else.")
         approvals.record(store, run_id, p["item"]["item_key"], p["action"], name, body.approve,
                          (body.reason or "").strip() or None)
         st, rows = approvals.state(store, cfg, run_id, p["item"]["item_key"], p["action"], p["amount_inr"])
-        return {"state": st, "approvals": len([r for r in rows if r["decision"] == "APPROVE"]), "need": p["need"]}
+        return {"state": st, "approvals": len(approvals.approved_by(rows)), "need": p["need"]}
 
     @app.post("/api/runs/{run_id}/settle")
     def settle(run_id: str, owner: str | None = Depends(owner_dep)):

@@ -283,6 +283,63 @@ def test_two_approvers_above_threshold(env):
     assert settle_run(runner, provider)["paid"] == 1 and orders(provider) == 1
 
 
+def test_one_person_is_not_two_approvers(env):
+    """Names were compared letter for letter, so Asha approving again as "asha" made up the two approvers a large
+    payment needs."""
+    cfg, store, runner, provider, key = env
+    cfg["approvals"] = {"rules": [{"action": "PAY", "min_amount_inr": 0, "approvers": 2}]}
+    for name in ("Asha Rao", "asha rao", " Asha  RAO ", "Asha\u200b Rao"):
+        approvals.record(store, "p1", key, "PAY", name, True)
+    assert approvals.state(store, cfg, "p1", key, "PAY", 48000)[0] == "PENDING"
+    settle_run(runner, provider)
+    assert orders(provider) == 0
+    # Nor are they asked again: the card waits for somebody else.
+    asked = []
+    settle_run(runner, provider, ask=lambda card: asked.append(card), approver="ASHA RAO")
+    assert not any(card.startswith("=" * 72 + "\nPAY") for card in asked)
+    approvals.record(store, "p1", key, "PAY", "Ravi", True)
+    assert settle_run(runner, provider)["paid"] == 1 and orders(provider) == 1
+
+
+def test_a_blank_name_is_nobody(env):
+    cfg, store, runner, provider, key = env
+    for name in ("", "  ", "\u200b"):
+        with pytest.raises(ValueError, match="name of the person"):
+            approvals.record(store, "p1", key, "PAY", name, True)
+    with pytest.raises(SystemExit):
+        cli.main(["approve", "--run-id", "p1", "--approver", " "])
+    assert approvals.approved_by([{"approver": " ", "decision": "APPROVE"}]) == set()     # one stored before this check
+
+
+def _paid_on_two_spellings(env, crashed):
+    """A payment from before names were compared as people: Asha and asha were enough for it."""
+    cfg, store, runner, provider, key = env
+    cfg["approvals"] = {"rules": [{"action": "PAY", "min_amount_inr": 0, "approvers": 2}]}
+    for name in ("Asha", "asha"):
+        approvals.record(store, "p1", key, "PAY", name, True)
+    provider.create(receipt_for(cfg, key), 4800000, {})
+    _started(store, cfg, "p1", key)
+    if not crashed:
+        store.conn.execute("UPDATE payments SET status='CREATED'")
+    return cfg, store, runner, provider, key
+
+
+def test_a_payment_made_on_one_persons_two_spellings_is_not_asked_about_again(env):
+    cfg, store, runner, provider, key = _paid_on_two_spellings(env, crashed=False)
+    assert not any(p["action"] == "PAY" for p in approvals.pending_actions(store, cfg, "p1"))
+    assert settle_run(runner, provider)["paid"] == 1 and orders(provider) == 1
+
+
+def test_a_payment_a_crash_cut_off_is_still_recorded_but_never_sent_anew(env):
+    cfg, store, runner, provider, key = _paid_on_two_spellings(env, crashed=True)
+    assert settle_run(runner, provider)["paid"] == 1 and orders(provider) == 1          # found there and adopted
+    store.conn.execute("UPDATE payments SET status='IN_FLIGHT'")
+    provider.conn.execute("DELETE FROM orders")
+    assert settle_run(runner, provider)["paid"] == 0 and orders(provider) == 0          # not there: a second person decides
+    approvals.record(store, "p1", key, "PAY", "Ravi", True)
+    assert settle_run(runner, provider)["paid"] == 1 and orders(provider) == 1
+
+
 def test_rejection_blocks_payment(env):
     cfg, store, runner, provider, key = env
     approvals.record(store, "p1", key, "PAY", "asha", False, "wrong PO")
