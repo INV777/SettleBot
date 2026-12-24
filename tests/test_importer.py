@@ -414,3 +414,25 @@ def test_vendors_whose_names_look_like_totals():
     assert len(bills(head + rows).lines) == 3
     r = bills(head + "Total Energies,1A,17/10/2026,500\nEnergies India,2A,17/10/2026,600\n")
     assert len(r.lines) == 1 and any("'Total Energies', was left out as another vendor's total" in n for n in r.notes)
+
+
+@pytest.mark.parametrize("dr", ["", " Dr"])
+def test_an_overdraft_with_one_reversal_keeps_its_payments(dr):
+    """Its balance shows money owed, so it rises with each payment, as a file that writes payments with a minus would."""
+    rows = [("A", 500, 1500), ("B", 200, 1700), ("C", 300, 2000), ("D", 100, 2100), ("REV", -200, 1900)]
+    r = bills("Date,Narration,Withdrawal,Deposit,Balance\n" + "".join(
+        f"{13 + i}/10/2026,{n},{a},,{b}{dr}\n" for i, (n, a, b) in enumerate(rows)))
+    assert [ln["description"] for ln in r.lines] == ["A", "B", "C", "D"] and any("written both ways" in n for n in r.notes)
+
+
+def test_an_opening_balance_row_helps_to_tell_a_reversal():
+    head = "Date,Narration,Withdrawal,Deposit,Balance\n12/10/2026,OPENING BALANCE,,,10000\n"
+    r = bills(head + "13/10/2026,A,-500,,9500\n14/10/2026,B,-20,,9480\n15/10/2026,REV A,500,,9980\n")
+    assert [ln["description"] for ln in r.lines] == ["A", "B"]
+    r = bills(head + "13/10/2026,A,500,,9500\n14/10/2026,REV A,-500,,10000\n")
+    assert [ln["description"] for ln in r.lines] == ["A"]
+
+
+def test_a_cr_amount_among_withdrawals_is_not_counted_as_a_payment():
+    r = bills("Date,Narration,Withdrawal,Deposit\n03/10/2026,A,-500,\n04/10/2026,B,500 Cr,\n05/10/2026,C,-30,\n")
+    assert [ln["description"] for ln in r.lines] == ["A", "C"] and r.money_in == 1

@@ -944,31 +944,43 @@ def _check_bill_side(res: ImportResult, rows: list[list[Any]], choice: Any) -> N
 
 
 def _plus_is_out(res: ImportResult, body: list[list[Any]], get) -> bool:
-    """Whether a money-out amount without a minus is a payment, and one with a minus a reversal. The balance decides when
-    it moves by the amounts. Otherwise plus is a payment, unless the file writes nearly all of them with a minus."""
-    rows = [r for r in body if parse_date(get(r, "date"), res.day_first) and not _is_summary(_text(get(r, "description")), True)]
+    """Whether a money-out amount without a minus is a payment, and one with a minus a reversal. Both kinds in one file
+    always get a note, because no rule is certain: a balance that shows money owed (an overdraft) moves the other way.
+
+    Plus is a payment when the balance falls by it. Minus is one when nearly all amounts have it, or when most do and
+    the balance agrees. Otherwise plus is."""
+    dated = [r for r in body if parse_date(get(r, "date"), res.day_first)]
+    rows = [r for r in dated if not _is_summary(_text(get(r, "description")), True)]
     out = [_payment(res, r, get) for r in rows]
     plus, minus = sum(1 for v in out if v and v > 0), sum(1 for v in out if v and v < 0)
-    if not minus:
-        return True
+    if not plus or not minus:
+        return not minus
     into = [parse_amount(get(r, "credit"))[0] if res.amount_mode == "debit_column" else None if v is not None
             else abs(parse_amount(get(r, "amount"))[0] or 0) for r, v in zip(rows, out)]
     balance = [parse_amount(get(r, "balance"))[0] for r in rows]
+    for end in (0, -1):      # an opening or closing balance row is one more step to go by
+        if dated[end] is not rows[end] and (edge := parse_amount(get(dated[end], "balance"))[0]) is not None:
+            at = 0 if end == 0 else len(balance)
+            balance.insert(at, edge)
+            out.insert(at, None)
+            into.insert(at, None)
     if _balance_fits(balance, out, into):
-        return True
-    if _balance_fits(balance, [None if v is None else -v for v in out], into):
-        return False
-    if plus:
-        res.notes.append(f"Money going out is written both ways in this file: {_n(plus, 'amount', 'amounts')} without a minus and "
-                         f"{minus} with one. The {'ones without' if minus >= 3 * plus else 'ones with'} a minus are read as "
-                         "money coming back and left out. Check them below.")
-    return minus < 3 * plus
+        plus_is_out = True
+    elif minus > plus and _balance_fits(balance, [None if v is None else -v for v in out], into):
+        plus_is_out = False
+    else:
+        plus_is_out = minus < 3 * plus
+    res.notes.append(f"Money going out is written both ways in this file: {_n(plus, 'amount', 'amounts')} without a minus and "
+                     f"{minus} with one. The {'ones with' if plus_is_out else 'ones without'} a minus are read as "
+                     "money coming back and left out. Check them below.")
+    return plus_is_out
 
 
 def _payment(res: ImportResult, r: list[Any], get) -> float | None:
     """The number as written, sign and all, on a row the file shows as money out. None for any other row."""
     if res.amount_mode == "debit_column":
-        return parse_amount(get(r, "debit"))[0] or None
+        value, marker = parse_amount(get(r, "debit"))
+        return None if marker == "CR" else value or None
     if res.amount_mode == "drcr":
         val, marker = parse_amount(get(r, "amount"))
         return val if (_flag(get(r, "drcr") or marker) or ("D" if res.unmarked_out else "")) == "D" else None
