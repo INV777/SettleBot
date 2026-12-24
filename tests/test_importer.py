@@ -285,25 +285,64 @@ CARD += "PAYMENT RECEIVED THANK YOU,-23740\n"
 def test_a_card_statement_asks_what_a_minus_means():
     """Purchases are written without a minus there, so they were left out as incoming and the bill payment was checked."""
     r = bills(CARD)
-    assert not r.lines and "Choose what it means" in r.problems[0] and r.amount_mode == "signs_ask"
+    assert not r.lines and "Some amounts have a minus" in r.problems[0] and r.amount_mode == "ask_out"
     r = analyse(read_tables(CARD.encode(), "b.csv"), "b.csv", {"amount_mode": "signed_card"}, None)
     assert [ln["description"] for ln in r.lines] == ["SWIGGY", "AWS EMEA", "CAFE"] and r.money_in == 1 and not r.problems
     r = analyse(read_tables(CARD.encode(), "b.csv"), "b.csv", {"amount_mode": "signed"}, None)
     assert [ln["amount_inr"] for ln in r.lines] == [23740.0] and r.money_in == 3      # a person's own choice stands
-    # A bank account says so with its balance, or by having at least as many payments as deposits.
+    # A bank account says so with its balance.
     bank = "Date,Narration,Amount,Balance\n03/10/2026,SALARY,50000,60000\n04/10/2026,REFUND,10,60010\n05/10/2026,AWS,-500,59510\n"
     assert [ln["description"] for ln in bills(bank).lines] == ["AWS"]
-    assert [ln["description"] for ln in bills("Date,Narration,Amount\n03/10/2026,SALARY,9\n05/10/2026,AWS,-5\n").lines] == ["AWS"]
+    assert bills(CARD.replace("Amount\n", "Amount,Balance\n")).problems, "a bill payment gives a card away, balance or not"
 
 
 def test_a_column_of_payment_methods_is_not_a_dr_cr_marker():
     """CARD and CHEQUE start with C, so those payments were left out as money coming in."""
-    r = bills("Date,Description,Transaction Type,Amount\n03/10/2026,SWIGGY,UPI,-1240\n04/10/2026,AWS,CARD,-18500\n"
-              "05/10/2026,RENT,CHEQUE,-4000\n06/10/2026,CAFE,DEBIT CARD,-900\n07/10/2026,SALARY,NEFT,9000\n")
+    r = bills("Date,Description,Transaction Type,Amount,Balance\n03/10/2026,SWIGGY,UPI,-1240,9\n04/10/2026,AWS,CARD,-18500,9\n"
+              "05/10/2026,RENT,CHEQUE,-4000,9\n06/10/2026,CAFE,DEBIT CARD,-900,9\n07/10/2026,SALARY,NEFT,9000,9\n")
     assert [ln["amount_inr"] for ln in r.lines] == [1240.0, 18500.0, 4000.0, 900.0] and r.money_in == 1
-    r = bills("Date,Description,Type,Amount\n03/10/2026,SWIGGY,Debit - UPI,1240\n04/10/2026,SALARY,Credit,9\n"
-              "05/10/2026,RENT,Withdrawal,4000\n06/10/2026,CASH,DEP,5\n")
-    assert [ln["amount_inr"] for ln in r.lines] == [1240.0, 4000.0] and r.money_in == 2
+
+
+def marked(out, inn, head="Type"):
+    return bills(f"Date,Narration,Amount,{head},Balance\n03/10/2026,SWIGGY,1240,{out},8760\n05/10/2026,SALARY,50000,{inn},58760\n"
+                 f"17/10/2026,AWS,18500,{out},40260\n")
+
+
+@pytest.mark.parametrize("out, inn", [
+    ("Dr", "Cr"), ("DB", "CR"), ("D", "C"), ("Debited", "Credited"), ("Withdrawn", "Deposited"), ("DRW", "DEP"),
+    ("DEBIT_UPI", "CREDIT_UPI"), ("Transfer Dr", "Transfer Cr"), ("(Dr)", "(Cr)"), ("Debit Card", "Credit"),
+    ("Debit card purchase", "Credit card refund")])
+@pytest.mark.parametrize("head", ["Type", "Dr/Cr"])
+def test_the_words_banks_use_for_out_and_in(out, inn, head):
+    r = marked(out, inn, head)
+    assert [ln["description"] for ln in r.lines] == ["SWIGGY", "AWS"] and r.money_in == 1 and not r.problems
+
+
+@pytest.mark.parametrize("text", [
+    "Amount,Type\n03/10/2026,SWIGGY,1240,DEBIT\n05/10/2026,SALARY,50000,CREDIT\n17/10/2026,AWS,18500,UPI\n",
+    "Amount,Type,Balance\n03/10/2026,SWIGGY,1240,UPI,8760\n05/10/2026,SALARY,50000,NEFT,58760\n17/10/2026,AWS,18500,CARD,40260\n",
+    "Amount,Type\n03/10/2026,SWIGGY,1240,Purchase\n05/10/2026,BILL PAID,5000,Payment\n",
+    "Amount,Balance\n03/10/2026,SWIGGY,1240,8760\n05/10/2026,SALARY,50000,58760\n17/10/2026,AWS,18500,40260\n",
+    "Withdrawal/Deposit,Balance\n03/10/2026,SWIGGY,1240.00 Dr,8760\n05/10/2026,SALARY,50000,58760\n",
+    "Withdrawal/Deposit\n03/10/2026,SWIGGY,1240\n05/10/2026,SALARY,50000\n"])
+def test_a_file_that_does_not_say_which_amounts_came_in_asks(text):
+    """Never a guess: a deposit read as a payment is as wrong as a payment left out."""
+    r = bills("Date,Narration," + text)
+    assert not r.lines and r.amount_mode == "ask_out" and r.problems[0].startswith("Choose how money going out is shown.")
+    assert not bills("Date,Narration," + text, {"amount_mode": "unsigned"}).problems     # a person's answer is taken
+
+
+def test_the_dr_cr_column_is_found_beside_a_type_column():
+    r = bills("Date,Narration,Type,Amount,Dr / Cr Indicator\n03/10/2026,SWIGGY,UPI,1240,D\n05/10/2026,SALARY,NEFT,50000,C\n")
+    assert [ln["description"] for ln in r.lines] == ["SWIGGY"] and r.money_in == 1
+
+
+@pytest.mark.parametrize("cr", ["Cr", " Cr", "(Cr)"])
+@pytest.mark.parametrize("heading", ["Amount", "Withdrawal/Deposit"])
+def test_only_money_in_is_marked(cr, heading):
+    r = bills(f"Date,Description,{heading}\n03/10/2026,SWIGGY,1240.00\n05/10/2026,PAYMENT RECEIVED,5000.00{cr}\n17/10/2026,AWS,18500\n")
+    assert [ln["description"] for ln in r.lines] == ["SWIGGY", "AWS"] and r.money_in == 1
+    assert any("Only money coming in is marked" in n for n in r.notes)
 
 
 @pytest.mark.parametrize("heading", ["Withdrawal (Dr)/Deposit (Cr)", "Amount"])
@@ -317,3 +356,7 @@ def test_a_vendor_called_total_keeps_its_bills():
     r = bills(HEAD + "Amount\nTE-1,13/10/2026,Total Environment Pvt Ltd,5000\nB-2,13/10/2026,VRL,7\n,,Total,5007\n"
               "Total VRL,13/10/2026,VRL,7\n")
     assert paid(r) == [("TE-1", 5000.0), ("B-2", 7.0)] and len(r.skipped) == 2
+    rows = "Sharma,INV2,17/10/2026,700\nTotal Environment,TE-1,17/10/2026,5\nTotal Payable,1,31/10/2026,700\n"
+    rows += "Total for Sharma Traders,2,31/10/2026,700\nTotal Sharma,2 bills,31/10/2026,700\n"
+    for head in ("Vendor", "Vendor Name"):
+        assert paid(bills(f"{head},Invoice No,Invoice Date,Amount\n" + rows)) == [("INV2", 700.0), ("TE-1", 5.0)]

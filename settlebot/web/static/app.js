@@ -415,7 +415,7 @@ function renderImport(error) {
             <small>0 if the table has no column names.</small></label>
           ${imp.mapping.date != null ? sel("day_first", "A date like 03/04 means", opts([["1", "3 April"], ["0", "March 4"]], imp.day_first ? "1" : "0"),
             imp.day_first_certain ? "" : "Every date here could be read either way. Check one you know.") : ""}
-          ${imp.kind === "bank_line" ? sel("amount_mode", "Money going out is shown as", opts([...(imp.amount_mode === "signs_ask" ? [["signs_ask", "Choose…"]] : []), ...Object.entries(AMOUNT_MODES)], imp.amount_mode)) : ""}
+          ${imp.kind === "bank_line" ? sel("amount_mode", "Money going out is shown as", opts([...(imp.amount_mode === "ask_out" ? [["ask_out", "Choose…"]] : []), ...Object.entries(AMOUNT_MODES)], imp.amount_mode)) : ""}
           ${imp.kind === "invoice" && imp.amount_mode ? sel("amount_mode", "The bills are the rows marked", opts(Object.entries(BILL_SIDES), imp.amount_mode)) : ""}
         </div>
       </div>
