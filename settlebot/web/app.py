@@ -23,11 +23,11 @@ from typing import Any, cast
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Request
 from fastapi.concurrency import run_in_threadpool
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from .. import approvals, billing
+from .. import approvals, billing, rechecks
 from ..config import env, load_config, load_dotenv
 from ..importer import analyse, read_tables
 from ..ledger import CALL_LABELS
@@ -38,6 +38,7 @@ from ..report import build_report, line_outcomes, payments_to_resume, unit_econo
 from ..runner import STEP_LABELS, STEPS, load_items
 from ..sources.base import LABELS
 from ..sources.crustdata import DEFAULT_CASSETTE, ReplayClient, search_name
+from ..spreadsheet import results_workbook
 from ..store import Store
 from ..vendors import load_vendor_master
 from .workers import MODES, ROOT, Paths, Workers
@@ -103,6 +104,13 @@ class Decision(BaseModel):
     reason: str | None = Field(default=None, max_length=300)
 
 
+class ClearHolds(BaseModel):
+    vendor_id: str                           # in the body, as an ID may contain a slash
+    holds: list[int] = Field(min_length=1)   # the holds the person was shown
+    approver: str = Field(min_length=1, max_length=60)
+    reason: str = Field(min_length=1, max_length=300)
+
+
 def _can_pay_live() -> bool:
     return (env("RAZORPAY_KEY_ID") or "").startswith("rzp_test_") and bool(env("RAZORPAY_KEY_SECRET"))
 
@@ -128,7 +136,8 @@ def create_app(data_dir: str | Path | None = None, config_path: str | Path | Non
             return getattr(s, name)
 
     store = cast(Store, _StorePerThread())  # it hands every attribute on to this thread's Store
-    known_vendors = {core_name(v["legal_name"]): vid for vid, v in load_vendor_master(cfg).items()}
+    vendor_names = {vid: v["legal_name"] for vid, v in load_vendor_master(cfg).items()}
+    known_vendors = {core_name(name): vid for vid, name in vendor_names.items()}
     recorded = ReplayClient(DEFAULT_CASSETTE)  # what the "Recorded responses" mode can answer, for upload previews
 
     def owner_dep(x_settlebot_owner: str | None = Header(default=None)) -> str | None:
@@ -152,6 +161,9 @@ def create_app(data_dir: str | Path | None = None, config_path: str | Path | Non
         now = time.time()
         for m in workers.all_meta():
             if m.get("owner") and now - float(m.get("created_ts", now)) > DEMO_PRIVATE_TTL_SECONDS:
+                worker = workers.state(m["run_id"])
+                if worker["running"] and not worker["ours"]:
+                    continue  # it can't be stopped from here, so its rows go once it has ended
                 workers.forget(m["run_id"])
                 store.delete_run(m["run_id"])
                 Path(m["input_path"]).unlink(missing_ok=True)
@@ -178,6 +190,14 @@ def create_app(data_dir: str | Path | None = None, config_path: str | Path | Non
 
     app = FastAPI(title="SettleBot console", lifespan=lifespan, docs_url="/api/docs", redoc_url=None)
     app.state.workers, app.state.paths, app.state.demo = workers, paths, demo
+
+    def worker_state(run_id: str, run: Any) -> dict[str, Any]:
+        """Workers.state, saying what a worker this console did not start is doing, from the run's own status: a run is
+        RUNNING until every line is checked, and only a payment worker starts on it after that."""
+        worker = workers.state(run_id)
+        if worker["running"] and not worker["ours"]:
+            worker["kind"] = "settle" if run and run["status"] != "RUNNING" else "run"
+        return worker
 
     def live_allowed() -> bool:
         return not demo and bool(env("CRUSTDATA_API_KEY"))
@@ -310,7 +330,7 @@ def create_app(data_dir: str | Path | None = None, config_path: str | Path | Non
             counts: dict[str, int] = {}
             for it in items:
                 counts[it["status"]] = counts.get(it["status"], 0) + 1
-            worker = workers.state(m["run_id"])
+            worker = worker_state(m["run_id"], run)
             outcomes, waiting = _run_outcomes(store, cfg, m["run_id"], items, idle=not worker["running"])
             out.append({**_public_meta(m), "status": run["status"] if run else "STARTING",
                         "counts": counts, "outcomes": outcomes, "waiting": waiting, "worker": worker,
@@ -386,8 +406,8 @@ def create_app(data_dir: str | Path | None = None, config_path: str | Path | Non
     @app.get("/api/runs/{run_id}")
     def get_run(run_id: str, owner: str | None = Depends(owner_dep)):
         meta = meta_or_404(run_id, owner)
-        run = store.get_run(run_id)
-        worker = workers.state(run_id)
+        worker = worker_state(run_id, store.get_run(run_id))
+        run = store.get_run(run_id)  # read again: a worker that ended in between has recorded everything by now
         if run is None:  # the worker has not created the run yet
             return {"meta": _public_meta(meta), "status": "STARTING", "worker": worker, "lines": [], "outcomes": {},
                     "pending": [], "totals": None, "unit_economics": None, "log": workers.log_tail(run_id),
@@ -463,11 +483,15 @@ def create_app(data_dir: str | Path | None = None, config_path: str | Path | Non
                                               "replay")}
             | {"steps_redone_after_crash": retried, "orders_adopted_after_crash": adopted,
                "posted": store.one("SELECT COUNT(*) AS n FROM journal WHERE run_id=?", (run_id,))["n"],  # ty: ignore[not-subscriptable]
-               # Measured, not assumed: lines with more than one journal entry or payment order.
+               # Measured, not assumed: lines with more than one journal entry, or more than one order at the provider
+               # (counted there after paying). A payment not counted yet is said to be, never taken as fine.
                "posted_twice": store.one("SELECT COUNT(*) AS n FROM (SELECT item_key FROM journal WHERE run_id=? "
                                          "GROUP BY item_key HAVING COUNT(*) > 1)", (run_id,))["n"],  # ty: ignore[not-subscriptable]
-               "paid_twice": store.one("SELECT COUNT(*) AS n FROM (SELECT item_key FROM payments WHERE run_id=? "
-                                       "GROUP BY item_key HAVING COUNT(*) > 1)", (run_id,))["n"]},  # ty: ignore[not-subscriptable]
+               "paid_twice": sum(((row["payment"] or {}).get("orders") or 0) > 1 for row in report["lines"]),
+               # ... only those this run's provider can count.
+               "payments_not_counted": sum(bool(row["payment"]) and row["payment"]["status"] == "CREATED"
+                                           and row["payment"]["provider"] == meta.get("pay_provider")
+                                           and row["payment"]["orders"] is None for row in report["lines"])},
             "log": workers.log_tail(run_id) if worker["exit_code"] not in (None, 0) else "",
         }
 
@@ -475,6 +499,9 @@ def create_app(data_dir: str | Path | None = None, config_path: str | Path | Non
     def kill(run_id: str, owner: str | None = Depends(owner_dep)):
         meta = meta_or_404(run_id, owner)
         if not workers.kill(run_id):
+            if workers.state(run_id)["running"]:
+                raise HTTPException(409, "This worker was started outside this console, from a terminal or before the "
+                                         "console restarted, so it can't be crashed from here.")
             raise HTTPException(409, "No worker is running for this run, so there is nothing to crash.")
         meta["kills"] = int(meta.get("kills", 0)) + 1
         meta["killed_last"] = True  # the latest worker was stopped by a kill, not by an error; cleared on the next start
@@ -503,13 +530,15 @@ def create_app(data_dir: str | Path | None = None, config_path: str | Path | Non
             raise HTTPException(409, f"Line {body.line} has no {body.action} waiting for a decision.")
         p = match[0]
         name = body.approver.strip()
-        if any(h["approver"] == name for h in p["have"]):
+        if not approvals.person(name):
+            raise HTTPException(400, "Type your name. It is recorded with the decision.")
+        if approvals.has_decided(p["have"], name):
             raise HTTPException(409, f"{name} has already decided this. A second approval must come from "
                                      "someone else.")
         approvals.record(store, run_id, p["item"]["item_key"], p["action"], name, body.approve,
                          (body.reason or "").strip() or None)
         st, rows = approvals.state(store, cfg, run_id, p["item"]["item_key"], p["action"], p["amount_inr"])
-        return {"state": st, "approvals": len([r for r in rows if r["decision"] == "APPROVE"]), "need": p["need"]}
+        return {"state": st, "approvals": len(approvals.approved_by(rows)), "need": p["need"]}
 
     @app.post("/api/runs/{run_id}/settle")
     def settle(run_id: str, owner: str | None = Depends(owner_dep)):
@@ -524,6 +553,30 @@ def create_app(data_dir: str | Path | None = None, config_path: str | Path | Non
             workers.save_meta(meta)
         workers.start(meta, settle=True)
         return {"started": True, "provider": meta.get("pay_provider")}
+
+    # ---- vendor holds: what `main.py holds` lists and clears ------------------------
+    @app.get("/api/holds")
+    def list_holds():
+        by_vendor: dict[str, dict[str, Any]] = {}
+        for h in rechecks.open_holds(store):
+            v = by_vendor.setdefault(h["vendor_id"], {"vendor_id": h["vendor_id"], "do_not_pay": False, "holds": [],
+                                                      "name": vendor_names.get(h["vendor_id"])})
+            v["do_not_pay"] = v["do_not_pay"] or bool(h["do_not_pay"])
+            v["holds"].append({k: h[k] for k in ("hold_id", "reason", "raised_at")})
+        return {"vendors": list(by_vendor.values()), "can_clear": not demo}
+
+    @app.post("/api/holds/clear")
+    def clear_hold(body: ClearHolds):
+        if demo:
+            raise HTTPException(403, "Holds can't be cleared in the public demo, where every visitor shares them.")
+        name = body.approver.strip()
+        if not name:
+            raise HTTPException(400, "Type your name. It is recorded with the decision.")
+        try:
+            n = rechecks.clear_holds(store, body.vendor_id, name, body.reason, seen=set(body.holds))
+        except rechecks.RecheckError as e:
+            raise HTTPException(400 if not body.reason.strip() else 409, str(e)) from e
+        return {"cleared": n}
 
     @app.get("/api/runs/{run_id}/ledger")
     def ledger(run_id: str, owner: str | None = Depends(owner_dep)):
@@ -542,6 +595,19 @@ def create_app(data_dir: str | Path | None = None, config_path: str | Path | Non
             raise HTTPException(404, "No stored response with that id in this run.")
         return {"evidence_id": evidence_id, "source": row["source"], "url": row["url"],
                 "retrieved_at": row["retrieved_at"], "body_sha256": row["body_sha256"], "body": row["body"][:400_000]}
+
+    @app.get("/api/runs/{run_id}/results.xlsx")
+    def results(run_id: str, owner: str | None = Depends(owner_dep)):
+        meta = meta_or_404(run_id, owner)
+        if store.get_run(run_id) is None:
+            raise HTTPException(409, "This run has no lines yet. Try again in a moment.")
+        items = store.items(run_id)
+        facts = [("Run", meta.get("label") or run_id), ("Run ID", run_id), ("Started", meta.get("created_at")),
+                 ("Data used", MODES.get(meta["mode"], meta["mode"]))]
+        body = results_workbook(build_report(store, run_id), line_outcomes(store, cfg, run_id, items), items, facts)
+        return Response(body, media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                        headers={"content-disposition": f'attachment; filename="settlebot-{run_id}.xlsx"',
+                                 "cache-control": "no-store"})
 
     # ---- page -------------------------------------------------------------------
     app.mount("/static", StaticFiles(directory=STATIC), name="static")

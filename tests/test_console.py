@@ -129,11 +129,14 @@ def test_invoice_is_paid_once_however_often_you_settle(client):
     assert d["lines"][0]["payment"]["status"] == "CREATED" and d["totals"]["paid_twice"] == 0
     orders = sqlite3.connect(client.data_dir / "fake_provider.db").execute("SELECT COUNT(*) FROM orders").fetchone()[0]
     assert orders == 1
-    # The list of calls says what paying did, in plain words: asked the provider first, then placed one order.
+    # The list of calls says what paying did, in plain words: asked the provider first, placed one order, then counted
+    # the orders there. Settling again soon after counts again, in case the provider's list was behind.
     info = client.get("/api/info").json()
     paying = [(info["step_labels"][c["step"]], info["call_labels"][c["op"]], c["provider"])
               for c in client.get(f"/api/runs/{run}/ledger").json() if c["step"] == "pay"]
-    assert paying == [("Pay", "Look for an order already placed", "fake"), ("Pay", "Place the order", "fake")]
+    assert paying == [("Pay", "Look for an order already placed", "fake"), ("Pay", "Place the order", "fake"),
+                      ("Pay", "Count the orders placed", "fake"), ("Pay", "Count the orders placed", "fake")]
+    assert d["lines"][0]["payment"]["orders"] == 1 and d["totals"]["payments_not_counted"] == 0
     # Charged once, when it was paid, however often the settle worker ran.
     assert d["lines"][0]["charge"]["outcome"] == "paid" and d["unit_economics"]["finished_lines"] == 1
     db = sqlite3.connect(client.data_dir / "console.db", isolation_level=None)
@@ -144,6 +147,24 @@ def test_invoice_is_paid_once_however_often_you_settle(client):
     assert client.get(f"/api/runs/{run}").json()["unit_economics"]["finished_lines"] == 1
     assert db.execute("SELECT COUNT(*) FROM charges").fetchone()[0] == 1
     db.close()
+
+
+def test_a_real_double_payment_is_reported(client, tmp_path):
+    """"paid_twice" counted this run's payment rows per line, which the table's key caps at one, so it could never be
+    anything but 0. It now comes from the provider's own orders. Here the provider, like Razorpay, holds two orders with
+    one receipt (the simulated provider's own table refuses that)."""
+    run = start(client, sample="invoices", mode="fixtures")
+    wait_idle(client, run)
+    key = Store(tmp_path / "data" / "console.db").items(run)[0]["item_key"]
+    con = sqlite3.connect(tmp_path / "data" / "fake_provider.db")
+    con.execute("CREATE TABLE orders (id TEXT, receipt TEXT, amount INTEGER, notes TEXT, created_at TEXT)")
+    con.executemany("INSERT INTO orders VALUES (?, ?, 4800000, '{}', 'x')", [(i, "sb_" + key[:32]) for i in ("o1", "o2")])
+    con.commit()
+    con.close()
+    client.post(f"/api/runs/{run}/decisions", json={"line": 1, "action": "PAY", "approve": True, "approver": "Asha"})
+    assert client.post(f"/api/runs/{run}/settle").status_code == 200
+    d = wait_idle(client, run)
+    assert d["totals"]["paid_twice"] == 1 and d["lines"][0]["payment"]["orders"] == 2
 
 
 def test_crash_the_worker_then_resume(client, tmp_path):
@@ -177,6 +198,33 @@ def test_crash_the_worker_then_resume(client, tmp_path):
     # Same calls as a clean run: a cut-off call is made again, nothing finished is repeated.
     fresh = [c for c in client.get(f"/api/runs/{run}/ledger").json() if not c["cache_hit"]]
     assert len(fresh) == 6
+
+
+def test_a_restarted_console_sees_the_worker_the_old_one_left(client, tmp_path):
+    """Workers were tracked in the console's memory only, so a console that was killed and started again offered "Resume"
+    and "Pay approved invoices" for a run whose worker was still going, and started a second one beside it."""
+    run = start(client, sample="bank-lines", mode="replay", slow=True)
+    end = time.time() + 30
+    while time.time() < end and client.get(f"/api/runs/{run}").json()["status"] != "RUNNING":
+        time.sleep(0.05)
+    # A second console on the same data stands in for the restarted one: it knows nothing of the first one's worker.
+    with TestClient(create_app(data_dir=tmp_path / "data", config_path=ROOT / "config.yaml", demo=False)) as again:
+        d = again.get(f"/api/runs/{run}").json()
+        assert d["worker"] == {"running": True, "ours": False, "kind": "run", "exit_code": None}
+        assert not d["recovery"]["can_resume"]
+        listed = next(r for r in again.get("/api/runs").json() if r["run_id"] == run)
+        assert listed["worker"]["running"]
+        assert again.post(f"/api/runs/{run}/resume").status_code == 409
+        assert again.post(f"/api/runs/{run}/settle").status_code == 409
+        refused = again.post(f"/api/runs/{run}/kill")
+        assert refused.status_code == 409 and "outside this console" in refused.json()["detail"]
+        # Once that worker dies, however it dies, the restarted console can resume the run.
+        assert client.post(f"/api/runs/{run}/kill").status_code == 200
+        d = again.get(f"/api/runs/{run}").json()
+        assert not d["worker"]["running"] and d["recovery"]["can_resume"]
+        assert again.post(f"/api/runs/{run}/resume").status_code == 200
+        d = wait_idle(again, run)
+        assert d["totals"]["posted"] == 2 and d["totals"]["posted_twice"] == 0
 
 
 def test_payment_cut_off_by_a_crash_can_be_resumed_and_is_paid_once(client, tmp_path):
@@ -248,7 +296,8 @@ def test_payment_cut_off_by_a_crash_can_be_resumed_and_is_paid_once(client, tmp_
     assert provider_orders() == 1                # found at the provider and adopted, never placed again
     info = client.get("/api/info").json()        # ... which the list of calls says in plain words
     paying = [info["call_labels"][c["op"]] for c in client.get(f"/api/runs/{run}/ledger").json() if c["step"] == "pay"]
-    assert paying[-2:] == ["Look for an order already placed", "Adopt the order already placed"]
+    assert paying[-3:] == ["Look for an order already placed", "Adopt the order already placed",
+                           "Count the orders placed"]
     assert d["lines"][0]["charge"]["outcome"] == "paid" and d["unit_economics"]["finished_lines"] == 1
     listed = next(r for r in client.get("/api/runs").json() if r["run_id"] == run)
     assert listed["payments_in_flight"] == []
@@ -419,11 +468,9 @@ def test_run_page_says_where_each_line_ended_up_and_offers_only_what_settling_do
     # Once a person clears the hold, the approved invoice is ready again, and settling pays it.
     assert rechecks.clear_holds(store, "V001", "Asha", "Confirmed with the vendor by phone") == 1
     assert page(run)[1][1] == ("verified", "pay")
-    d = settle(run)
-    assert d["lines"][0]["payment"]["status"] == "CREATED" and page(run)[1][1] == ("paid", None)
-
     # A payment a person rejects is "payment_rejected", never "verified", and stays so if its vendor is held later:
-    # settle_run counts it as rejected, and clearing the hold would not pay it.
+    # settle_run counts it as rejected, and clearing the hold would not pay it. (Decided before the first run pays: it is
+    # the same invoice there, and once it is paid nobody is asked about it here.)
     rejected = start(client, sample="invoices", mode="fixtures")
     wait_idle(client, rejected)
     decide(rejected, 1, "PAY", False)
@@ -442,8 +489,11 @@ def test_run_page_says_where_each_line_ended_up_and_offers_only_what_settling_do
     decide(rejected, 3, "RELEASE_HOLD", True)
     assert settle(rejected)["lines"][2]["posted_to"] == vrl
 
+    d = settle(run)
+    assert d["lines"][0]["payment"]["status"] == "CREATED" and page(run)[1][1] == ("paid", None)
+
     # From ₹1,00,000 two people must approve. One approves and the other rejects: rejected, and not offered.
-    big = start(client, lines=[{**sample[0], "amount_inr": 150000}], mode="fixtures", label="Large invoice")
+    big = start(client, lines=[{**sample[0], "invoice_no": "VRL-LARGE", "amount_inr": 150000}], mode="fixtures", label="Large invoice")
     wait_idle(client, big)
     decide(big, 1, "PAY", True, "Asha")
     assert page(big)[1][1] == ("verified", "decide")
@@ -490,6 +540,53 @@ def test_counts_at_the_top_of_a_run_page_say_where_lines_ended_up(client):
     assert counts(bank) == {"verified": 2, "released": 1, "cannot_verify": 1}   # posted, so no longer held
 
 
+def _hold(store, vid, status, check_id, name=None):
+    cfg = load_config(ROOT / "config.yaml")
+    vendor = load_vendor_master({**cfg, "vendor_master": ROOT / cfg["vendor_master"]})[vid]
+    return rechecks.record_answer(store, check_id, vendor, rechecks.VendorStatus(status, name or vendor["legal_name"],
+                                                                                 None, None))
+
+
+def test_vendor_holds_are_listed_and_cleared_as_on_the_command_line(client, tmp_path):
+    assert client.get("/api/holds").json() == {"vendors": [], "can_clear": True}
+    store = Store(tmp_path / "data" / "console.db")
+    _hold(store, "V001", "dormant", "c1")
+    _hold(store, "V001", "struck_off", "c2")
+    _hold(store, "V002", "gstin_cancelled", "c1")
+    listed = {v["vendor_id"]: v for v in client.get("/api/holds").json()["vendors"]}
+    assert list(listed) == ["V001", "V002"] and "VRL Logistics" in listed["V001"]["holds"][0]["reason"]
+    assert listed["V001"]["do_not_pay"] and not listed["V002"]["do_not_pay"]      # its strongest hold decides
+    assert [("dormant" in h["reason"], "struck off" in h["reason"]) for h in listed["V001"]["holds"]] == [
+        (True, False), (False, True)]
+    shown = [h["hold_id"] for h in listed["V001"]["holds"]]
+
+    def clear(**body):
+        return client.post("/api/holds/clear", json={"vendor_id": "V001", "holds": shown, "approver": "Asha", "reason": "Phoned them",
+                                                          **body})
+    # A name and a reason, always; and only the holds the person was shown.
+    assert [clear(approver=" ").status_code, clear(reason="  ").status_code, clear(reason="").status_code] == [400, 400, 422]
+    stale = clear(holds=shown[:1])
+    assert stale.status_code == 409 and "have changed" in stale.json()["detail"]
+    assert len(rechecks.open_holds(store)) == 3                                    # nothing cleared so far
+    assert clear().json() == {"cleared": 2}
+    assert [h["vendor_id"] for h in rechecks.open_holds(store)] == ["V002"]
+    # The same record `main.py holds --clear` leaves.
+    rows = store.q("SELECT cleared_by, cleared_reason, cleared_at FROM vendor_holds WHERE vendor_id='V001'")
+    assert all((r["cleared_by"], r["cleared_reason"]) == ("Asha", "Phoned them") and r["cleared_at"] for r in rows)
+    assert clear().status_code == 409                                              # already cleared
+
+
+def test_the_public_demo_lists_holds_but_never_clears_them(tmp_path):
+    app = create_app(data_dir=tmp_path / "d", config_path=ROOT / "config.yaml", demo=True, seed=False)
+    with TestClient(app) as c:
+        store = Store(tmp_path / "d" / "console.db")
+        _hold(store, "V001", "struck_off", "c1")
+        assert c.get("/api/holds").json()["can_clear"] is False
+        hold = rechecks.open_holds(store)[0]["hold_id"]
+        r = c.post("/api/holds/clear", json={"vendor_id": "V001", "holds": [hold], "approver": "Asha", "reason": "x"})
+        assert r.status_code == 403 and len(rechecks.open_holds(store)) == 1
+
+
 def test_bad_requests_are_explained(client):
     assert client.post("/api/runs", json={"sample": "bank-lines", "mode": "live"}).status_code == 400
     assert client.post("/api/runs", json={"sample": "nope", "mode": "replay"}).status_code == 400
@@ -497,6 +594,10 @@ def test_bad_requests_are_explained(client):
     r = client.post("/api/runs", json={"lines": [{"amount_inr": "lots"}], "mode": "replay"})
     assert r.status_code == 400 and "could not be read" in r.json()["detail"]
     assert client.get("/api/runs/does-not-exist").status_code == 404
+    run = start(client, sample="invoices", mode="fixtures")
+    wait_idle(client, run)
+    blank = client.post(f"/api/runs/{run}/decisions", json={"line": 1, "action": "PAY", "approve": True, "approver": "  "})
+    assert blank.status_code == 400 and "Type your name" in blank.json()["detail"]
 
 
 def test_demo_mode_never_allows_live(tmp_path, monkeypatch):

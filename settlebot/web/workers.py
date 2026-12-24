@@ -17,6 +17,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from ..worker_lock import WAIT_SECONDS, is_held
+
 ROOT = Path(__file__).resolve().parents[2]
 MAIN = ROOT / "main.py"
 
@@ -133,6 +135,8 @@ class Workers:
             job = self.jobs.get(meta["run_id"])
             if job and job.proc.poll() is None:
                 raise RuntimeError("this run already has a worker running")
+            # A worker this console didn't start may still have the run (see state). The worker itself refuses then too:
+            # it takes the run's lock before it does anything, so two can't pay at once even if they start together.
             # Stays open while the worker writes to it; closed when the job is killed or reaped.
             log = open(self.paths.meta / f"{meta['run_id']}.log", "a", encoding="utf-8")  # noqa: SIM115
             log.write(f"\n--- {'settle' if settle else 'run'} started {time.strftime('%Y-%m-%d %H:%M:%S')}\n")
@@ -151,18 +155,25 @@ class Workers:
                 return False
             job.proc.kill()  # SIGKILL on POSIX, TerminateProcess on Windows: no cleanup runs
             job.proc.wait()
+            end = time.monotonic() + WAIT_SECONDS
+            while is_held(self.paths.db, run_id) and time.monotonic() < end:  # Windows can take a moment to let go
+                time.sleep(0.05)
             if job.log:
                 job.log.write(f"--- killed from the console {time.strftime('%Y-%m-%d %H:%M:%S')}\n")
                 job.log.close()
             return True
 
     def state(self, run_id: str) -> dict[str, Any]:
+        """Whether a worker has this run now. `ours` is False for one this console did not start: from a terminal,
+        or by a console that was itself killed. It still holds the run's lock, so this console sees it."""
         with self.lock:
             job = self.jobs.get(run_id)
-            if not job:
-                return {"running": False, "kind": None, "exit_code": None}
-            code = job.proc.poll()
-            return {"running": code is None, "kind": job.kind, "exit_code": code}
+            code = job.proc.poll() if job else None
+            if job and code is None:
+                return {"running": True, "ours": True, "kind": job.kind, "exit_code": None}
+            if is_held(self.paths.db, run_id):
+                return {"running": True, "ours": False, "kind": None, "exit_code": None}
+            return {"running": False, "ours": True, "kind": job.kind if job else None, "exit_code": code}
 
     def running_count(self) -> int:
         with self.lock:

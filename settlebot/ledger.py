@@ -20,11 +20,20 @@ CALL_LABELS = {
     "find_by_receipt": "Look for an order already placed",        # payments: asked first, so nothing is paid twice
     "create_order": "Place the order",
     "adopt_existing_order": "Adopt the order already placed",
+    "count_orders": "Count the orders placed",                    # after paying: more than one is a double payment
 }
 
 
+LIMIT_NOTES = ("cost limit reached", "time limit reached")  # how a LimitReached message starts
+
+
 class LimitReached(Exception):
-    """Raised before a call that would run past the run's cost or time limit."""
+    """Raised before a call that would run past the run's cost or time limit. Its message is kept as the line's
+    "What's missing" note, which is how a later pass over the run knows the line was cut off (is_limit_note)."""
+
+
+def is_limit_note(note: str) -> bool:
+    return note.startswith(LIMIT_NOTES)
 
 
 @dataclass
@@ -71,7 +80,7 @@ class Guard:
     def check(self, now_monotonic: float) -> None:
         spent = self.ledger.spent()
         if spent >= self.max_cost_inr:
-            raise LimitReached(f"cost limit reached: spent INR {spent:.2f} of {self.max_cost_inr:.2f}")
+            raise LimitReached(f"{LIMIT_NOTES[0]}: spent INR {spent:.2f} of {self.max_cost_inr:.2f}")
         if self.elapsed(now_monotonic) >= self.max_time_seconds:
             raise LimitReached(
-                f"time limit reached: {self.elapsed(now_monotonic):.0f}s of {self.max_time_seconds:.0f}s")
+                f"{LIMIT_NOTES[1]}: {self.elapsed(now_monotonic):.0f}s of {self.max_time_seconds:.0f}s")

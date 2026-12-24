@@ -38,6 +38,8 @@ def build_report(store: Store, run_id: str) -> dict[str, Any]:
         raise SystemExit(f"no run with id '{run_id}'")
     posted = {r["item_key"]: dict(r) for r in store.q("SELECT * FROM journal WHERE run_id=?", (run_id,))}
     paid = {r["item_key"]: dict(r) for r in store.q("SELECT * FROM payments WHERE run_id=?", (run_id,))}
+    order_counts = {r["item_key"]: r["orders"] for r in store.q("SELECT item_key, orders FROM order_checks WHERE "
+                                                                 "run_id=?", (run_id,))}
     paid_elsewhere = paid_in_other_runs(store, run_id)
     appr: dict[str, list] = {}
     for r in store.q("SELECT * FROM approvals WHERE run_id=? ORDER BY decided_at", (run_id,)):
@@ -68,7 +70,10 @@ def build_report(store: Store, run_id: str) -> dict[str, Any]:
             # empty: a held duplicate carries none of its own.
             "posted_to": _posted_to(posted.get(it["item_key"])),
             "approvals": appr.get(it["item_key"], []),
+            # "orders" is how many the provider itself has for the receipt (payments.count_orders): more than one is a
+            # double payment, None is not counted yet.
             "payment": ({k: paid[it["item_key"]][k] for k in ("status", "provider", "provider_id", "receipt")}
+                        | {"orders": order_counts.get(it["item_key"])}
                         if it["item_key"] in paid else None),
             # The same line of the same file paid (or its payment started) by another run, which this run never pays
             # again (payments.paid_in_another_run); None when this run has a payment of its own, or none was made.
@@ -267,7 +272,7 @@ def print_unit_economics(ue: dict[str, Any]) -> None:
     if ue.get("never_charged"):
         later.append(f"{ue['never_charged']} needed a person, never charged")
     if ue.get("paid_in_other_runs"):
-        later.append(f"{ue['paid_in_other_runs']} paid or being paid by another run of the same file, not charged here")
+        later.append(f"{ue['paid_in_other_runs']} paid or being paid by another run, not charged here")
     if later:
         print("Not charged: " + "; ".join(later))
     if ue.get("test_charges"):
@@ -296,7 +301,10 @@ def _since_checking(r: dict[str, Any], outcome: str) -> str:
     stamps on the line, so the terminal and the console say the same."""
     if outcome == "paid":
         order = (r.get("payment") or {}).get("provider_id")
-        return f"[paid {order}]" if order else "[paid]"
+        orders = (r.get("payment") or {}).get("orders")
+        twice = ("  [not checked for a second order yet]" if orders is None else
+                 f"  [PROBLEM: {orders} orders at the provider for this one payment]" if orders > 1 else "")
+        return (f"[paid {order}]" if order else "[paid]") + twice
     # Another run's payment of the same line is not named by its run id here: the public demo's payment workers print
     # this report into a log a crashed run's page shows, and another visitor's run is private. report.json names it.
     if outcome == "paid_elsewhere":

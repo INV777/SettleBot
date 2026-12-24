@@ -43,6 +43,36 @@ def test_normalize_strips_processor_and_city(cfg):
     assert (n["merchant"], n["processor"]) == ("SHARMA TRD", "Paytm")
 
 
+@pytest.mark.parametrize("descriptor, merchant", [
+    ("POS CAFÉ COFFEE DAY PUNE", "CAFÉ COFFEE DAY"),            # was looked up as "CAF COFFEE DAY"
+    ("POS Cafe\u0301 Coffee Day PUNE", "CAFÉ COFFEE DAY"),      # the accent as a character of its own
+    ("UPI/स्विगी", "स्विगी"),                                       # was looked up as nothing at all
+    ("NEFT_A/B*C & CO.", "NEFT A B C & CO."), ("RAZ*SWIGGY BLR", "SWIGGY"),
+])
+def test_letters_outside_a_to_z_stay_in_the_merchant_name(cfg, descriptor, merchant):
+    assert normalize_descriptor(descriptor, cfg)["merchant"] == merchant
+
+
+def test_an_accented_name_matches_itself_and_never_the_plain_one(cfg):
+    from settlebot.entities import corroborates, token_names
+    cafe = "Run by Café Coffee Day Limited."
+    assert corroborates("CAFÉ COFFEE DAY", "Café Coffee Day Limited", cafe)
+    assert token_names(cafe, "CAFÉ COFFEE DAY") == ["Café Coffee Day Limited"]
+    # One changed letter is how a payee is imitated, so an accent, or a Cyrillic letter, is a different name.
+    for descriptor in ("SWÍGGY BLR", "SWIGG\u0423 BLR", "SW\u0406GGY BLR"):
+        merchant = normalize_descriptor(descriptor, cfg)["merchant"]
+        assert not corroborates(merchant, "Swiggy Limited", "Name of the Listed Entity Swiggy Limited")
+        assert token_names("Swiggy Limited", merchant) == []
+    assert not corroborates("CAF", "Café Limited", "Café Limited")   # "Café" used to be read as the word "CAF"
+
+
+def test_an_accented_lookalike_of_a_known_payee_is_not_verified_as_it(tmp_path, cfg):
+    batch = tmp_path / "in.json"
+    batch.write_text(json.dumps([{"date": "2026-10-03", "description": "RAZ*SWÍGGY BLR", "amount_inr": 1240}]), "utf-8")
+    [line] = build_report(run_fake(tmp_path, cfg, input_path=batch), "t1")["lines"]
+    assert line["status"] == "CANNOT_VERIFY" and line["payee"] is None
+
+
 def test_problem_statement_example(tmp_path, cfg):
     store = run_fake(tmp_path, cfg)
     lines = {r["line"]: r for r in build_report(store, "t1")["lines"]}
@@ -91,6 +121,20 @@ def test_cost_limit_fails_closed(tmp_path, cfg):
     assert store.one("SELECT COUNT(*) AS n FROM journal")["n"] == 0
 
 
+@pytest.mark.parametrize("limits", [{"max_cost_inr": 0.0}, {"max_time_seconds": 0}])
+def test_repeating_a_run_stopped_at_a_limit_never_makes_it_finished(tmp_path, cfg, limits):
+    """The status came from the current process only. Repeating the command skipped the lines the limit had cut off, so
+    nothing hit it again and the run was recorded as DONE with those lines never verified."""
+    cut_off = {**cfg, "limits": {**cfg["limits"], **limits}}
+    for used in (cut_off, cut_off, cfg):                      # also when it is repeated with room to spare
+        store = run_fake(tmp_path, used)
+        report = build_report(store, "t1")
+        assert report["status"] == "LIMIT_REACHED"
+        assert [r["status"] for r in report["lines"]][:2] == ["CANNOT_VERIFY", "CANNOT_VERIFY"]
+    store = run_fake(tmp_path, cfg, run_id="t2")               # a line that can't be verified for another reason
+    assert build_report(store, "t2")["status"] == "DONE"
+
+
 INVOICES = ROOT / "tests" / "fixtures" / "invoices_sample.json"
 
 
@@ -111,6 +155,81 @@ def test_duplicate_explanation_fits_the_line_kind(tmp_path, cfg):
     assert "invoice number" in inv[3]["explanation"] and "descriptor" not in inv[3]["explanation"]
     bank = {r["line"]: r for r in build_report(run_fake(tmp_path / "b", cfg), "t1")["lines"]}
     assert "descriptor" in bank[3]["explanation"]
+
+
+def _batch(tmp_path, content) -> Path:
+    path = tmp_path / "in.json"
+    path.write_text(content if isinstance(content, str) else json.dumps(content), encoding="utf-8")
+    return path
+
+
+@pytest.mark.parametrize("amount, says", [
+    (-48000, "more than zero"), (0, "more than zero"), (0.004, "more than zero"), ("-5", "more than zero"),
+    (True, "plain number"), (float("nan"), "plain number"), (float("inf"), "plain number"),
+    ("1,18,500.00", "plain number"), ([5], "plain number"), (None, "missing amount_inr"), (1e18, "too large"),
+])
+def test_an_amount_that_is_not_a_payment_stops_the_batch(tmp_path, cfg, capsys, amount, says):
+    """A negative or zero invoice was verified, approved and "paid", and NaN crashed half-way through the run."""
+    import main as cli
+    lines = [{"date": "2026-10-03", "description": "RAZ*SWIGGY BLR", "amount_inr": 1240},
+             {"kind": "invoice", "invoice_no": "N-1", "vendor_id": "V001", "date": "2026-10-05",
+              "description": "VRL Logistics", "amount_inr": amount}]
+    assert cli.main(["run", str(_batch(tmp_path, lines)), "--run-id", "t1", "--fake", "--db", str(tmp_path / "s.db"),
+                     "--out", str(tmp_path / "o"), "--config", str(ROOT / "config.yaml")]) == 2
+    err = capsys.readouterr().err
+    assert err.startswith("error: line 2: ") and says in err
+    assert Store(tmp_path / "s.db").one("SELECT 1 FROM runs") is None      # nothing half-started
+
+
+@pytest.mark.parametrize("content, says", [
+    ("{not json", "not valid JSON"), ("7", "not a list"), ('["x"]', "line 1: expected an object"),
+    ([{"amount_inr": 5, "kind": "credit"}], "kind is 'credit'"),
+])
+def test_a_batch_that_cannot_be_read_is_explained(tmp_path, cfg, content, says):
+    with pytest.raises(RunError, match=says):
+        Runner(Store(tmp_path / "s.db"), cfg, "t1", _batch(tmp_path, content), {"sources": ["fake"]})
+    (tmp_path / "utf16.json").write_bytes("[]".encode("utf-16"))
+    with pytest.raises(RunError, match="not valid JSON"):
+        Runner(Store(tmp_path / "s.db"), cfg, "t1", tmp_path / "utf16.json", {"sources": ["fake"]})
+    with pytest.raises(RunError, match="can't open"):
+        Runner(Store(tmp_path / "s.db"), cfg, "t1", tmp_path / "none.json", {"sources": ["fake"]})
+
+
+def test_a_run_from_before_the_checks_can_still_be_finished(tmp_path, cfg, monkeypatch):
+    """Its good invoices stay payable; one of zero or less is never sent."""
+    from settlebot import approvals, models
+    from settlebot.payments import FakeProvider
+    from settlebot.runner import settle_run
+    good = json.loads(INVOICES.read_text(encoding="utf-8"))[0]
+    refund = {"date": "2026-10-03", "description": "RAZ*SWIGGY BLR", "amount_inr": -50}
+    path = _batch(tmp_path, [good, {**good, "invoice_no": "NEG-1", "amount_inr": -48000}, refund])
+    options = {"sources": ["fake"], "no_llm": True, "out_dir": str(tmp_path / "out")}
+    store = Store(tmp_path / "s.db")
+    with monkeypatch.context() as m:
+        m.setattr(models, "_amount", lambda line_no, value: float(value))     # as it was
+        Runner(store, cfg, "old", path, options).run()
+    for item in store.items("old")[:2]:
+        approvals.record(store, "old", item["item_key"], "PAY", "asha", True)
+    provider = FakeProvider(tmp_path / "remote.db")
+    runner = Runner(store, cfg, "old", path, options)
+    runner.run()
+    assert settle_run(runner, provider)["paid"] == 1
+    assert [r[0] for r in provider.conn.execute("SELECT amount FROM orders")] == [4800000]
+    with pytest.raises(RunError, match="line 2"):
+        Runner(store, cfg, "new", path, options)
+
+
+def test_the_kind_of_a_line_is_read_in_any_case(tmp_path, cfg):
+    """"Invoice" was not "invoice", so the line skipped every invoice check: a changed bank account came back verified,
+    and a repeated invoice number was not noticed."""
+    lines = json.loads(INVOICES.read_text(encoding="utf-8"))
+    for line in lines:
+        line["kind"] = " Invoice "
+    got = run_fake(tmp_path, cfg, "caps", _batch(tmp_path, lines))
+    want = run_fake(tmp_path, cfg, "plain", INVOICES)
+    assert [r["status"] for r in got.items("caps")] == [r["status"] for r in want.items("plain")]
+    assert {r["kind"] for r in got.items("caps")} == {"invoice"}
+    assert {LineItem.from_dict(1, {"amount_inr": 5, "kind": k}).kind for k in ("bank", "Bank Line", "bank-line")} == {"bank_line"}
 
 
 def test_model_tokens_are_priced_in_rupees(tmp_path, cfg):
@@ -263,3 +382,18 @@ def test_quoted_passage_is_cut_at_a_word_and_says_so():
     part = {**title, "passage": "GrabPay Malaysia Berhad", "extra": {"title": "Grab: GrabPay Malaysia Berhad app"}}
     assert says(part) == "A Crustdata web search result states"
     assert says({"source": "fake", "field": None, "passage": "Legal name: Swiggy Limited"}) == "A test fixture record states"
+
+
+def test_the_ledger_file_is_not_rewritten_for_every_line(tmp_path, cfg, monkeypatch):
+    """It is written whole each time, so 1,800 lines spent most of their time on it. The end always writes all of it."""
+    import json as j
+    from pathlib import Path as P
+    lines = [{"date": "2026-10-03", "description": f"SWIGGY {i}", "amount_inr": 10 + i} for i in range(60)]
+    (tmp_path / "b.json").write_text(j.dumps(lines), encoding="utf-8")
+    store, written, real = Store(tmp_path / "s.db"), [], P.replace
+    runner = Runner(store, cfg, "r", tmp_path / "b.json", {"sources": ["fake"], "no_llm": True, "out_dir": str(tmp_path / "o")})
+    monkeypatch.setattr(P, "replace", lambda self, to: (written.append(to), real(self, to))[1])
+    runner.run()
+    rows = store.one("SELECT COUNT(*) AS n FROM ledger WHERE run_id='r'")["n"]  # ty: ignore[not-subscriptable]
+    assert 2 <= len(written) < 60
+    assert len(runner.ledger_path().read_text(encoding="utf-8").splitlines()) == rows > 0

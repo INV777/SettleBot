@@ -30,6 +30,8 @@ When you upload a file with Recorded responses chosen, the preview says which li
 
 Runs and their database live in `console_data/` (git-ignored). Payments go to a simulated provider unless the run is live and Razorpay test keys are set.
 
+**Download all lines for Excel**, under a run's lines, saves its results as a workbook: one row per line with the result, payee, account, reason, decisions, payment and sources, and a second sheet that says where the run's data came from. In the terminal: `python main.py report --run-id <id> --excel results.xlsx`.
+
 Choose **Bank statement** to replay four recorded transactions or **Freight invoices** to test invoice checks with fictional vendors. **Upload file** includes sample exports you can download and inspect. The public demo uses simulated payments. Sample decisions are shared, so choose a fictional approver name.
 
 In **Recent runs**, search by batch, run ID or outcome. The status filter can isolate runs that need review, are in progress or have stopped. Open a run and select an outcome count to filter the ledger. Select it again or use **Show all lines** to clear the filter. The counts reflect the current state, including payments made in another run.
@@ -38,11 +40,13 @@ For a suspected lookalike, open the description to compare the name or sender do
 
 **Waiting for you** links to the pending decisions. Enter a name in **Approving as** and review the line before approving or rejecting it. The final action reflects the approved items. **Post released lines** only records ledger entries. **Pay approved invoices** places orders, and **Pay invoices and post releases** handles a mix.
 
+**Vendors on hold** appears on the first page when a re-check has found a vendor changed. It lists the same holds as `python main.py holds`, with the reasons. To clear one, enter your name and how you checked with the vendor; both are recorded, as `holds --clear` records them. If the vendor's holds changed after you opened the page, nothing is cleared and you are asked to read them again. The console keeps its own database, so point the scheduled re-check at it: `python main.py recheck --db console_data/console.db`. The public demo shows holds but can't clear them.
+
 The same file run again, as a new run, has the same lines, and each line of a file is paid at most once. So an invoice another run already paid is stamped "Paid, in another run": nobody is asked to approve it, "Pay approved invoices" never pays it, and its details say which run paid it, with which provider, the order and the receipt. One whose payment another run started and hasn't confirmed reads "Paying, in another run"; that run finishes it. In the public demo, where every visitor's runs share one simulated provider, another visitor's run is not named. The terminal says the same (`[paid in another run (order_…); never paid again]`, "After settling: 1 invoice already paid in another run."), and `report.json` gives the run in each line's `paid_in`.
 
 A duplicate that a person releases is never looked up itself: it is posted under the payee and account of the line it repeats, and only when that line was verified. The request to release it, in the console and on the terminal's decision card, names that payee and account, or says the release won't be posted; a release is never paid. Once it is posted, its row shows them, marked "same as line 2" (or whichever line it repeats). `report.json` has the same in each line's `posted_to`, and the terminal says "released, posted to line 2's payee and account".
 
-Open a line to read why it ended up there. The explanation names each source in plain words ("A Crustdata web search result states …"), and so does "What's missing"; the exact field the quote came from, such as `results[2].snippet`, is under Evidence, with the stored response one click away.
+Open a line to read why it ended up there. The explanation names each source in plain words ("A Crustdata web search result states …"), and so does "What's missing"; the exact field the quote came from, such as `results[2].snippet`, is under Evidence, with the stored response one click away. For a line that needs a person, "What to do next" says what to check and with whom.
 
 Under "What this run cost", the list of every call the run made names each step and call in plain words ("Look up payee", "Web search", "Place the order"), the same step names as the checks column. `cost_ledger.jsonl` and the console's API keep the internal names (`resolve`, `web_search_live`, `create_order`).
 
@@ -51,15 +55,16 @@ Under "What this run cost", the list of every call the run made names each step 
 **Any bank or accounts export, as it comes.** The console (and `settlebot/importer.py`) reads a bank statement or a list of bills straight from the bank or the accounts software: `.xlsx`, old `.xls`, the HTML pages some banks save as `.xls`, and CSV or text with any delimiter or encoding. Everything is offline rules, with no network and no AI, so reading a file costs nothing.
 
 - **Finds the table:** skips the account details above it and the totals below it, picks the right sheet, reads column names that take two rows (group names such as "Invoice Details" above the columns' own names), and works without column names.
-- **Reads a GSTR-2B as it comes from the GST portal:** the B2B sheet becomes a list of bills with each supplier's GSTIN and the whole invoice value. A GSTR-2B has no bank details, so a known vendor's bills are held as do-not-pay (there are no bank details to compare with the vendor master's), and an invoice listed once per tax rate is read once per row, with the repeats held as possible duplicates.
+- **Reads a GSTR-2B as it comes from the GST portal:** the B2B sheet becomes a list of bills with each supplier's GSTIN and the whole invoice value. Amended and rejected invoices are on other sheets, which are not read unless you pick one. A GSTR-2B has no bank details, so a known vendor's bills are held as do-not-pay (there are no bank details to compare with the vendor master's), and an invoice listed once per tax rate is read once per row, with the repeats held as possible duplicates.
 - **Finds the columns:** from common headings ("Withdrawal Amt.", "Narration", "Dr/Cr", "Bill No", "Supplier", "Supplier GSTIN"), and when there are none, from the numbers themselves: the column the balance moves by is the amount.
+- **Pays the right amount:** when a list of bills has several amounts, the total is used only if it is another amount plus the tax columns on every row. Any other difference (TDS, part payments, two currencies) stops and asks you to choose the column. If some rows are marked Dr and others Cr or not at all, it asks which are the bills and leaves the other kind out.
 - **Cleans the values:** Indian amounts (`1,18,500.00`, `500.00 Dr`, `(860.50)`), dates in any common format, with day-first or month-first worked out from the file.
-- **Keeps only what it should check:** money going out. Money coming in and opening, closing and total rows are left out and listed.
+- **Keeps only what it should check:** money going out. A minus means money out on a bank statement and money in on a credit card statement; when the file doesn't show which it is, SettleBot asks before anything runs. Money coming in, reversed payments and opening, closing and total rows are left out. A sheet with more than 20,000 rows has to be split first, so nothing is dropped unseen.
 - **Shows its reading first:** a preview of each line with its row number in the file, and a dropdown for every column, the sheet, the header row, the date order and how money out is shown. A run can't start while a needed column is missing.
 
 ![What SettleBot read from a bank statement exported as old Excel: 5 payments going out under column names on row 7, with a dropdown for each column](screenshots/import-preview.png)
 
-**Or a JSON batch**, an array of bank lines and invoices. A line without `invoice_no` or `vendor_id` is treated as a bank line. `gstin` (the vendor's GSTIN as printed on the invoice) is optional; when it is there it is checked, and so are `gstin` and `pan` on the vendor's record in the vendor master.
+**Or a JSON batch**, an array of bank lines and invoices. A line without `invoice_no` or `vendor_id` is treated as a bank line. `kind` can be `invoice` or `bank_line`. `amount_inr` is a plain number above zero: leave refunds, credit notes and money coming in out. A line that breaks these rules is named, and nothing runs until it is fixed. `gstin` (the vendor's GSTIN as printed on the invoice) is optional; when it is there it is checked, and so are `gstin` and `pan` on the vendor's record in the vendor master.
 
 ```json
 [
@@ -90,7 +95,7 @@ Run inv-1: finished checking 6 lines in under 0.1 s.
 1 paid, 4 held, 1 cannot verify; 1 posted to the books; INR 0.00 spent on 7 calls (2 reused at no cost)
 ```
 
-A reused call was answered from a response the run already had, so it cost nothing. A run that stopped at a cost or time limit says so instead, and so does one that is still running or was cut off by a crash (the same `run` command resumes it).
+A reused call was answered from a response the run already had, so it cost nothing. A run that stopped at a cost or time limit says so instead, however often the command is repeated (the lines it cut off are not checked again), and so does one that is still running or was cut off by a crash (the same `run` command resumes it).
 
 Before its report, `approve` says what it recorded and what it left pending (`2 decisions recorded by asha.`, `No decision recorded; 2 left pending.`), or that nothing was waiting. It shows no card you have already answered: an action above the two-approver threshold that you approved says `1 waiting for another approver`, and `approve --line` refuses a second decision on it, since only one per person counts. When something approved is ready, it says what (`Ready to settle: 1 invoice to pay, 1 release to post.`, or `1 payment to finish (started, not confirmed yet)` after a crash) and that repeating the run command with `--pay` settles it.
 
@@ -114,6 +119,8 @@ python main.py holds --clear V001 --reason "Confirmed with the vendor by phone" 
 ```
 
 `recheck` is meant to run on a schedule, before payment runs, for example daily from cron (`0 6 * * * cd /path/to/settlebot && python main.py recheck`) or Windows Task Scheduler. It needs `rechecks.provider` in config; `--fake` tries it on the fixture provider. It exits with 1 when some vendors could not be re-checked; `--check-id` resumes that pass.
+
+One worker at a time has a run. If `run` says `run '…' already has a worker running` (exit code 5), another terminal or the console is still working on it: let it finish, then repeat the command. A crashed worker never blocks the next one. If the console itself was killed while a worker ran, the restarted console shows that worker as running and offers nothing that would start a second.
 
 ## Screening demo
 
@@ -188,6 +195,7 @@ settlebot/
   rechecks.py           scheduled vendor re-checks and the holds they raise (provider interface, fake provider)
   approvals.py          rules, decision cards
   payments.py           Razorpay Orders (test) and reconcile-before-retry
+  worker_lock.py        one worker per run: a lock the operating system drops when the worker dies
   billing.py            outcome billing: one charge per line finished without a person, charges.jsonl
   ledger.py, report.py, pii_guard.py, normalize.py, accounts.py
   importer.py           reads raw bank and accounts exports (Excel, CSV, text) offline, no AI

@@ -4,7 +4,7 @@
 const $ = (sel, el = document) => el.querySelector(sel);
 const main = $("#main");
 const state = { pollSeq: 0, info: null, timer: null, runId: null, lastJson: "", expanded: new Set(), stamps: new Map(), busy: false,
-  imp: null, impChoices: {}, impSeq: 0 };
+  imp: null, impChoices: {}, impPending: null, impSeq: 0 };
 
 const inr = new Intl.NumberFormat("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const money = (n) => (n == null ? "–" : "₹" + inr.format(n));
@@ -56,9 +56,20 @@ async function api(path, opts = {}) {
   try { body = await r.json(); } catch { /* empty body */ }
   if (!r.ok) {
     const d = body && body.detail;
-    throw new Error(typeof d === "string" ? d : Array.isArray(d) ? d.map((x) => x.msg).join("; ") : `The server answered ${r.status}.`);
+    throw Object.assign(new Error(typeof d === "string" ? d : Array.isArray(d) ? d.map((x) => x.msg).join("; ")
+      : `The server answered ${r.status}.`), { status: r.status });
   }
   return body;
+}
+
+/* A file goes through fetch, not a plain link, so a private run's owner header goes with it. */
+async function download(path, name) {
+  const r = await fetch(path, { headers: { "x-settlebot-owner": OWNER } });
+  if (!r.ok) throw new Error((await r.json().catch(() => ({}))).detail || `The server answered ${r.status}.`);
+  const url = URL.createObjectURL(await r.blob());
+  const a = Object.assign(document.createElement("a"), { href: url, download: name });
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 10_000);
 }
 
 let toastTimer;
@@ -150,6 +161,7 @@ async function showHome() {
   state.runId = null;
   state.imp = null;
   state.impChoices = {};
+  state.impPending = null;
   state.runs = [];
   state.limit = 6;
   document.title = "SettleBot console";
@@ -197,9 +209,10 @@ async function showHome() {
       <div class="art" aria-hidden="true"><img src="/static/ledger.svg" alt="" width="560" height="380"></div>
     </section>
     <section class="import panel" id="import" aria-labelledby="import-title" hidden></section>
+    <section class="review panel" id="holds" aria-labelledby="holds-title" hidden></section>
     <section aria-labelledby="runs-title" class="history">
       <div class="section-head">
-        <h2 id="runs-title">Recent runs</h2>
+        <h2 id="runs-title" tabindex="-1">Recent runs</h2>
         <div class="filters">
           <label class="search">${icon("search")}<input type="search" id="search" aria-label="Search runs" placeholder="Search runs"></label>
           <select id="filter" aria-label="Filter by status">
@@ -256,20 +269,82 @@ async function showHome() {
     input.addEventListener("input", () => { state.limit = 6; renderHistory(); });
   }
   $("#more").addEventListener("click", () => { state.limit += 12; renderHistory(); });
+  state.lastHolds = "";
+  loadHolds();
   loadRuns();
+}
+
+/* ---- vendors a re-check has put on hold: the same list, and the same record of who cleared it, as `main.py holds` ---- */
+async function loadHolds() {
+  const box = $("#holds");
+  if (!box) return;
+  let data;
+  try { data = await api("/api/holds"); } catch { return; /* the list of runs says when the server can't be reached */ }
+  const json = JSON.stringify(data);
+  if (!box.isConnected || json === state.lastHolds || box.querySelector("input:focus")) return;
+  // A typed reason is about the holds that were on the page. When a vendor's holds have changed, it is dropped and the
+  // row says so, or the reason given for one hold would clear another that nobody read.
+  const ids = (v) => v.holds.map((h) => h.hold_id).join(",");
+  const before = new Map([...box.querySelectorAll("[data-clear]")].map((b) => [b.dataset.clear, b.dataset.holds]));
+  const typed = new Map([...box.querySelectorAll("[data-hold-reason]")].map((i) => [i.dataset.holdReason, i.value]));
+  const changed = (v) => before.has(v.vendor_id) && before.get(v.vendor_id) !== ids(v);
+  const reason = (v) => (changed(v) ? "" : typed.get(v.vendor_id) || "");
+  state.lastHolds = json;
+  box.hidden = !data.vendors.length;
+  box.innerHTML = `
+    <div class="section-head"><h2 id="holds-title" tabindex="-1">Vendors on hold</h2>${data.can_clear ? '<div id="signer"></div>' : ""}</div>
+    <p class="hint">A re-check found a change. Their invoices are not paid until a person clears the hold.</p>
+    <ul class="queue">${data.vendors.map((v) => `<li>
+      <div><p><b>${esc(v.name || v.vendor_id)}</b> <span class="result ${v.do_not_pay ? "bad" : "warn"}">${v.do_not_pay ? "Do not pay" : "A person checks"}</span></p>
+        ${v.holds.map((h) => `<p class="small muted">${esc(h.reason)}</p>`).join("")}
+        ${changed(v) ? '<p class="small"><b>These holds have just changed.</b> Read them again before you clear them.</p>' : ""}</div>
+      ${data.can_clear ? `<div class="actions">
+        <input aria-label="How you checked ${esc(v.name || v.vendor_id)}" placeholder="How did you check?" data-hold-reason="${esc(v.vendor_id)}" maxlength="300" value="${esc(reason(v))}">
+        <button data-clear="${esc(v.vendor_id)}" data-holds="${ids(v)}">Clear hold</button></div>` : ""}</li>`).join("")}</ul>`;
+  if ($("#signer")) { $("#signer").append(identity); identity.hidden = false; }
+  const news = data.vendors.filter(changed).map((v) => v.name || v.vendor_id);
+  if (news.length) announce(`The holds on ${news.join(", ")} have changed. Read them again before you clear them.`);
+}
+
+async function clearHold(btn) {
+  const name = approverName();
+  if (!name) return;
+  const vendor = btn.dataset.clear;
+  const reason = main.querySelector(`[data-hold-reason="${CSS.escape(vendor)}"]`);
+  if (!reason.value.trim()) {
+    reason.focus();
+    toast("Say how you checked with the vendor. It is recorded with your name.", true);
+    return;
+  }
+  btn.disabled = true;
+  // Move focus only if it is still where the click left it: the person may be typing about another vendor by now.
+  const focus = (el) => { if ([btn, document.body, null].includes(document.activeElement)) (el || main).focus(); };
+  try {
+    await api("/api/holds/clear", { method: "POST", body: JSON.stringify({
+      vendor_id: vendor, holds: btn.dataset.holds.split(",").map(Number), approver: name, reason: reason.value }) });
+    toast("Hold cleared. Approved invoices can be paid. Ones a run already held stay held in that run.");
+    focus($("#runs-title"));
+  } catch (x) {
+    toast(x.message, true);
+    focus($("#holds-title"));
+  }
+  btn.disabled = false;
+  loadHolds();
 }
 
 /* ---- your own file: upload, show what was read, let the person correct it ---- */
 const KIND_NAMES = { bank_line: "A bank statement", invoice: "A list of bills" };
 const AMOUNT_MODES = { debit_column: "Separate money-out and money-in columns", drcr: "One amount column with a Dr/Cr marker",
-  signed: "One amount column, minus means money out", unsigned: "One amount column, all money out" };
+  signed: "One amount column, minus means money out", signed_card: "One amount column, minus means money in (card statement)", unsigned: "One amount column, all money out" };
+const BILL_SIDES = { bills_ask: "Choose…", bills_cr: "Cr or unmarked (a supplier’s account)", bills_dr: "Dr or unmarked (a purchase register)" };
 
 function clearImport() {
   state.imp = null;
   state.impChoices = {};
+  state.impPending = null;
   state.impSeq++;
   const box = $("#import");
-  if (box) { box.removeAttribute("aria-busy"); box.classList.remove("invalid"); box.hidden = true; box.innerHTML = ""; }
+  if (box) { box.removeAttribute("aria-busy"); box.hidden = true; box.innerHTML = ""; }
   startLabel();
 }
 
@@ -281,7 +356,7 @@ function startLabel() {
   const title = imp && imp.line_count && !imp.problems.length ? `Start run with ${plural(imp.line_count, "line", "lines")}` : "Start run";
   btn.innerHTML = title + icon("arrow");
   btn.disabled = state.busy || Boolean(upload && $("#file").files[0] && !/\.json$/i.test($("#file").files[0].name) &&
-    (!imp || imp.problems.length || !imp.line_count || $("#import").matches("[aria-busy], .invalid")));
+    (!imp || imp.problems.length || !imp.line_count || $("#import").matches("[aria-busy]")));
 }
 
 async function uploadFile(f) {
@@ -311,7 +386,9 @@ async function uploadFile(f) {
 }
 
 async function changeImport(e) {
-  const t = e.target, c = state.impChoices, imp = state.imp;
+  // A copy, kept only once the server has accepted it: one wrong row number must not fail every later change. A second
+  // change made while the first is still being read builds on it (impPending).
+  const t = e.target, c = { ...(state.impPending || state.impChoices) }, imp = state.imp;
   if (!imp || !t.name) return;
   const resetColumns = () => { delete c.mapping; delete c.amount_mode; };
   if (t.name === "kind") { c.kind = t.value; resetColumns(); }
@@ -325,6 +402,7 @@ async function changeImport(e) {
   else if (t.name === "amount_mode") c.amount_mode = t.value;
   else if (t.name.startsWith("map:")) c.mapping = { ...imp.mapping, [t.name.slice(4)]: t.value === "" ? null : Number(t.value) };
   else return;
+  state.impPending = c;
   const seq = ++state.impSeq, focusId = t.id;
   $("#import").setAttribute("aria-busy", "true");
   $("#import button.primary").disabled = true;
@@ -333,13 +411,14 @@ async function changeImport(e) {
     const next = await api(`/api/imports/${imp.import_id}/preview`, { method: "POST", body: JSON.stringify(c) });
     if (seq !== state.impSeq) return;
     state.imp = next;
+    state.impChoices = c;
+    state.impPending = null;
     renderImport();
   } catch (x) {
     if (seq !== state.impSeq) return;
-    renderImport(x.message);  // The last good reading stays visible, but stale choices cannot be submitted.
+    state.impPending = null;
+    renderImport(`${x.message} The last reading is still shown; nothing was changed.`);
     $("#import").removeAttribute("aria-busy");
-    $("#import").classList.add("invalid");
-    $("#import button.primary").disabled = true;
   }
   const el = focusId && document.getElementById(focusId);
   if (el) el.focus();
@@ -395,7 +474,6 @@ function renderImport(error) {
   const skippedTotal = Object.values(imp.skipped_by_reason || {}).reduce((a, b) => a + b, 0);
   box.hidden = !$('input[name="batch"][value="upload"]').checked;
   box.removeAttribute("aria-busy");
-  box.classList.remove("invalid");
   box.innerHTML = `
     <h2 id="import-title" tabindex="-1">What SettleBot read from ${esc(imp.filename)}</h2>
     <p class="import-summary">${esc(importSummary(imp))}</p>
@@ -414,7 +492,8 @@ function renderImport(error) {
             <small>0 if the table has no column names.</small></label>
           ${imp.mapping.date != null ? sel("day_first", "A date like 03/04 means", opts([["1", "3 April"], ["0", "March 4"]], imp.day_first ? "1" : "0"),
             imp.day_first_certain ? "" : "Every date here could be read either way. Check one you know.") : ""}
-          ${imp.kind === "bank_line" ? sel("amount_mode", "Money going out is shown as", opts(Object.entries(AMOUNT_MODES), imp.amount_mode)) : ""}
+          ${imp.kind === "bank_line" ? sel("amount_mode", "Money going out is shown as", opts([...(imp.amount_mode === "ask_out" ? [["ask_out", "Choose…"]] : []), ...Object.entries(AMOUNT_MODES)], imp.amount_mode)) : ""}
+          ${imp.kind === "invoice" && imp.amount_mode ? sel("amount_mode", "The bills are the rows marked", opts(Object.entries(BILL_SIDES), imp.amount_mode)) : ""}
         </div>
       </div>
       <div>
@@ -472,7 +551,7 @@ async function startRun(e) {
   const body = { mode, slow: mode !== "live" && $("#slow").checked };
   const f = $("#file").files[0];
   if (batch === "upload" && f && !/\.json$/i.test(f.name)) {
-    if ($("#import").matches("[aria-busy], .invalid")) { err.textContent = "Wait for a valid preview before starting."; return; }
+    if ($("#import").matches("[aria-busy]")) { err.textContent = "Wait for a valid preview before starting."; return; }
     if (!state.imp) { err.textContent = "SettleBot couldn’t read that file. Choose another, or pick one of the samples."; return; }
     if (state.imp.problems.length) { err.textContent = "Fix the choices under “What SettleBot read” first."; return; }
     body.import_id = state.imp.import_id;
@@ -604,12 +683,14 @@ async function loadRuns() {
     if (!state.runs.length) box.innerHTML = `<p class="empty">Couldn’t load recent runs. Retrying…</p>`;
     toast(x.message, true);
   }
+  loadHolds();
   state.timer = setTimeout(loadRuns, 3000);
 }
 
 /* ================= run page ================= */
 async function showRun(runId) {
   state.runId = runId;
+  state.offline = false;
   state.reasons = new Map();
   state.outcome = "";
   state.expanded = new Set();
@@ -627,10 +708,20 @@ async function poll() {
     data = await api(`/api/runs/${runId}`);
   } catch (x) {
     if (runId !== state.runId || seq !== state.pollSeq) return;
-    main.innerHTML = `<p><a class="back" href="#/">All runs</a></p><p>${esc(x.message)}</p>`;
+    if (x.status === 404) {
+      main.innerHTML = `<p><a class="back" href="#/">All runs</a></p><p>${esc(x.message)}</p>`;
+      return;
+    }
+    // The connection dropped or the console is restarting: what is on the page, and anything half typed, stays.
+    if (!state.offline) toast("Can’t reach SettleBot. This page may be out of date. Reconnecting…", true);
+    state.offline = true;
+    if (!state.lastJson) main.innerHTML = `<p><a class="back" href="#/">All runs</a></p><p>Couldn’t load this run. Retrying…</p>`;
+    state.timer = setTimeout(poll, 3000);
     return;
   }
   if (runId !== state.runId || seq !== state.pollSeq) return;
+  if (state.offline) toast("Connected again.");
+  state.offline = false;
   const json = JSON.stringify(data);
   if (json !== state.lastJson) {
     // A refresh must not dismiss an approver’s on-screen keyboard mid-entry.
@@ -653,7 +744,7 @@ async function poll() {
 function stampFor(l) {
   const p = l.payment;
   if (p && p.status === "CREATED") return { word: "Paid", note: p.provider === "fake" ? "simulated provider" : "Razorpay test" };
-  // The same line of the same file, paid (or being paid) by another run: this run never pays it.
+  // The same invoice, paid (or being paid) by another run: this run never pays it.
   const o = l.paid_in;
   if (o) return o.status === "CREATED" ? { word: "Paid", note: "in another run" }
     : { word: "Paying", note: "in another run" };
@@ -733,6 +824,27 @@ function comparisonHtml(pair) {
   </div>`;
 }
 
+/* What a person does about a line SettleBot stopped at. Nothing else on the page can move a "cannot verify" or a
+   "do not pay" line, so without this it was a dead end. A line goes in a file of its own to be checked again: running the
+   same file as a new run would post its other lines a second time. */
+function nextStep(l, running) {
+  if (running || !l.explanation) return "";
+  const again = `put this ${l.invoice_no || l.vendor_id ? "invoice" : "line"} in a new file on its own and run that`;
+  const missing = l.missing || [];
+  if (l.status === "HELD_FRAUD") {
+    return `Don’t pay this. Contact the vendor through a number or address you already have, never one from this invoice. If the new details turn out to be right, update your vendor records, then ${again}.`;
+  }
+  if (l.status === "HELD_DUPLICATE" && l.waiting === "decide") {
+    return `Compare it with line ${l.related_line}. Reject it if it is the same one again. Release it if it is separate${l.invoice_no ? ". A released invoice is posted to the books, but never paid here" : ", which posts it to the books"}.`;
+  }
+  if (l.status !== "CANNOT_VERIFY") return "";
+  if (missing.some((m) => /^(cost|time) limit reached/.test(m))) return `This line was not checked. Raise the limit in config.yaml, then ${again}.`;
+  if (l.explanation.startsWith("Not looked up")) return "The recorded responses can’t check this payee. A live run can.";
+  return l.invoice_no || l.vendor_id
+    ? `Settle the point above with the vendor, through a contact you already have. Correct the invoice or your vendor records, then ${again}. This run won’t pay it.`
+    : "Find out who was paid, from the receipt or whoever made the payment, and book it in your accounts yourself. This run won’t post it.";
+}
+
 function detailHtml(l, running) {
   const cites = (l.citations || []).map((c, i) => `
     <figure class="cite">
@@ -773,13 +885,14 @@ function detailHtml(l, running) {
         ${comparisonHtml(l.comparison)}
         <p class="why">${esc(l.explanation || "Not decided yet.")}</p>
         ${l.missing && l.missing.length ? `<h3>What’s missing</h3><ul class="missing">${l.missing.map((m) => `<li>${esc(m)}</li>`).join("")}</ul>` : ""}
+        ${nextStep(l, running) ? `<h3>What to do next</h3><p class="next">${esc(nextStep(l, running))}</p>` : ""}
         ${cites ? `<h3>Evidence</h3>${cites}` : ""}
       </div>
       <dl class="facts">${facts.map(([k, v]) => `<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join("")}</dl>
     </div>`;
 }
 
-/* An invoice another run paid or started paying: the same line of the same file, so the same receipt. The other run is
+/* An invoice another run paid or started paying, from the same file or another one. The other run is
    named only when this browser may open it (the server leaves run_id empty otherwise). */
 function paidInText(o) {
   const run = o.run_id ? `run “${o.label || o.run_id}”${o.created_at ? `, started ${fmtWhen(o.created_at)}` : ""}`
@@ -788,7 +901,7 @@ function paidInText(o) {
   const what = o.status === "CREATED"
     ? `Paid by ${run}, with ${by}: order ${o.provider_id || "pending"}, receipt ${o.receipt}.`
     : `Payment started by ${run}, with ${by}, and not confirmed yet (receipt ${o.receipt}). Resuming that run's payment finishes it, asking the provider first.`;
-  return `${what} The same file was run there, and each line of a file is paid at most once, so this run never pays it and asks no one to approve it.`;
+  return `${what} It is the same invoice (vendor and invoice number), and an invoice is paid at most once, so this run never pays it and asks no one to approve it.`;
 }
 
 const times = (n) => (n === 1 ? "once" : n === 2 ? "twice" : `${n} times`);
@@ -801,6 +914,21 @@ function readyToSettle(data) {
   return data.lines.filter((l) => l.waiting === "pay" || l.waiting === "post");
 }
 
+/* Something happened twice. Orders are counted at the provider after paying, so this catches a real double payment. */
+function problemHtml(data) {
+  const t = data.totals;
+  if (!t || data.worker.running) return "";
+  // Counting comes last in a payment run, so a crash can cut it off. "Pay approved invoices" does it too when shown.
+  const uncounted = !t.payments_not_counted ? "" : `<div class="worker"><p>${plural(t.payments_not_counted, "payment has", "payments have")} not been checked for a second order at the provider yet.</p>
+    ${readyToSettle(data).length || (data.recovery || {}).can_resume ? "" : `<button class="primary" data-act="settle">Check payments</button>`}</div>`;
+  if (!(t.posted_twice || t.paid_twice)) return uncounted;
+  const twice = data.lines.filter((l) => l.payment && l.payment.orders > 1);
+  const out = [];
+  if (twice.length) out.push(`The provider has more than one order for ${twice.map((l) => `line ${l.line} (${l.payment.orders} orders, receipt ${esc(l.payment.receipt)})`).join(", ")}. Check with the provider before anything else is paid.`);
+  if (t.posted_twice) out.push(`${plural(t.posted_twice, "line was", "lines were")} posted to the books twice.`);
+  return `<div class="worker is-crashed" role="alert"><p><b>Problem found.</b> ${out.join(" ")}</p></div>${uncounted}`;
+}
+
 /* After a crash: what the resumed worker had to redo. While it is still running, only say what it has redone so
    far; "nothing was cut off" can only be known once it has finished. */
 function recoveryText(m, t, running) {
@@ -810,8 +938,10 @@ function recoveryText(m, t, running) {
   if (redone) out += `${plural(redone, "step was", "steps were")} cut off and redone from saved state. `;
   else if (!running) out += "No step was cut off mid-way, so no step had to be redone. ";
   if (adopted) out += `${plural(adopted, "payment order", "payment orders")} placed just before a crash ${adopted === 1 ? "was" : "were"} found at the provider and adopted, not placed again. `;
-  if (t && !running) out += t.posted_twice || t.paid_twice ? `Problem: ${t.posted_twice} lines posted twice, ${t.paid_twice} paid twice.`
-    : "No duplicate postings or payments detected.";
+  // A problem has its own message (problemHtml), with or without a crash.
+  if (t && !running && !t.posted_twice && !t.paid_twice) {
+    out += t.payments_not_counted ? "No duplicate postings detected." : "No duplicate postings or payments detected.";
+  }
   return out;
 }
 
@@ -842,6 +972,10 @@ function workerHtml(data) {
   const failed = w.exit_code && w.exit_code !== 0 && !m.killed_last;
   if (w.running) {
     const doing = w.kind === "settle" ? "Settling approved items." : "Checking lines.";
+    // Started from a terminal, or by a console that was itself killed. This console can see it, but not stop it.
+    if (w.ours === false) {
+      return `<div class="worker is-running"><p><span class="pulse" aria-hidden="true"></span><b>${doing}</b> This worker was started outside this console, from a terminal or before the console restarted. No second one can start meanwhile. If a terminal is waiting for an answer, answer it there.</p></div>`;
+    }
     return `<div class="worker is-running"><p><span class="pulse" aria-hidden="true"></span><b>${doing}</b> ${m.kills ? recoveryText(m, t, true) : "Crash the worker to test recovery from the last saved step."}</p>
       <button class="danger" data-act="kill">Crash the worker</button></div>`;
   }
@@ -923,12 +1057,13 @@ function renderRun(data) {
     ${m.private ? `<p class="mode">Only this browser can open this run. It will be deleted at ${esc(new Date(m.deleted_after_ts * 1000).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" }))}.</p>` : ""}
     <section class="run-panel panel" aria-label="Run results">
     ${t ? tallyHtml(data) : ""}
-    ${workerHtml(data)}
+    ${problemHtml(data)}${workerHtml(data)}
     <div id="filtered" hidden><span id="filter-count"></span>
       <button type="button" class="link" data-outcome="">Show all lines</button>
     </div>
     <table class="ledger lines">
-      <caption class="small muted">Open a description to see the reason and its sources.${lines.some((l) => l.steps.some((s) => s.attempts > 1)) ? " An outlined check marks a step retried after the crash." : ""}</caption>
+      <caption class="small muted">Open a description to see the reason and its sources.${lines.some((l) => l.steps.some((s) => s.attempts > 1)) ? " An outlined check marks a step retried after the crash." : ""}
+        <button type="button" class="link" data-act="excel">Download all lines for Excel</button></caption>
       <thead><tr><th scope="col">Line</th><th scope="col" class="col-date">Date</th><th scope="col">Description</th>
         <th scope="col" class="num">Amount</th><th scope="col" class="col-steps">Checks</th><th scope="col">Verdict</th><th scope="col">Payee</th></tr></thead>
       <tbody>${lines.map((l) => {
@@ -1147,6 +1282,8 @@ main.addEventListener("click", async (e) => {
   }
   const ev = e.target.closest("button[data-evidence]");
   if (ev) { showEvidence(ev); return; }
+  const clear = e.target.closest("button[data-clear]");
+  if (clear) { clearHold(clear); return; }
   const btn = e.target.closest("button[data-act]");
   if (!btn || state.busy) return;
   const runId = state.runId;
@@ -1162,6 +1299,9 @@ main.addEventListener("click", async (e) => {
     } else if (btn.dataset.act === "settle") {
       await api(`/api/runs/${runId}/settle`, { method: "POST" });
       announce("Settling approved items.");
+    } else if (btn.dataset.act === "excel") {
+      await download(`/api/runs/${runId}/results.xlsx`, `settlebot-${runId}.xlsx`);
+      toast("Results saved as an Excel file.");
     } else if (btn.dataset.act === "decide") {
       const name = approverName();
       if (!name) return;

@@ -2,16 +2,22 @@
 from __future__ import annotations
 
 import re
+import unicodedata
 from typing import Any
 
 from .models import LineItem, sha256
 
 _SPACES = re.compile(r"\s+")
-_NON_WORD = re.compile(r"[^A-Z0-9&.\- ]")
 
 
 def clean(text: str) -> str:
     return _SPACES.sub(" ", text.upper()).strip()
+
+
+def _words_only(text: str) -> str:
+    """Letters and digits of any script, with their accents and vowel signs, and & . - as they are. The rest becomes
+    spaces. An accented letter is kept, not turned into the plain one: "SWÍGGY" is not Swiggy, and must not become it."""
+    return "".join(ch if ch.isalnum() or ch in "&.- " or unicodedata.category(ch).startswith("M") else " " for ch in text)
 
 
 def normalize_descriptor(desc: str, cfg: dict[str, Any]) -> dict[str, Any]:
@@ -27,7 +33,7 @@ def normalize_descriptor(desc: str, cfg: dict[str, Any]) -> dict[str, Any]:
             text = text[len(prefix):].strip()
             break
 
-    tokens = _NON_WORD.sub(" ", text).split()
+    tokens = _words_only(unicodedata.normalize("NFC", text)).split()
     city = None
     while len(tokens) > 1 and tokens[-1] in cities:
         city = tokens.pop()

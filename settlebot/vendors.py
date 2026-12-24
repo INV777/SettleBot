@@ -27,7 +27,7 @@ def load_vendor_master(cfg: dict[str, Any]) -> dict[str, dict[str, Any]]:
 
 
 def _acct(a: dict[str, Any] | None) -> tuple[str, str]:
-    a = a or {}
+    a = a if isinstance(a, dict) else {}
     return re.sub(r"\D", "", str(a.get("account_number", ""))), str(a.get("ifsc", "")).upper().strip()
 
 

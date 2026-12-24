@@ -65,7 +65,22 @@ def _dl_edit(a: str, b: str) -> tuple[int, str]:
 
 
 def compare_domains(known: str, candidate: str) -> str | None:
-    """Return why `candidate` imitates `known`, or None if it is the same or unrelated."""
+    """Return why `candidate` imitates `known`, or None if it is the same or unrelated. A subdomain in front doesn't hide
+    an imitation: mail.vrll0gistics.com is compared as vrll0gistics.com too. Only names of 5 letters or more are compared
+    that way, since shorter parts are mostly endings and server names (.ne.jp, .co.in, ap., ads.) that a short vendor
+    name would match by chance."""
+    why = _compare_domains(known, candidate)
+    known, labels = known.lower().strip().rstrip("."), candidate.lower().strip().rstrip(".").split(".")
+    if why or len(known.partition(".")[0]) < 5 or ".".join(labels).endswith("." + known):
+        return why
+    for i in range(max(1, len(labels) - 5), len(labels) - 1):
+        why = _compare_domains(known, ".".join(labels[i:])) if len(labels[i]) >= 5 else None
+        if why:
+            return why
+    return None
+
+
+def _compare_domains(known: str, candidate: str) -> str | None:
     known, candidate = known.lower().strip().rstrip("."), candidate.lower().strip().rstrip(".")
     if not known or not candidate or known == candidate or candidate.endswith("." + known):
         return None
@@ -82,6 +97,22 @@ def compare_domains(known: str, candidate: str) -> str | None:
         return kind or "one character different"
     if len(k_label) >= 5 and k_label in c_label and c_label != k_label:
         return f"the real name with extra words ('{c_label}')"
+    return None
+
+
+def imitated_word(brand: str, descriptor_words: str, passage: str) -> tuple[str, str] | None:
+    """A descriptor word that looks like the brand's first word and isn't it (SW1GGY for Swiggy), with that word; None when
+    there is none, or when the source itself uses the descriptor's spelling. A word cut short, as banks do (MICROSOF),
+    and a plural are not imitations."""
+    ours, theirs, said = canonical(descriptor_words).split(), canonical(brand).split(), set(canonical(passage).split())
+    if not theirs or theirs[0] in ours:
+        return None
+    b = theirs[0]
+    for w in ours:
+        if w in theirs or w in said or w.startswith(b) or b.startswith(w) or len(b) < 3:
+            continue
+        if skeleton(w) == skeleton(b) or (len(b) >= 5 and _dl_edit(w.lower(), b.lower())[0] == 1):
+            return w, b
     return None
 
 

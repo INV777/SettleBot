@@ -11,3 +11,4 @@ out/
 cost_ledger.jsonl
 .pytest_cache/
 console_data/
+*.db.*.lock

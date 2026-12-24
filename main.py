@@ -19,7 +19,7 @@ import sys
 from pathlib import Path
 
 from settlebot import approvals, billing, rechecks
-from settlebot.config import load_config, load_dotenv
+from settlebot.config import ConfigError, load_config, load_dotenv
 from settlebot.payments import PaymentError, build_provider, paid_in_another_run
 from settlebot.report import (
     build_report,
@@ -34,7 +34,9 @@ from settlebot.report import (
     write_report,
 )
 from settlebot.runner import RunError, Runner, settle_run
+from settlebot.spreadsheet import results_workbook
 from settlebot.store import Store
+from settlebot.worker_lock import RunBusy, hold_run
 
 
 def _common(p: argparse.ArgumentParser) -> None:
@@ -94,6 +96,7 @@ def main(argv: list[str] | None = None) -> int:
 
     rep = sub.add_parser("report", help="print the audit report for a run")
     rep.add_argument("--run-id", required=True)
+    rep.add_argument("--excel", metavar="FILE", help="also write the results to this .xlsx file")
     _common(rep)
 
     rc = sub.add_parser("recheck", help="re-check every vendor's status; hold the vendors that changed")
@@ -108,16 +111,36 @@ def main(argv: list[str] | None = None) -> int:
     _common(hl)
 
     args = ap.parse_args(argv)
+    if getattr(args, "approver", None) and not approvals.person(args.approver):
+        ap.error("--approver needs a name: it is recorded with the decision")
     load_dotenv()
-    if args.cmd == "console":
-        return _console(args)
-    cfg = load_config(args.config)
+    try:
+        if args.cmd == "console":
+            return _console(args)
+        cfg = load_config(args.config)
+    except ConfigError as e:
+        print(f"error: {e}", file=sys.stderr)
+        return 2
     store = Store(args.db)
     if args.cmd == "recheck":
         return _recheck(args, cfg, store)
     if args.cmd == "holds":
         return _holds(args, store)
+    if args.cmd != "run":
+        return _batch(args, cfg, store)
+    try:
+        lock = hold_run(args.db, args.run_id)  # until this process ends: one worker per run, even after a console crash
+    except RunBusy as e:
+        print(f"error: {e}", file=sys.stderr)
+        return 5
+    try:
+        return _batch(args, cfg, store)
+    finally:
+        lock.release()
 
+
+def _batch(args, cfg, store) -> int:
+    """The commands about one run: run, approve and report. Each ends by printing the run's report."""
     if args.cmd == "run":
         options = {"out_dir": args.out, "slow": args.slow, "no_llm": args.no_llm, "pace": args.pace}
         if args.fake and args.replay:
@@ -164,15 +187,19 @@ def main(argv: list[str] | None = None) -> int:
         def decided(p: dict) -> bool:
             """This approver has already answered this action. A second answer is never recorded (one row per approver),
             so such an action waits for another approver; settle_run's cards and the console skip it too."""
-            return any(h["approver"] == approver for h in p["have"])
+            return approvals.has_decided(p["have"], approver)
 
         if args.line is not None:
             match = [p for p in pending if p["item"]["line_no"] == args.line and (not args.action or p["action"] == args.action)]
             if not match:
                 item = next((it for it in store.items(args.run_id) if it["line_no"] == args.line), None)
                 other = paid_in_another_run(store, args.run_id, item["item_key"]) if item else None
-                why = (f": run {other['run_id']} {'paid' if other['status'] == 'CREATED' else 'started paying'} it (the "
-                       "same line of the same file), and it is never paid again" if other else "")
+                why = ""
+                if other and item:
+                    same = ("the same line of the same file" if other["item_key"] == item["item_key"]
+                            else "the same invoice, in another file")
+                    why = (f": run {other['run_id']} {'paid' if other['status'] == 'CREATED' else 'started paying'} it "
+                           f"({same}), and it is never paid again")
                 print(f"nothing pending for line {args.line}{why}", file=sys.stderr)
                 return 4
             if not (args.yes or args.no):
@@ -213,6 +240,18 @@ def main(argv: list[str] | None = None) -> int:
     print_report(report, line_outcomes(store, cfg, args.run_id, store.items(args.run_id)))
     print_unit_economics(report["unit_economics"])
     print(f"report: {path}")
+    if getattr(args, "excel", None):
+        items = store.items(args.run_id)
+        recorded = billing.recorded_data(store, args.run_id)
+        facts = [("Run ID", args.run_id), ("Data used", "Recorded responses or test fixtures, not a live check"
+                                           if recorded else "Live sources")]
+        book = results_workbook(report, line_outcomes(store, cfg, args.run_id, items), items, facts)
+        try:
+            Path(args.excel).write_bytes(book)
+        except OSError as e:
+            print(f"error: can't write {args.excel}: {e.strerror}. If it is open in Excel, close it first.", file=sys.stderr)
+            return 2
+        print(f"excel: {args.excel}")
     print(f"charges: {charges}")
     return 0
 

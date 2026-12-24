@@ -199,6 +199,79 @@ def test_a_started_payment_is_looked_up_by_the_receipt_it_was_started_with(env):
     assert row["status"] == "CREATED" and row["receipt"] == receipt_for(cfg, key) and orders(provider) == 1  # ty: ignore[not-subscriptable]
 
 
+def _orders_seen(store):
+    return [r["orders"] for r in store.q("SELECT orders FROM order_checks")]
+
+
+def _razorpay_like(provider):
+    """Takes a second order with the same receipt, as Razorpay does. The fake provider's own table refuses one."""
+    provider.conn.execute("DROP TABLE orders")
+    provider.conn.execute("CREATE TABLE orders (id TEXT, receipt TEXT, amount INTEGER, notes TEXT, created_at TEXT)")
+
+
+def test_a_second_order_at_the_provider_is_reported(env, capsys):
+    cfg, store, runner, provider, key = env
+    approvals.record(store, "p1", key, "PAY", "asha", True)
+    _razorpay_like(provider)
+    settle_run(runner, provider)
+    assert orders(provider) == 1 and _orders_seen(store) == [1]
+    # The provider's list was behind: it now shows an earlier order that a restarted payment didn't find.
+    provider.create(receipt_for(cfg, key), 4800000, {})
+    settle_run(runner, provider)
+    report = build_report(store, "p1")
+    assert report["lines"][0]["payment"]["orders"] == 2
+    print_report(report, line_outcomes(store, cfg, "p1", store.items("p1")))
+    assert "[PROBLEM: 2 orders at the provider for this one payment]" in capsys.readouterr().out
+    # Once seen, a second order is never forgotten because a later answer is shorter.
+    provider.conn.execute("DELETE FROM orders WHERE rowid = 2")
+    settle_run(runner, provider)
+    assert _orders_seen(store) == [2]
+
+
+def test_a_count_made_long_after_paying_is_final(env):
+    cfg, store, runner, provider, key = env
+    approvals.record(store, "p1", key, "PAY", "asha", True)
+    settle_run(runner, provider)
+    store.conn.execute("UPDATE payments SET updated_at='2026-01-01T00:00:00Z'")
+    for _ in range(2):
+        settle_run(runner, provider)
+    assert _count(store, "SELECT COUNT(*) AS n FROM ledger WHERE op='count_orders'") == 1
+
+
+@pytest.mark.parametrize("answer", [payments.PaymentError("HTTP 500"), TypeError("'NoneType' is not iterable"), 0])
+def test_a_count_that_gives_no_answer_never_undoes_the_payment_and_is_made_again(env, monkeypatch, capsys, answer):
+    cfg, store, runner, provider, key = env
+    approvals.record(store, "p1", key, "PAY", "asha", True)
+
+    def no_answer(receipt):
+        if isinstance(answer, Exception):
+            raise answer
+        return answer                      # the provider's list doesn't show the new order yet
+
+    with monkeypatch.context() as m:
+        m.setattr(provider, "order_count", no_answer)
+        assert settle_run(runner, provider)["paid"] == 1
+    report = build_report(store, "p1")
+    assert report["lines"][0]["payment"]["orders"] is None and _orders_seen(store) == []
+    print_report(report, line_outcomes(store, cfg, "p1", store.items("p1")))
+    assert "[not checked for a second order yet]" in capsys.readouterr().out
+    assert settle_run(runner, provider)["paid"] == 1       # the next payment run counts it, and pays nothing more
+    assert _orders_seen(store) == [1] and orders(provider) == 1
+
+
+def test_razorpay_orders_are_counted_by_exact_receipt(monkeypatch):
+    monkeypatch.setenv("RAZORPAY_KEY_ID", "rzp_test_x")
+    monkeypatch.setenv("RAZORPAY_KEY_SECRET", "not-a-real-secret")
+    rp, asked = payments.RazorpayOrders({}), []
+
+    def answer(method, path, **kw):
+        asked.append((method, path, kw["params"]["receipt"]))
+        return {"items": [{"receipt": "sb_1"}, {"receipt": "sb_12"}, {"receipt": "sb_1"}]}
+
+    monkeypatch.setattr(rp, "_req", answer)
+    assert rp.order_count("sb_1") == 2 and asked == [("GET", "/orders", "sb_1")]
+
+
 def test_two_approvers_above_threshold(env):
     cfg, store, runner, provider, key = env
     cfg["approvals"]["rules"].append({"action": "PAY", "min_amount_inr": 40000, "approvers": 2})
@@ -207,6 +280,63 @@ def test_two_approvers_above_threshold(env):
     approvals.record(store, "p1", key, "PAY", "asha", True)  # same person twice doesn't count
     assert settle_run(runner, provider)["paid"] == 0
     approvals.record(store, "p1", key, "PAY", "ravi", True)
+    assert settle_run(runner, provider)["paid"] == 1 and orders(provider) == 1
+
+
+def test_one_person_is_not_two_approvers(env):
+    """Names were compared letter for letter, so Asha approving again as "asha" made up the two approvers a large
+    payment needs."""
+    cfg, store, runner, provider, key = env
+    cfg["approvals"] = {"rules": [{"action": "PAY", "min_amount_inr": 0, "approvers": 2}]}
+    for name in ("Asha Rao", "asha rao", " Asha  RAO ", "Asha\u200b Rao"):
+        approvals.record(store, "p1", key, "PAY", name, True)
+    assert approvals.state(store, cfg, "p1", key, "PAY", 48000)[0] == "PENDING"
+    settle_run(runner, provider)
+    assert orders(provider) == 0
+    # Nor are they asked again: the card waits for somebody else.
+    asked = []
+    settle_run(runner, provider, ask=lambda card: asked.append(card), approver="ASHA RAO")
+    assert not any(card.startswith("=" * 72 + "\nPAY") for card in asked)
+    approvals.record(store, "p1", key, "PAY", "Ravi", True)
+    assert settle_run(runner, provider)["paid"] == 1 and orders(provider) == 1
+
+
+def test_a_blank_name_is_nobody(env):
+    cfg, store, runner, provider, key = env
+    for name in ("", "  ", "\u200b"):
+        with pytest.raises(ValueError, match="name of the person"):
+            approvals.record(store, "p1", key, "PAY", name, True)
+    with pytest.raises(SystemExit):
+        cli.main(["approve", "--run-id", "p1", "--approver", " "])
+    assert approvals.approved_by([{"approver": " ", "decision": "APPROVE"}]) == set()     # one stored before this check
+
+
+def _paid_on_two_spellings(env, crashed):
+    """A payment from before names were compared as people: Asha and asha were enough for it."""
+    cfg, store, runner, provider, key = env
+    cfg["approvals"] = {"rules": [{"action": "PAY", "min_amount_inr": 0, "approvers": 2}]}
+    for name in ("Asha", "asha"):
+        approvals.record(store, "p1", key, "PAY", name, True)
+    provider.create(receipt_for(cfg, key), 4800000, {})
+    _started(store, cfg, "p1", key)
+    if not crashed:
+        store.conn.execute("UPDATE payments SET status='CREATED'")
+    return cfg, store, runner, provider, key
+
+
+def test_a_payment_made_on_one_persons_two_spellings_is_not_asked_about_again(env):
+    cfg, store, runner, provider, key = _paid_on_two_spellings(env, crashed=False)
+    assert not any(p["action"] == "PAY" for p in approvals.pending_actions(store, cfg, "p1"))
+    assert settle_run(runner, provider)["paid"] == 1 and orders(provider) == 1
+
+
+def test_a_payment_a_crash_cut_off_is_still_recorded_but_never_sent_anew(env):
+    cfg, store, runner, provider, key = _paid_on_two_spellings(env, crashed=True)
+    assert settle_run(runner, provider)["paid"] == 1 and orders(provider) == 1          # found there and adopted
+    store.conn.execute("UPDATE payments SET status='IN_FLIGHT'")
+    provider.conn.execute("DELETE FROM orders")
+    assert settle_run(runner, provider)["paid"] == 0 and orders(provider) == 0          # not there: a second person decides
+    approvals.record(store, "p1", key, "PAY", "Ravi", True)
     assert settle_run(runner, provider)["paid"] == 1 and orders(provider) == 1
 
 
@@ -377,6 +507,7 @@ def test_the_terminal_report_says_what_happened_to_each_line_since_checking(tmp_
     provider = FakeProvider(tmp_path / "remote.db")
     for n, paise in ((1, 4800000), (5, 1850000)):
         settle(store, runner.ledger, provider, cfg, "t1", keys[n], paise, {})
+    payments.count_orders(store, runner.ledger, provider, "t1")   # as settle_run does after paying
     order = {r["item_key"]: r["provider_id"] for r in store.q("SELECT * FROM payments WHERE status='CREATED'")}
 
     capsys.readouterr()
@@ -475,7 +606,7 @@ def test_paying_the_same_file_again_in_a_new_run_at_the_terminal(tmp_path, capsy
                                f"({order}); never paid again]")
     assert "w1" not in printed[1]   # the run is named in report.json only (a demo worker's log may be shown)
     assert _header(out)[1].startswith("1 paid in another run, 4 held, 1 cannot verify; 1 posted to the books")
-    assert ("Not charged: 5 needed a person, never charged; 1 paid or being paid by another run of the same file, "
+    assert ("Not charged: 5 needed a person, never charged; 1 paid or being paid by another run, "
             "not charged here") in out
     report = json.loads((tmp_path / "o" / "w2" / "report.json").read_text(encoding="utf-8"))
     assert report["lines"][0]["status"] == "VERIFIED" and report["lines"][0]["paid_in"]["run_id"] == "w1"

@@ -245,11 +245,20 @@ def holds_for_item(store: Store, item: Any) -> list[dict[str, Any]]:
     return open_holds(store, vid) if vid else []
 
 
-def clear_holds(store: Store, vendor_id: str, cleared_by: str, reason: str) -> int:
-    """A person clears every open hold on a vendor, after checking with the vendor. Returns how many."""
+def clear_holds(store: Store, vendor_id: str, cleared_by: str, reason: str, seen: set[int] | None = None) -> int:
+    """A person clears every open hold on a vendor, after checking with the vendor. Returns how many.
+
+    `seen` is the holds the person was shown, when they were shown some (the console). If a re-check has raised or
+    someone has cleared one since, nothing is cleared: nobody clears a hold they haven't read."""
     if not (reason or "").strip():
         raise RecheckError("Say why the hold can be cleared (--reason), for the audit trail.")
     with store.tx() as c:
+        if seen is not None:
+            now = {r["hold_id"] for r in c.execute("SELECT hold_id FROM vendor_holds WHERE vendor_id=? AND cleared_at "
+                                                   "IS NULL", (str(vendor_id),))}
+            if now != seen:
+                raise RecheckError("The holds on this vendor have changed since you opened this page. Read them again "
+                                   "before you clear them.")
         cur = c.execute("UPDATE vendor_holds SET cleared_by=?, cleared_reason=?, cleared_at=? WHERE vendor_id=? "
                         "AND cleared_at IS NULL", (cleared_by, reason.strip(), now_iso(), str(vendor_id)))
         return cur.rowcount
@@ -270,6 +279,7 @@ def hold_invoice(decision: Decision, holds: list[dict[str, Any]]) -> Decision:
     else:
         decision.status = Status.CANNOT_VERIFY
         decision.missing = [f"{reasons} A person checks with the vendor through a contact on file, then clears "
-                            f"the hold (python main.py holds --clear {vid} --reason \"...\")."]
+                            f"the hold (on the console's first page, or python main.py holds --clear {vid} --reason "
+                            "\"...\")."]
         decision.explanation = "The vendor's status changed at its last re-check. Held for a person."
     return decision
