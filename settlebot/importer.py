@@ -20,12 +20,13 @@ from html.parser import HTMLParser
 from typing import Any
 
 MAX_ROWS = 20_000
+BILL_SIDES = {"bills_cr": "D", "bills_dr": "C"}   # a person's answer, and the marker of the rows it leaves out
 
 # ---- the fields SettleBot needs, and what files tend to call them -------------------------------
 FIELDS: dict[str, list[str]] = {
     "bank_line": ["date", "description", "debit", "credit", "amount", "drcr", "balance", "reference"],
     "invoice": ["invoice_no", "vendor_id", "vendor_name", "gstin", "date", "amount", "sender_email",
-                "account_number", "ifsc", "account_name"],
+                "account_number", "ifsc", "account_name", "drcr"],
 }
 LABELS = {
     "date": "Date", "description": "Description", "debit": "Money out (withdrawals)",
@@ -65,8 +66,38 @@ SYNONYMS: dict[str, list[str]] = {
     "ifsc": ["ifsc", "ifsc code", "ifsc no"],
     "account_name": ["account name", "beneficiary name", "account holder", "name on account", "account holder name"],
 }
+# Headings of a bill list that hold money a person might mean by "the amount to pay", and those that hold part of a bill
+# (its tax, what was paid already) or no money at all.
+_BILL_MONEY = re.compile(r"\b(amount|total|value|payable|due|outstanding|pending|balance|net|gross)\b")
+_TAX = re.compile(r"\b([csi]gst|utgst|gst|vat|cess|tax(able)?|round(ing)?( off)?)\b")
+_WITH_TAX = re.compile(r"\b(incl\w*|with|after|post)\b")
+_NOT_MONEY = re.compile(r"\b(items?|units?|pcs|pieces|nos?|numbers?|qty|quantity|days?|date|words|rate|percent|po|status|"
+                        r"currency|discount|weight|kgs?|tds|tcs)\b")
+_LESS_TDS = re.compile(r"\b(after|less|net of)( all)? (tds|tcs|discount)\b")
 SUMMARY_ROW = re.compile(r"^\s*(opening|closing)\s+balance|^\s*(grand\s+)?total\b|^\s*balance\s+(b/?f|c/?f|brought|carried)"
                          r"|^\s*(b/?f|c/?f)\b|^\s*statement\s+summary|^\s*\**\s*end\s+of\s+statement", re.I)
+
+
+_TOTAL = re.compile(r"^\s*(grand\s+)?total\b|^\s*(b/?f|c/?f)\b", re.I)
+_TOTAL_WORDS = {
+    "balance", "amount", "debit", "debits", "credit", "credits", "withdrawal", "withdrawals", "deposit",
+    "deposits", "transaction", "transactions", "for", "of", "the", "page", "month", "period", "statement", "and",
+    "count", "rs", "inr", "dr", "cr", "no", "brought", "carried", "forward", "payments", "receipts",
+    "from", "to", "in", "this", "previous", "next", "last", "as", "on", "upi", "neft", "imps", "rtgs", "cheque", "cash",
+    "jan", "january", "feb", "february", "mar", "march", "apr", "april", "may", "jun", "june", "jul", "july", "aug",
+    "august", "sep", "sept", "september", "oct", "october", "nov", "november", "dec", "december",
+}
+
+
+def _is_summary(text: str, dated: bool) -> bool:
+    """An opening, closing or total row. A dated row that starts with "Total" or "BF" and goes on to a name, such as
+    TOTAL ENERGIES or BF UTILITIES, is a payment."""
+    if not SUMMARY_ROW.search(text):
+        return False
+    total = _TOTAL.search(text)
+    if not (dated and total):
+        return True
+    return all(w in _TOTAL_WORDS for w in re.findall(r"[a-z]+", text[total.end():].lower()))
 
 
 def norm_header(h: Any) -> str:
@@ -80,6 +111,7 @@ def norm_header(h: Any) -> str:
 class Sheet:
     name: str
     rows: list[list[Any]]
+    cut: bool = False   # the file has more rows than MAX_ROWS
 
 
 class _TableParser(HTMLParser):
@@ -157,12 +189,15 @@ def read_tables(data: bytes, filename: str = "") -> list[Sheet]:
         import openpyxl
         wb = openpyxl.load_workbook(io.BytesIO(data), read_only=True, data_only=True)
         for ws in wb.worksheets:
-            rows = []
+            rows, cut = [], False
             for r in ws.iter_rows(values_only=True):
-                rows.append(_trim(list(r)))
-                if len(rows) >= MAX_ROWS:
+                row = _trim(list(r))
+                if len(rows) < MAX_ROWS:
+                    rows.append(row)
+                elif row:          # formatted but empty rows below the table don't count
+                    cut = True
                     break
-            sheets.append(Sheet(ws.title, rows))
+            sheets.append(Sheet(ws.title, rows, cut))
         wb.close()
     elif data[:8] == b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1":  # legacy .xls
         import xlrd
@@ -179,17 +214,18 @@ def read_tables(data: bytes, filename: str = "") -> list[Sheet]:
                     else:
                         out.append(c.value)
                 rows.append(_trim(out))
-            sheets.append(Sheet(sh.name, rows))
+            sheets.append(Sheet(sh.name, rows, any(sh.row_values(i)[c] not in ("", None) for i in range(MAX_ROWS, sh.nrows)
+                                                   for c in range(sh.row_len(i)))))
     else:
         text = decode_text(data)
         if re.search(r"<table", text[:50_000], re.I):
             p = _TableParser()
             p.feed(text)
-            sheets = [Sheet(f"Table {i + 1}", [_trim(r) for r in t[:MAX_ROWS]]) for i, t in enumerate(p.tables)]
+            sheets = [Sheet(f"Table {i + 1}", [_trim(r) for r in t[:MAX_ROWS]], any(map(_trim, t[MAX_ROWS:]))) for i, t in enumerate(p.tables)]
         else:
             delim = _sniff_delimiter(text)
             rows = [_trim(r) for r in csv.reader(io.StringIO(text), delimiter=delim)]
-            sheets = [Sheet(filename or "File", rows[:MAX_ROWS])]
+            sheets = [Sheet(filename or "File", rows[:MAX_ROWS], any(rows[MAX_ROWS:]))]
     return [s for s in sheets if any(any(str(v).strip() for v in r) for r in s.rows)]
 
 
@@ -266,7 +302,7 @@ def parse_amount(v: Any) -> tuple[float | None, str | None]:
     if not s or s in {"-", "--", "—", "NA", "N/A", "NIL"}:
         return None, None
     marker = None
-    if m := re.search(r"\s*\b(DR|CR)\.?$", s):
+    if m := re.search(r"(?<=[\d.)\s])\s*\(?(DR|CR)\.?\)?$", s):  # 500.00 Dr, 500.00Dr or 500.00(Dr)
         marker, s = m[1], s[:m.start()].strip()
     neg = False
     if s.startswith("(") and s.endswith(")"):
@@ -429,13 +465,14 @@ class ImportResult:
     header_row: int | None              # 1-based row number of the header, as a spreadsheet shows it
     columns: list[dict[str, Any]]       # [{index, letter, header, sample}]
     mapping: dict[str, int | None]
-    amount_mode: str | None             # bank lines: debit_column | drcr | signed | unsigned
+    amount_mode: str | None             # bank lines: debit_column | drcr | signed | signed_card | unsigned | ask_out
     day_first: bool
     day_first_certain: bool
     lines: list[dict[str, Any]] = field(default_factory=list)
     skipped: list[dict[str, Any]] = field(default_factory=list)
     money_in: int = 0
     notes: list[str] = field(default_factory=list)
+    unmarked_out: bool = False                      # drcr: only money in is marked, so a row with no marker is money out
     problems: list[str] = field(default_factory=list)  # a run cannot start until these are fixed
 
     def to_dict(self, preview: int = 12) -> dict[str, Any]:
@@ -532,34 +569,230 @@ def analyse(sheets: list[Sheet], filename: str, choices: dict[str, Any] | None =
 
     # how money out is shown (bank lines)
     amount_mode = None
-    if kind == "bank_line":
-        if mapping.get("debit") is not None:
-            amount_mode = "debit_column"
-        elif mapping.get("amount") is not None and mapping.get("drcr") is not None:
-            amount_mode = "drcr"
-        elif mapping.get("amount") is not None:
-            vals = [parse_amount(v) for v in col(mapping["amount"])]
-            if any(m for _, m in vals):
-                amount_mode = "drcr"
-            elif any(v is not None and v < 0 for v, _ in vals):
-                amount_mode = "signed"
-            else:
-                amount_mode = "unsigned"
-        if choices.get("amount_mode") in ("debit_column", "drcr", "signed", "unsigned"):
-            amount_mode = choices["amount_mode"]
-
     # date order
     if choices.get("day_first") is not None:
         day_first, certain = bool(choices["day_first"]), True
     else:
         day_first, certain = date_order(col(mapping["date"])) if mapping.get("date") is not None else (True, True)
 
+    question, unmarked_out = None, False
+    if kind == "bank_line":
+        amount_mode, question, unmarked_out = _money_mode(mapping, headers, body, notes,
+                                                           isinstance(choices.get("mapping"), dict), day_first)
+        if choices.get("amount_mode") in ("debit_column", "drcr", "signed", "signed_card", "unsigned"):
+            amount_mode, question = choices["amount_mode"], None
+            if amount_mode != "drcr":
+                notes[:] = [n for n in notes if n not in (_ONLY_CR_MARKED, _MINUS_IS_OUT)]
+
     res = ImportResult(filename=filename, sheets=[{"name": s.name, "rows": len(s.rows)} for s in sheets],
                        sheet=sheet.name, kind=kind, header_row=(h + 1) if h is not None else None, columns=columns,
                        mapping=mapping, amount_mode=amount_mode, day_first=day_first, day_first_certain=certain,  # ty: ignore[invalid-argument-type]
-                       notes=notes)
+                       notes=notes, unmarked_out=unmarked_out)
+    if question:
+        res.problems.append(question)
+    if kind == "invoice":
+        chosen = isinstance(choices.get("mapping"), dict)
+        if not chosen and mapping["drcr"] is not None and _share(col(mapping["drcr"]), _side) < 0.6:
+            res.mapping["drcr"] = None  # a "Type" column that says something else
+        bills = _bill_rows(res, body)
+        _check_bill_amount(res, headers, bills, chosen)
+        _check_bill_side(res, bills, choices.get("amount_mode"))
     _convert(res, body, body_start, known_vendors or {})
+    if sheet.cut:
+        res.problems.append(f"This sheet has more than {MAX_ROWS:,} rows. SettleBot would leave the rest out, so split the "
+                            "file and check each part.")
     return res
+
+
+_OUT_WORDS = re.compile(r"(?<![a-z])(dr|drw|db|deb|debits?|debited|wdl?|withdraw|withdrawn|withdrawals?)(?![a-z])", re.I)
+_IN_WORDS = re.compile(r"(?<![a-z])(cr|cred|credits?|credited|dep|deposits?|deposited)(?![a-z])", re.I)
+_CARD_CREDIT = re.compile(r"\bpayment\b|thank\s*you|auto\s*pay|\brefund|\breversal|cash\s*back", re.I)
+_ONLY_CR_MARKED = "Only money coming in is marked (Cr) in this file, so every other amount is read as money going out."
+_MINUS_IS_OUT = ("Amounts with a minus are read as money going out, as on a bank statement. If this is a credit card statement, "
+                 "change how money going out is shown.")
+
+
+def _flag(v: Any) -> str:
+    """'D' when a cell of a bank statement says money out, 'C' for money in, else '' (UPI, CARD, CHEQUE)."""
+    s = _text(v)
+    if s.strip(" .()").upper() in ("D", "W", "C"):
+        return "C" if s.strip(" .()").upper() == "C" else "D"
+    out, inn = bool(_OUT_WORDS.search(s)), bool(_IN_WORDS.search(s))
+    return "" if out == inn else "D" if out else "C"
+
+
+def _money_mode(mapping: dict[str, Any], headers: list[Any], body: list[list[Any]], notes: list[str],
+                chosen: bool, day_first: bool) -> tuple[str | None, str | None, bool]:
+    """How a bank file shows money going out: (mode, a question for the person or None, whether unmarked rows are out).
+
+    A wrong guess leaves payments out, or checks a deposit as one. So a mode is taken only when every dated row agrees
+    with it, and anything else is asked. Also moves two columns their headings misplace, unless a person placed them
+    (`chosen`): one column for both sides ("Withdrawal/Deposit"), and a "Type" column when another holds the Dr/Cr."""
+    days = mapping.get("date")
+    rows = [r for r in body if days is None or (days < len(r) and parse_date(r[days], day_first))] or body
+    cells = lambda i: [r[i] if i is not None and i < len(r) else "" for r in rows]  # noqa: E731
+    both_sides = False
+    debit = mapping.get("debit")
+    if debit is not None and mapping.get("credit") is None:
+        head = re.sub(r"[^a-z]+", " ", _text(headers[debit]).lower())
+        both_sides = bool(_OUT_WORDS.search(head) and _IN_WORDS.search(head))
+        if both_sides or any(parse_amount(v)[1] == "CR" for v in cells(debit)) or (
+                mapping.get("drcr") is not None and not chosen):
+            mapping["amount"], mapping["debit"] = debit, None
+    if not chosen and mapping.get("debit") is None and mapping.get("amount") is not None:
+        named = [i for i, h in enumerate(headers) if re.search(r"\b(dr|cr|debit|credit|indicator|type|flag)\b", norm_header(h))
+                 and i not in (mapping["amount"], mapping.get("date"), mapping.get("description"), mapping.get("balance"))]
+        sure = [i for i in named if (texts := [t for v in cells(i) if (t := _text(v))]) and all(map(_flag, texts))
+                and not all("card" in t.lower() for t in texts)]
+        if sure and mapping.get("drcr") not in sure:
+            mapping["drcr"] = sure[0]
+    if mapping.get("debit") is not None:
+        return "debit_column", None, False
+    if mapping.get("amount") is None:
+        return None, None, False
+
+    parsed = [parse_amount(v) for v in cells(mapping["amount"])]
+    kinds = cells(mapping.get("drcr"))
+    data = [(v, m, _text(k)) for (v, m), k in zip(parsed, kinds) if v]
+    signs = {v > 0 for v, _, _ in data}
+    ask = ("Choose how money going out is shown. {} If you are not sure, check two or three rows against the bank's own "
+           "statement.")
+    unhelpful = False
+    if mapping.get("drcr") is not None:
+        # "Credit Card" alone is a way to pay, not money coming in.
+        flags = [_flag(k) if k.strip().lower() != "credit card" else "" for _, _, k in data]
+        if all(flags):
+            return "drcr", None, False
+        if any(f and "card" not in k.lower() for f, (_, _, k) in zip(flags, data)):
+            return "ask_out", ask.format("Only some rows say debit or credit."), False
+        mapping["drcr"], unhelpful = mapping["drcr"] if chosen else None, True       # payment methods, such as UPI, CARD or DEBIT CARD
+    markers = [m for _, m, _ in data]
+    if any(markers):
+        if all(markers):
+            return "drcr", None, False
+        if "DR" in markers:
+            return "ask_out", ask.format("Some amounts are marked Dr or Cr and some are not."), False
+        notes.append(_ONLY_CR_MARKED)
+        return "drcr", None, True
+    if signs == {True, False}:
+        texts = cells(mapping.get("description"))
+        outstanding = mapping.get("balance") is not None and "outstanding" in norm_header(headers[mapping["balance"]])
+        card = outstanding or any(v is not None and v < 0 and _CARD_CREDIT.search(_text(t)) for (v, _), t in zip(parsed, texts))
+        if mapping.get("balance") is None or card:
+            return "ask_out", ask.format("Some amounts have a minus: that is money out on a bank statement, and money in (a bill "
+                                         "payment or refund) on a credit card statement."), False
+        notes.append(_MINUS_IS_OUT)
+        return "signed", None, False
+    if signs == {False}:
+        return "signed", None, False
+    balance = [parse_amount(v)[0] for v in cells(mapping.get("balance"))]
+    values = [v for v, _ in parsed]
+    if unhelpful or both_sides or (_balance_moves_by(balance, values) and not _balance_fits(balance, values, [None] * len(values))):
+        return "ask_out", ask.format("Nothing in this file marks which amounts came in."), False
+    return "unsigned", None, False
+
+
+def _balance_moves_by(balance: list[float | None], values: list[float | None]) -> bool:
+    """Whether each step of the balance is the size of a row's amount, whichever way it went."""
+    steps = [(abs(abs(b - a) - abs(v or 0)) < 0.011, abs(abs(b - a) - abs(u or 0)) < 0.011)
+             for a, b, u, v in zip(balance, balance[1:], values, values[1:]) if a is not None and b is not None]
+    return bool(steps) and (all(x for x, _ in steps) or all(y for _, y in steps))
+
+
+def _side(v: Any) -> str:
+    """'D' or 'C' for a debit or credit marker, else ''."""
+    s = _text(v).upper().strip(" .")
+    return s[0] if s in {"D", "C", "DR", "CR", "DEBIT", "CREDIT"} else ""
+
+
+def _is_total_of_bills(r: list[Any], get, dated: bool, vendors: list[list[str]]) -> bool | str:
+    """A total row in a list of bills: True, or the name when it could also be a vendor's. A dated, numbered bill from a
+    vendor called Total Environment is not one, unless the rest of its name is another vendor's (Total Sharma)."""
+    number, name = _text(get(r, "invoice_no")), _text(get(r, "vendor_name")) or _text(get(r, "vendor_id"))
+    if not (SUMMARY_ROW.search(" ".join(_text(c) for c in r if _text(c))) or SUMMARY_ROW.search(name)):
+        return False
+    start = _TOTAL.search(name)
+    if not dated or not number or SUMMARY_ROW.search(number) or not name or (SUMMARY_ROW.search(name) and not start):
+        return True
+    rest = re.findall(r"[a-z]+", name[start.end():].lower()) if start else ["-"]
+    if all(w in _TOTAL_WORDS | _BILL_TOTAL_WORDS for w in rest):
+        return True
+    while rest[0] in ("for", "of", "from", "to"):
+        rest = rest[1:]
+    return name if any(rest[:len(v)] == v or v[:len(rest)] == rest for v in vendors) else False
+
+
+_BILL_TOTAL_WORDS = {"payable", "outstanding", "due", "dues", "invoice", "invoices", "bill", "bills", "vendor", "vendors",
+                     "supplier", "suppliers", "party", "all", "net", "gross"}
+
+
+def _vendor_words(names: list[str]) -> list[list[str]]:
+    """Each vendor's name as words, leaving out names that start like a total."""
+    return [w for n in dict.fromkeys(names) if not SUMMARY_ROW.search(n) and (w := re.findall(r"[a-z]+", n.lower()))]
+
+
+def _bill_rows(res: ImportResult, body: list[list[Any]]) -> list[list[Any]]:
+    """The rows that will be read as bills: dated, numbered and not a total."""
+    m = res.mapping
+    cell = lambda r, f: r[m[f]] if m.get(f) is not None and m[f] < len(r) else ""  # noqa: E731  # ty: ignore[unsupported-operator]
+    vendors = _vendor_words([_text(cell(r, "vendor_name")) or _text(cell(r, "vendor_id")) for r in body])
+    return [r for r in body if parse_date(cell(r, "date"), res.day_first) and _text(cell(r, "invoice_no"))
+            and not _is_total_of_bills(r, cell, True, vendors)]
+
+
+def _check_bill_amount(res: ImportResult, headers: list[Any], rows: list[list[Any]], chosen: bool) -> None:
+    """Which amount to pay, when a list of bills has several that differ ("Amount", CGST, SGST and "Total").
+
+    One is taken only when the arithmetic proves it is the whole bill: on every row it equals another amount plus the
+    tax columns. Any other difference (TDS, part payments, two currencies) is for a person to settle, because a wrong
+    guess pays the wrong amount. A person's own choice (`chosen`) stands, with a note."""
+    m = res.mapping
+    own = m.get("amount")
+    if own is None or not rows:
+        return
+    names = [norm_header(h).replace("amt", "amount") for h in headers]
+    nums = {i: [parse_amount(r[i])[0] if i < len(r) else None for r in rows] for i in range(len(headers))}
+    is_tax = lambda i: bool(_TAX.search(names[i])) and not _WITH_TAX.search(names[i])  # noqa: E731
+    if not chosen and is_tax(own):
+        m["amount"] = None
+        res.problems.append(f"The only amount in this file, '{_text(headers[own])}', is before tax or is the tax. Choose the "
+                            "amount column if that is what to pay.")
+        return
+    others = []
+    for i, name in enumerate(names):
+        if i == own or i in m.values() or is_tax(i) or _NOT_MONEY.search(_LESS_TDS.sub("", name)):
+            continue
+        paid = "paid" in name.split()
+        if not (paid or _BILL_MONEY.search(name)):
+            continue
+        # A paid amount matters only when something was paid. Any other amount matters when it differs, or is missing.
+        differs = [bool(b) if paid else b is not None and a != b and abs((a or 0) - b) >= 0.005
+                   for a, b in zip(nums[own], nums[i])]
+        if any(differs):
+            others.append((i, sum(differs)))
+    if not others:
+        return
+    if chosen:
+        for i, n in others:
+            res.notes.append(f"The amount to pay is read from '{_text(headers[own])}'. '{_text(headers[i])}' is different on "
+                             f"{_n(n, 'row', 'rows')}.")
+        return
+    taxes = [i for i in range(len(headers)) if is_tax(i) and "taxable" not in names[i] and "total" not in names[i]
+             and any(nums[i])]
+    group = [own, *(i for i, _ in others)]
+    for whole in group:
+        rest = [i for i in group if i != whole]
+        if len(rest) == 1 and taxes and all(
+                nums[whole][k] is not None and nums[rest[0]][k] is not None
+                and abs(nums[rest[0]][k] + sum(nums[t][k] or 0 for t in taxes) - nums[whole][k]) < 0.011  # ty: ignore[unsupported-operator]
+                for k in range(len(rows))):
+            m["amount"] = whole
+            res.notes.append(f"The amount to pay is '{_text(headers[whole])}': on every row it is '{_text(headers[rest[0]])}' "
+                             "plus the tax.")
+            return
+    m["amount"] = None
+    res.problems.append("The file has more than one amount that could be the one to pay: "
+                        + ", ".join(f"'{_text(headers[i])}'" for i in group) + ". Choose the amount column.")
 
 
 def _infer_bank_columns(mapping: dict[str, int], col, width: int, notes: list[str]) -> None:
@@ -608,7 +841,7 @@ def _convert(res: ImportResult, body: list[list[Any]], body_start: int, known_ve
     if kind == "invoice" and m.get("vendor_id") is None and m.get("vendor_name") is None:
         res.problems.append("Choose the column with the vendor ID or vendor name.")
     for f in need:
-        if m.get(f) is None:
+        if m.get(f) is None and not (f == "amount" and res.problems):  # the problem already says so
             res.problems.append(f"Choose the column for {LABELS[f].lower()}.")
     if res.problems:
         return
@@ -619,6 +852,10 @@ def _convert(res: ImportResult, body: list[list[Any]], body_start: int, known_ve
         res.notes.append("The dates could be day-first or month-first (no day above 12). Day first is assumed; "
                          "check the dates below.")
 
+    plus_is_out = _plus_is_out(res, body, get) if kind == "bank_line" else True
+
+    vendors = _vendor_words([_text(get(r, "vendor_name")) or _text(get(r, "vendor_id")) for r in body]) if kind != "bank_line" else []
+
     for k, r in enumerate(body):
         row_no = body_start + k + 1
         cells = [_text(c) for c in r]
@@ -626,17 +863,22 @@ def _convert(res: ImportResult, body: list[list[Any]], body_start: int, known_ve
             continue
         text = " ".join(c for c in cells if c)
         date_raw, desc = get(r, "date"), _text(get(r, "description"))
-        if SUMMARY_ROW.search(desc or text):
+        date = parse_date(date_raw, res.day_first)
+        total = _is_summary(desc or text, bool(date)) if kind == "bank_line" else _is_total_of_bills(r, get, bool(date), vendors)
+        if total:
+            if isinstance(total, str):
+                res.notes.append(f"Row {row_no}, '{total}', was left out as another vendor's total. If it is a bill, change the "
+                                 "vendor's name in the file and upload it again.")
             res.skipped.append({"row": row_no, "reason": "Opening, closing or total row", "text": text[:90]})
             continue
-        date = parse_date(date_raw, res.day_first)
         if not date:
             reason = "No date in this row" if not _text(date_raw) else f"Date not readable ({_text(date_raw)[:20]})"
             res.skipped.append({"row": row_no, "reason": reason, "text": text[:90]})
             continue
         src = {"file": res.filename, "sheet": res.sheet, "row": row_no}
         if kind == "bank_line":
-            out = _money_out(res, r, get)
+            v = _payment(res, r, get)
+            out = "in" if v is not None and (v > 0) != plus_is_out else _money_out(res, r, get)
             if out == "in":
                 res.money_in += 1
                 continue
@@ -652,6 +894,10 @@ def _convert(res: ImportResult, body: list[list[Any]], body_start: int, known_ve
         else:
             amount, _ = parse_amount(get(r, "amount"))
             inv = _text(get(r, "invoice_no"))
+            side = _row_side(r, get)
+            if side and side == BILL_SIDES.get(res.amount_mode or ""):
+                res.skipped.append({"row": row_no, "reason": f"Marked {side.title()}r, so not a bill", "text": text[:90]})
+                continue
             if not inv or amount is None or amount <= 0:
                 res.skipped.append({"row": row_no, "reason": "No invoice number or amount", "text": text[:90]})
                 continue
@@ -703,25 +949,87 @@ def _n(n: int, one: str, many: str) -> str:
     return f"{n} {one if n == 1 else many}"
 
 
+def _row_side(r: list[Any], get) -> str:
+    return _side(get(r, "drcr")) or _side(parse_amount(get(r, "amount"))[1])
+
+
+def _check_bill_side(res: ImportResult, rows: list[list[Any]], choice: Any) -> None:
+    """When some rows of a bill list are marked Dr and others Cr (or not at all), one kind is bills and the other debit
+    notes, returns or payments. Bills are Cr in a supplier's account and Dr in a purchase register, so the file doesn't
+    say which, and a person does (amount_mode). They used to be paid alike."""
+    m = res.mapping
+    cell = lambda r, f: r[m[f]] if m.get(f) is not None and m[f] < len(r) else ""  # noqa: E731  # ty: ignore[unsupported-operator]
+    if len({_row_side(r, cell) for r in rows}) < 2:
+        return
+    res.amount_mode = choice if choice in BILL_SIDES else "bills_ask"
+    if res.amount_mode == "bills_ask":
+        res.problems.append("The rows don't all carry the same Dr or Cr marker, so some may be debit notes, returns or "
+                            "payments. Choose which rows are the bills.")
+
+
+def _plus_is_out(res: ImportResult, body: list[list[Any]], get) -> bool:
+    """Whether a money-out amount without a minus is a payment, and one with a minus a reversal. Both kinds in one file
+    always get a note, because no rule is certain: a balance that shows money owed (an overdraft) moves the other way.
+
+    Plus is a payment when the balance falls by it. Minus is one when nearly all amounts have it, or when most do and
+    the balance agrees. Otherwise plus is."""
+    dated = [r for r in body if parse_date(get(r, "date"), res.day_first)]
+    rows = [r for r in dated if not _is_summary(_text(get(r, "description")), True)]
+    out = [_payment(res, r, get) for r in rows]
+    plus, minus = sum(1 for v in out if v and v > 0), sum(1 for v in out if v and v < 0)
+    if not plus or not minus:
+        return not minus
+    into = [parse_amount(get(r, "credit"))[0] if res.amount_mode == "debit_column" else None if v is not None
+            else abs(parse_amount(get(r, "amount"))[0] or 0) for r, v in zip(rows, out)]
+    balance = [parse_amount(get(r, "balance"))[0] for r in rows]
+    for end in (0, -1):      # an opening or closing balance row is one more step to go by
+        if dated[end] is not rows[end] and (edge := parse_amount(get(dated[end], "balance"))[0]) is not None:
+            at = 0 if end == 0 else len(balance)
+            balance.insert(at, edge)
+            out.insert(at, None)
+            into.insert(at, None)
+    if _balance_fits(balance, out, into):
+        plus_is_out = True
+    elif minus > plus and _balance_fits(balance, [None if v is None else -v for v in out], into):
+        plus_is_out = False
+    else:
+        plus_is_out = minus < 3 * plus
+    res.notes.append(f"Money going out is written both ways in this file: {_n(plus, 'amount', 'amounts')} without a minus and "
+                     f"{minus} with one. The {'ones with' if plus_is_out else 'ones without'} a minus are read as "
+                     "money coming back and left out. Check them below.")
+    return plus_is_out
+
+
+def _payment(res: ImportResult, r: list[Any], get) -> float | None:
+    """The number as written, sign and all, on a row the file shows as money out. None for any other row."""
+    if res.amount_mode == "debit_column":
+        value, marker = parse_amount(get(r, "debit"))
+        return None if marker == "CR" else value or None
+    if res.amount_mode == "drcr":
+        val, marker = parse_amount(get(r, "amount"))
+        return val if (_flag(get(r, "drcr") or marker) or ("D" if res.unmarked_out else "")) == "D" else None
+    return None
+
+
 def _money_out(res: ImportResult, r: list[Any], get) -> float | str | None:
     """A positive amount going out, "in" for money coming in, or None."""
     mode = res.amount_mode
     if mode == "debit_column":
         out, _ = parse_amount(get(r, "debit"))
         if out:
-            return abs(out)
+            return "in" if parse_amount(get(r, "debit"))[1] == "CR" else abs(out)
         inn, _ = parse_amount(get(r, "credit"))
         return "in" if inn else None
     val, marker = parse_amount(get(r, "amount"))
     if val is None:
         return None
     if mode == "drcr":
-        flag = _text(get(r, "drcr")).upper() or (marker or "")
-        if flag.startswith(("C", "DEP")):          # Cr, Credit, C, Deposit
-            return "in"
-        if flag.startswith(("D", "W")):             # Dr, Debit, D, Withdrawal
-            return abs(val)
-        return None
+        flag = _flag(get(r, "drcr") or marker) or ("D" if res.unmarked_out else "")
+        return "in" if flag == "C" else abs(val) if flag == "D" else None
+    if marker == "CR":
+        return "in"
     if mode == "signed":
         return abs(val) if val < 0 else "in"
+    if mode == "signed_card":
+        return val if val > 0 else "in"
     return abs(val)  # unsigned: every amount is money out
