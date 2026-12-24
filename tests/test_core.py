@@ -265,16 +265,16 @@ def test_quoted_passage_is_cut_at_a_word_and_says_so():
     assert says({"source": "fake", "field": None, "passage": "Legal name: Swiggy Limited"}) == "A test fixture record states"
 
 
-def test_the_ledger_file_is_not_rewritten_for_every_line(tmp_path, cfg):
+def test_the_ledger_file_is_not_rewritten_for_every_line(tmp_path, cfg, monkeypatch):
     """It is written whole each time, so 1,800 lines spent most of their time on it. The end always writes all of it."""
     import json as j
+    from pathlib import Path as P
     lines = [{"date": "2026-10-03", "description": f"SWIGGY {i}", "amount_inr": 10 + i} for i in range(60)]
     (tmp_path / "b.json").write_text(j.dumps(lines), encoding="utf-8")
-    store = Store(tmp_path / "s.db")
+    store, written, real = Store(tmp_path / "s.db"), [], P.replace
     runner = Runner(store, cfg, "r", tmp_path / "b.json", {"sources": ["fake"], "no_llm": True, "out_dir": str(tmp_path / "o")})
-    real, written = store.export_ledger_jsonl, []
-    store.export_ledger_jsonl = lambda *args: (written.append(1), real(*args))[1]  # ty: ignore[invalid-assignment]
+    monkeypatch.setattr(P, "replace", lambda self, to: (written.append(to), real(self, to))[1])
     runner.run()
-    assert 2 <= len(written) < 60
     rows = store.one("SELECT COUNT(*) AS n FROM ledger WHERE run_id='r'")["n"]  # ty: ignore[not-subscriptable]
+    assert 2 <= len(written) < 60
     assert len(runner.ledger_path().read_text(encoding="utf-8").splitlines()) == rows > 0
