@@ -19,7 +19,7 @@ import sys
 from pathlib import Path
 
 from settlebot import approvals, billing, rechecks
-from settlebot.config import load_config, load_dotenv
+from settlebot.config import ConfigError, load_config, load_dotenv
 from settlebot.payments import PaymentError, build_provider, paid_in_another_run
 from settlebot.report import (
     build_report,
@@ -112,9 +112,13 @@ def main(argv: list[str] | None = None) -> int:
     if getattr(args, "approver", None) and not approvals.person(args.approver):
         ap.error("--approver needs a name: it is recorded with the decision")
     load_dotenv()
-    if args.cmd == "console":
-        return _console(args)
-    cfg = load_config(args.config)
+    try:
+        if args.cmd == "console":
+            return _console(args)
+        cfg = load_config(args.config)
+    except ConfigError as e:
+        print(f"error: {e}", file=sys.stderr)
+        return 2
     store = Store(args.db)
     if args.cmd == "recheck":
         return _recheck(args, cfg, store)
