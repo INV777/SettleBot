@@ -85,6 +85,22 @@ def compare_domains(known: str, candidate: str) -> str | None:
     return None
 
 
+def imitated_word(brand: str, descriptor_words: str, passage: str) -> tuple[str, str] | None:
+    """A descriptor word that looks like the brand's first word and isn't it (SW1GGY for Swiggy), with that word; None when
+    there is none, or when the source itself uses the descriptor's spelling. A word cut short, as banks do (MICROSOF),
+    and a plural are not imitations."""
+    ours, theirs, said = canonical(descriptor_words).split(), canonical(brand).split(), set(canonical(passage).split())
+    if not theirs or theirs[0] in ours:
+        return None
+    b = theirs[0]
+    for w in ours:
+        if w in theirs or w in said or w.startswith(b) or b.startswith(w) or len(b) < 3:
+            continue
+        if skeleton(w) == skeleton(b) or (len(b) >= 5 and _dl_edit(w.lower(), b.lower())[0] == 1):
+            return w, b
+    return None
+
+
 def core_name(name: str) -> str:
     """The name without legal forms: 'Tarangini Freight Private Limited' -> 'TARANGINI FREIGHT'."""
     return " ".join(t for t in canonical(name).split() if t not in _LEGAL_FORMS)

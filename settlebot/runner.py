@@ -15,6 +15,7 @@ from .grounding import name_in_passage, passage_in_body
 from .ledger import Guard, Ledger, LimitReached, is_limit_note
 from .models import Citation, Decision, LineItem, Status, sha256
 from .normalize import fingerprint, invoice_number, invoice_number_key, normalize_descriptor
+from .payee_doubt import payee_doubt
 from .pii_guard import mask_account
 from .rechecks import hold_invoice, holds_for_item, open_holds
 from .same_invoice import financial_year, invoice_number_forms
@@ -324,6 +325,11 @@ class Runner:
             twin = None if d.status != Status.VERIFIED else self._same_invoice(item) or self._same_invoice_by_account(item)
             if twin:
                 d = same_invoice_hold(d, twin, item)
+        # Bank lines only: a verified invoice's payee has just been matched to the vendor master's legal name.
+        doubt = d.extra.get("payee_doubt")
+        if doubt and d.status == Status.VERIFIED and item.kind != "invoice":
+            d = Decision(status=Status.CANNOT_VERIFY, citations=d.citations, missing=[doubt], extra=d.extra,
+                         explanation="No source clearly names the payee. Held for a person.")
         effects.append(("UPDATE items SET status=?, decision_json=?, updated_at=datetime('now') WHERE run_id=? "
                         "AND item_key=?", (d.status.value, d.to_json(), self.run_id, key)))
         return d.to_dict(), effects
@@ -556,6 +562,8 @@ class RulesDecider:
         hits = next(iter(groups.values()))
         h = hits[0]
         cites = [citation_for(x) for x in hits[:2]]
+        doubt = payee_doubt(hits, norm["merchant"])
+        extra = {"payee_doubt": doubt} if doubt else {}   # step_bank_check holds a bank line for it
         acct = None
         hint = item.raw.get("account_code")
         if hint:
@@ -566,7 +574,7 @@ class RulesDecider:
         acct = acct or map_account([norm["merchant"], h["legal_name"], (h.get("extra") or {}).get("category_hint") or "",
                                     (h.get("extra") or {}).get("title") or ""], self.cfg)
         if not acct:
-            return Decision(status=Status.CANNOT_VERIFY, payee=h["legal_name"], citations=cites,
+            return Decision(status=Status.CANNOT_VERIFY, payee=h["legal_name"], citations=cites, extra=extra,
                             missing=["No chart-of-accounts rule matches this payee."],
                             explanation=f"Payee identified as {h['legal_name']}, but no account rule applies. "
                                         "Held for a person.")
@@ -579,7 +587,7 @@ class RulesDecider:
                 f"{says(h)} \"{shorten(h['passage'])}\", naming the payee {h['legal_name']}. "
                 f"Posted to {name} because {kw_text}.")
         return Decision(status=Status.VERIFIED, payee=h["legal_name"], account_code=code, account_name=name,
-                        explanation=expl, citations=cites)
+                        explanation=expl, citations=cites, extra=extra)
 
 
 # ---- settlement: approvals + exactly-once payment / release ----------------------
