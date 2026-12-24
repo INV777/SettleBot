@@ -64,15 +64,17 @@ def test_every_line_with_what_happened_to_it(tmp_path):
 def test_text_from_a_file_is_never_a_formula_and_odd_values_still_save(tmp_path):
     lines = [{"date": "2026-10-03", "description": '=HYPERLINK("https://example.com","Pay here")', "amount_inr": 10},
              {"date": "03/10/2026", "description": "+91 bell \x07 \u0915\u092e\u0932", "amount_inr": 11.005},
-             {"date": "", "description": "x" * 40_000, "amount_inr": 12}]
+             {"date": "", "description": "x" * 40_000, "amount_inr": 12},
+             {"date": "", "description": "#N/A", "amount_inr": 13}, {"date": "", "description": "odd \uffff end", "amount_inr": 14}]
     (tmp_path / "b.json").write_text(json.dumps(lines), encoding="utf-8")
     cfg, store, _ = run(tmp_path, tmp_path / "b.json")
     data = book(cfg, store, facts=[("Run", "=1+1")])
     wb = openpyxl.load_workbook(io.BytesIO(data))
-    assert not [c for ws in wb for row in ws.iter_rows() for c in row if c.data_type == "f"]
+    assert not [c for ws in wb for row in ws.iter_rows() for c in row if c.data_type in ("f", "e")]
     rows = rows_of(data)
     assert rows[0]["Description"] == lines[0]["description"] and rows[1]["Description"] == "+91 bell  \u0915\u092e\u0932"
     assert rows[1]["Date"] == "03/10/2026" and len(rows[2]["Description"]) == 32_000
+    assert rows[3]["Description"] == "#N/A" and rows[4]["Description"] == "odd  end"
 
 
 def test_the_terminal_writes_it_and_says_the_data_was_not_live(tmp_path, capsys):

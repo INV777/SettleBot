@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import io
 import json
+import re
 from datetime import date
 from typing import Any
 
@@ -11,6 +12,7 @@ from openpyxl.cell.cell import ILLEGAL_CHARACTERS_RE
 from openpyxl.styles import Alignment, Font
 from openpyxl.utils import get_column_letter
 
+_NOT_XML = re.compile("[\ud800-\udfff\ufffe\uffff]")   # one of these makes Excel refuse the whole file
 RESULTS = {"paid": "Paid", "paid_elsewhere": "Paid in another run", "verified": "Verified", "released": "Released",
            "held": "Held", "payment_rejected": "Payment rejected", "cannot_verify": "Cannot verify", "paying": "Paying",
            "to_check": "Not checked yet"}
@@ -23,7 +25,7 @@ COLUMNS = [("Line", 6), ("Date", 12), ("Description", 34), ("Invoice no.", 16), 
 
 def _text(value: Any) -> str:
     """Text a cell can hold: no control characters, and no longer than Excel allows."""
-    return ILLEGAL_CHARACTERS_RE.sub("", str(value or ""))[:32_000]
+    return _NOT_XML.sub("", ILLEGAL_CHARACTERS_RE.sub("", "" if value is None else str(value)))[:32_000]
 
 
 def _day(value: Any) -> date | str:
@@ -86,7 +88,7 @@ def results_workbook(report: dict[str, Any], outcomes: dict[int, tuple[str, str 
     for sheet in wb.worksheets:
         for cells in sheet.iter_rows():
             for cell in cells:
-                if cell.data_type == "f":  # text from a bank line, such as =HYPERLINK(...): never run it as a formula
+                if cell.data_type in ("f", "e"):  # text such as =HYPERLINK(...) or #N/A: never a formula or an error
                     cell.data_type = "s"
                 cell.alignment = Alignment(vertical="top", wrap_text=True)
                 if isinstance(cell.value, float):
