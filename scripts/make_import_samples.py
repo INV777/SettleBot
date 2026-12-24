@@ -185,4 +185,48 @@ cdnr.append([None, None, "Note number", "Note type", "Note Supply type", "Note d
 cdnr.append([VRL, "VRL LOGISTICS LIMITED", "VRL/CN/09", "Credit Note", "Regular", "18-10-2026", 2360.00, "Karnataka",
              "N", 18, 2000.00, 0])
 wb.save(OUT / "gstr2b_october.xlsx")
+
+# 10. The portal's current GSTR-2B layout (Excel template v1.1), rebuilt from its sheet and column names: no Rate column,
+#     and sheets of amended and rejected invoices that look more like a list of bills than B2B does.
+SUPPLIER = ["GSTIN of supplier", "Trade/Legal name", "Invoice Details", None, None, None, "Place of supply"]
+INVOICE = ["Invoice number", "Invoice type", "Invoice Date", "Invoice Value(₹)"]
+TAXES = ["Integrated Tax(₹)", "Central Tax(₹)", "State/UT Tax(₹)", "Cess(₹)"]
+TAX_GROUP = ["Tax Amount", None, None, None]
+FILED = ["GSTR-1/IFF/GSTR-5 Period", "GSTR-1/IFF/GSTR-5 Filing Date"]
+
+
+def gst_sheet(name, about, *rows):
+    ws = wb.create_sheet(name)
+    for row in (["Goods and Services Tax  - GSTR-2B"], [], [], [about], *rows):
+        ws.append(row)
+
+
+wb = openpyxl.Workbook(); wb.active.title = "Read me"
+wb.active.append(["Goods and Services Tax  - GSTR-2B"])
+gst_sheet("ITC Available", "FORM SUMMARY - ITC Available",
+          ["S.no.", "Heading", "GSTR-3B table", *TAXES], ["I", "All other ITC", "4(A)(5)", 5400, 4320, 4320, 0])
+gst_sheet("B2B", "Taxable inward supplies received from registered persons",
+          [*SUPPLIER, "Supply Attract Reverse Charge", "Taxable Value (₹)", *TAX_GROUP, *FILED, "ITC Availability", "Reason",
+           "Applicable % of Tax Rate", "Source", "IRN", "IRN Date"],
+          [None, None, *INVOICE, None, None, None, *TAXES],
+          [VRL, "VRL LOGISTICS LIMITED", "VRL/26-27/0412", "Regular", "05/10/2026", 56640, "Karnataka", "No", 48000,
+           0, 4320, 4320, 0, "Oct'26", "11/11/2026", "Yes", "", "100%"],
+          [SGT, "SHREE GANESH TRANSPORT", "SGT-55", "Regular", "21/10/2026", 35400, "Maharashtra", "No", 30000,
+           5400, 0, 0, 0, "Oct'26", "11/11/2026", "Yes", "", "100%"])
+gst_sheet("B2BA", "Amendments to previously filed invoices by supplier",
+          ["Original Details", None, "Revised Details"],
+          ["Invoice number", "Invoice Date", *SUPPLIER, "Supply Attract Reverse Charge", "Taxable Value (₹)", *TAX_GROUP,
+           "Remarks", *FILED],
+          [None, None, None, None, *INVOICE, None, None, None, *TAXES],
+          ["TCI/7001", "02/09/2026", TCI, "TCI EXPRESS LIMITED", "TCI/7001-R", "Regular", "04/09/2026", 11800, "Haryana",
+           "No", 10000, 1800, 0, 0, 0, "", "Oct'26", "11/11/2026"])
+gst_sheet("B2B-CDNR", "Debit/Credit notes (Original)",
+          ["GSTIN of supplier", "Trade/Legal name", "Credit note/Debit note details"],
+          [None, None, "Note number", "Note type", "Note Supply type", "Note date", "Note Value (₹)"])
+gst_sheet("B2B(Rejected)", "ITC Rejected for taxable inward supplies received from registered persons",
+          [*SUPPLIER, "Taxable Value (₹)", *TAX_GROUP, "Remarks", *FILED],
+          [None, None, *INVOICE, None, None, *TAXES],
+          *[[TCI, "TCI EXPRESS LIMITED", f"TCI/90{i}", "Regular", f"0{i}/10/2026", 1180, "Haryana", 1000, 180, 0, 0, 0,
+             "Not ours", "Oct'26", "11/11/2026"] for i in range(1, 6)])
+wb.save(OUT / "gstr2b_v1_1.xlsx")
 print("written:", sorted(p.name for p in OUT.iterdir()))

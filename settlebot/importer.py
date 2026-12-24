@@ -401,6 +401,25 @@ def _assign(headers: list[Any], kind: str) -> dict[str, int]:
     return mapping
 
 
+def _gst_invoice_sheet(sheets: list[Sheet]) -> Sheet | None:
+    """The B2B sheet of a GSTR-2B download, which holds the month's supplier invoices. The workbook has 29 sheets, and
+    others look more like a list of bills than B2B does: B2BA (amended invoices) and B2B(Rejected) also have a Remarks
+    column. So it is chosen by name, when a sheet that only a GST return has stands beside it."""
+    names = {s.name.strip().upper(): s for s in sheets}
+    return names.get("B2B") if {"B2BA", "B2B-CDNR", "ITC AVAILABLE"} & names.keys() else None
+
+
+def _own_columns(rows: list[list[Any]], names: list[Any], top: int) -> list[Any]:
+    """The column names to choose from. On a sheet of amendments, a row above the names says "Original Details" over
+    the first columns and "Revised Details" over the rest. The original invoice's number and date are blanked, so they
+    are never read next to the revised invoice's value."""
+    above = [norm_header(c) for c in rows[top - 1]] if top > 0 else []
+    if "original details" in above and "revised details" in above:
+        first = above.index("revised details")
+        return ["" if i < first else n for i, n in enumerate(names)]
+    return names
+
+
 @dataclass
 class ImportResult:
     filename: str
@@ -450,8 +469,12 @@ def analyse(sheets: list[Sheet], filename: str, choices: dict[str, Any] | None =
             h = find_header(s.rows)
             matched = len({f for c in header_names(s.rows, h)[0] for f in _field_scores(c)}) if h is not None else 0
             return matched, len(s.rows)
-        sheet = max(sheets, key=sheet_score)
-        if len(sheets) > 1:
+        gst = _gst_invoice_sheet(sheets)
+        sheet = gst or max(sheets, key=sheet_score)
+        if gst:
+            notes.append(f"This looks like a GST return: '{sheet.name}' lists the supplier invoices. Amended and rejected "
+                         "invoices and credit notes are on other sheets and were not read.")
+        elif len(sheets) > 1:
             notes.append(f"The file has {len(sheets)} sheets; '{sheet.name}' looks like the transaction table.")
     rows = sheet.rows
 
@@ -464,6 +487,7 @@ def analyse(sheets: list[Sheet], filename: str, choices: dict[str, Any] | None =
         h = find_header(rows)
     width = max((len(r) for r in rows), default=0)
     headers, body_start, other = header_names(rows, h)
+    choosable = _own_columns(rows, headers, min(h, h if other is None else other)) if h is not None else headers
     if h is not None and other is not None:
         first, last = sorted((h, other))
         notes.append(f"The column names take two rows ({first + 1} and {last + 1}): a name on row {last + 1} is "
@@ -481,7 +505,7 @@ def analyse(sheets: list[Sheet], filename: str, choices: dict[str, Any] | None =
     # kind
     kind = choices.get("kind")
     if kind not in FIELDS:
-        inv = _assign(headers, "invoice")
+        inv = _assign(choosable, "invoice")
         kind = "invoice" if ("invoice_no" in inv and ("vendor_id" in inv or "vendor_name" in inv)) else "bank_line"
 
     # column mapping: the person's choice, else headers, then the data itself
@@ -489,7 +513,7 @@ def analyse(sheets: list[Sheet], filename: str, choices: dict[str, Any] | None =
         mapping = {f: (int(v) if v is not None and str(v) != "" else None) for f, v in choices["mapping"].items()
                    if f in FIELDS[kind]}
     else:
-        mapping = _assign(headers, kind)
+        mapping = _assign(choosable, kind)
         date_cols = [i for i in range(width) if i not in mapping.values() and _share(col(i), parse_date) >= 0.6]
         if "date" not in mapping and date_cols:
             mapping["date"] = date_cols[0]
