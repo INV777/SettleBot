@@ -78,6 +78,7 @@ class Runner:
         self.limit_hit = False
         self.vendor_master = load_vendor_master(cfg)
         self._gstin_cache: dict[int, tuple[str | None, str | None]] = {}
+        self._by_number: dict[str, list[LineItem]] | None = None
 
     # ---- main loop ------------------------------------------------------------
     def run(self) -> str:
@@ -137,8 +138,8 @@ class Runner:
                 if invoice_number_key(earlier) == inv_key:
                     return {"duplicate_of_line": r["line_no"], "amount_differs": True,
                             "earlier_amount_inr": earlier.amount_inr, **self._unkeyed(item, r)}, []
-            for earlier in self._earlier_invoices(item):  # the same number typed another way: 2026-27/045 and 2026-27/45
-                if earlier.vendor_id == item.vendor_id and invoice_number_forms(earlier) & invoice_number_forms(item):
+            for earlier in self._earlier_with_number(item):  # typed another way: 2026-27/045 and 2026-27/45
+                if earlier.vendor_id == item.vendor_id:
                     row = {"line_no": earlier.line_no, "raw_json": json.dumps(earlier.raw)}
                     return {"duplicate_of_line": earlier.line_no, "amount_differs": earlier.amount_paise != item.amount_paise,
                             "earlier_amount_inr": earlier.amount_inr, **self._unkeyed(item, row)}, []
@@ -179,22 +180,23 @@ class Runner:
                         "date": earlier.date, "vendor_id": earlier.vendor_id, "own": mine[0], "their_own": theirs[0]}
         return None
 
-    def _earlier_invoices(self, item: LineItem) -> list[LineItem]:
-        """The invoices on earlier lines of this run, as stored."""
-        rows = self.store.q("SELECT line_no, raw_json FROM items WHERE run_id=? AND kind='invoice' AND line_no < ? "
-                            "ORDER BY line_no", (self.run_id, item.line_no))
-        return [LineItem(line_no=r["line_no"], kind="invoice", date=str(raw.get("date", "")), description="",
-                         amount_inr=float(raw.get("amount_inr", raw.get("amount")) or 0), raw=raw,
-                         vendor_id=raw.get("vendor_id"), invoice_no=raw.get("invoice_no"),
-                         bank_account=raw.get("bank_account")) for r in rows for raw in [json.loads(r["raw_json"])]]
+    def _earlier_with_number(self, item: LineItem) -> list[LineItem]:
+        """The invoices on earlier lines that share this one's number in any form (invoice_number_forms), in line order.
+        From the lines this run was given, which are the ones stored, so a long list isn't read again for every line."""
+        if self._by_number is None:
+            self._by_number = {}
+            for it in self.items:
+                for form in invoice_number_forms(it) if it.kind == "invoice" else ():
+                    self._by_number.setdefault(form, []).append(it)
+        found = {it.line_no: it for form in invoice_number_forms(item) for it in self._by_number.get(form, [])
+                 if it.line_no < item.line_no}
+        return [found[n] for n in sorted(found)]
 
     def _same_invoice_by_account(self, item: LineItem) -> dict[str, Any] | None:
         """As _same_invoice, for two more cases: a number typed another way, and two lines that can't be told apart by
         GSTIN because one has none, but that share a bank account and IFSC (one vendor set up twice)."""
-        numbers, mine, account = invoice_number_forms(item), self._gstins(item), account_and_ifsc(item.bank_account)
-        for earlier in self._earlier_invoices(item):
-            if not invoice_number_forms(earlier) & numbers:
-                continue
+        mine, account = self._gstins(item), account_and_ifsc(item.bank_account)
+        for earlier in self._earlier_with_number(item):
             theirs = self._gstins(earlier)
             g = shared_gstin(mine, theirs)
             if g or (not (any(mine) and any(theirs)) and account[0] and account == account_and_ifsc(earlier.bank_account)):
