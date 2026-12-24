@@ -120,7 +120,7 @@ class Workers:
         elif mode == "fixtures":
             cmd.append("--fake")
         if self.keyless:
-            cmd.append("--no-llm")
+            cmd += ["--no-llm", "--separate-runs"]  # each visitor's run starts clean (Store.separate_runs)
         if meta.get("slow") and mode != "live":
             cmd += ["--slow", str(SLOW_CALL_SECONDS), "--pace", str(SLOW_STEP_PAUSE_SECONDS)]
         if settle:

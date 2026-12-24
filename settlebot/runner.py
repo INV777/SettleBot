@@ -8,6 +8,7 @@ import time
 from pathlib import Path
 from typing import Any
 
+from . import books
 from .accounts import map_account
 from .bank_names import account_and_ifsc, build_account_names, compare_holder
 from .entities import canonical, corroborates
@@ -72,8 +73,11 @@ class Runner:
         if existing and existing["input_sha"] != self.input_sha:
             raise RunError(f"run-id '{run_id}' was started with a different input file; use a new run-id")
         store.create_run(run_id, self.input_sha, str(input_path), cfg)
+        # What a line's key, and so its receipt, is made from. Runs of one file share it, which is how a line is posted
+        # and paid once across them; the public demo's runs are kept apart (Store.separate_runs).
+        self.key_sha = sha256(f"{run_id}|{self.input_sha}") if store.separate_runs else self.input_sha
         for it in self.items:
-            store.upsert_item(run_id, it.item_key(self.input_sha), it.line_no, it.kind, it.raw)
+            store.upsert_item(run_id, it.item_key(self.key_sha), it.line_no, it.kind, it.raw)
 
         self.ledger = Ledger(store, run_id, cfg)
         run = store.get_run(run_id)
@@ -98,7 +102,7 @@ class Runner:
     # ---- main loop ------------------------------------------------------------
     def run(self) -> str:
         for item in self.items:
-            key = item.item_key(self.input_sha)
+            key = item.item_key(self.key_sha)
             done: dict[str, Any] = {}
             for step in STEPS:
                 out = self.store.step_output(self.run_id, key, step)
@@ -388,14 +392,12 @@ class Runner:
         d = Decision.from_dict(done["bank_check"])
         if d.status != Status.VERIFIED:
             return {"posted": False, "reason": d.status.value}, []
+        if books.posted_in_another_run(self.store, self.run_id, key):
+            return {"posted": False, "reason": "posted in another run"}, []
         entry_id = sha256(f"{self.run_id}|{key}|post")[:32]
-        effects = [(
-            "INSERT OR IGNORE INTO journal (run_id, entry_id, item_key, line_no, date, account_code, account_name,"
-            " payee, amount_paise, posted_at) VALUES (?,?,?,?,?,?,?,?,?,datetime('now'))",
-            (self.run_id, entry_id, key, item.line_no, item.date, d.account_code, d.account_name, d.payee,
-             item.amount_paise),
-        )]
-        return {"posted": True, "entry_id": entry_id}, effects
+        return {"posted": True, "entry_id": entry_id}, [books.entry(
+            run=self.run_id, entry_id=entry_id, key=key, line_no=item.line_no, date=item.date, account_code=d.account_code,
+            account_name=d.account_name, payee=d.payee, amount_paise=item.amount_paise)]
 
     # ---- helpers --------------------------------------------------------------
     def _grounded(self, hit: dict, merchant: str | None = None) -> bool:
@@ -643,7 +645,7 @@ def settle_run(runner: Runner, provider, ask=None, approver: str | None = None) 
                 counts["held"] += 1
             else:
                 counts["waiting" if st == "PENDING" else "rejected"] += 1
-        elif it["status"] == "HELD_DUPLICATE":
+        elif it["status"] == "HELD_DUPLICATE" and not books.posted_in_another_run(store, run_id, key):
             st, rows = approvals.state(store, cfg, run_id, key, "RELEASE_HOLD", amount)
             if st == "APPROVED":
                 dec = json.loads(it["decision_json"])
@@ -653,10 +655,10 @@ def settle_run(runner: Runner, provider, ask=None, approver: str | None = None) 
                 if od.get("status") == "VERIFIED":
                     entry_id = sha256(f"{run_id}|{key}|release")[:32]
                     with store.tx() as c:
-                        c.execute("INSERT OR IGNORE INTO journal (run_id, entry_id, item_key, line_no, date, account_code,"
-                                  " account_name, payee, amount_paise, posted_at) VALUES (?,?,?,?,?,?,?,?,?,datetime('now'))",
-                                  (run_id, entry_id, key, it["line_no"], raw.get("date"), od["account_code"],
-                                   od["account_name"], od["payee"], int(round(amount * 100))))
+                        c.execute(*books.entry(run=run_id, entry_id=entry_id, key=key, line_no=it["line_no"],
+                                               date=raw.get("date"), account_code=od["account_code"],
+                                               account_name=od["account_name"], payee=od["payee"],
+                                               amount_paise=int(round(amount * 100))))
                     counts["released"] += 1
             elif st == "PENDING":
                 counts["waiting"] += 1

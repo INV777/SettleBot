@@ -115,6 +115,8 @@ def _paid(store: Store) -> dict[str, list[Any]]:
 
 
 def _elsewhere(store: Store, run_id: str, raw_json: str) -> dict | None:
+    if store.separate_runs:
+        return None
     this = _invoice(raw_json)
     for r in _paid(store).get(this.joined, []):
         if r["run_id"] != run_id and _same_invoice(this, _invoice(r["invoice_json"])):

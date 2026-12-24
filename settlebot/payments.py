@@ -206,6 +206,8 @@ def settle(store: Store, ledger: Ledger, provider: Provider, cfg: dict[str, Any]
 
     A payment this run started is looked up by the receipt it was started with, not one made from today's config, so
     a changed receipt prefix finds the order it may already have placed instead of placing another."""
+    if store.separate_runs and provider.name != "fake":  # each run would pay the same invoice again
+        raise PaymentError("runs that are kept separate can only use the simulated payment provider")
     row = store.one("SELECT * FROM payments WHERE run_id=? AND item_key=?", (run_id, item_key))
     if row and row["status"] == "CREATED":
         return dict(row)

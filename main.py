@@ -74,6 +74,9 @@ def main(argv: list[str] | None = None) -> int:
     run.add_argument("--pay-provider", default=None, help="razorpay_orders (default) | fake (tests only)")
     run.add_argument("--fake-remote-db", default="fake_provider.db", help="fake provider's own state (tests only)")
     run.add_argument("--approver", default=None, help="name recorded with your approvals (default: OS user)")
+    run.add_argument("--separate-runs", action="store_true",
+                     help="public demo only: ignore what other runs of the same file posted, paid or rejected "
+                          "(simulated payments only)")
     _common(run)
 
     apr = sub.add_parser("approve", help="approve or reject pending actions (decision cards)")
@@ -121,7 +124,7 @@ def main(argv: list[str] | None = None) -> int:
     except ConfigError as e:
         print(f"error: {e}", file=sys.stderr)
         return 2
-    store = Store(args.db)
+    store = Store(args.db, separate_runs=getattr(args, "separate_runs", False))
     if args.cmd == "recheck":
         return _recheck(args, cfg, store)
     if args.cmd == "holds":
@@ -200,6 +203,10 @@ def _batch(args, cfg, store) -> int:
                             else "the same invoice, in another file")
                     why = (f": run {other['run_id']} {'paid' if other['status'] == 'CREATED' else 'started paying'} it "
                            f"({same}), and it is never paid again")
+                refused = approvals.rejected_in_other_runs(store, args.run_id, item["item_key"]) if item else []
+                if refused and not why:
+                    why = (f": {refused[0]['approver']} rejected this payment in run {refused[0]['run_id']}, of the same file. "
+                           "To pay it, correct the invoice and run the new file")
                 print(f"nothing pending for line {args.line}{why}", file=sys.stderr)
                 return 4
             if not (args.yes or args.no):

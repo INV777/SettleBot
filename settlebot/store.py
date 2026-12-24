@@ -57,7 +57,7 @@ CREATE TABLE IF NOT EXISTS evidence (
 CREATE INDEX IF NOT EXISTS evidence_cache ON evidence (run_id, source, query_key);
 CREATE TABLE IF NOT EXISTS journal (
     run_id TEXT NOT NULL,
-    entry_id TEXT NOT NULL UNIQUE,     -- one posting per item, ever
+    entry_id TEXT NOT NULL UNIQUE,     -- one per line of a run; books.py keeps other runs of the file from posting it again
     item_key TEXT NOT NULL,
     line_no INTEGER NOT NULL,
     date TEXT,
@@ -91,6 +91,8 @@ CREATE TABLE IF NOT EXISTS payments (
 );
 -- Another run's payment of the same line (payments.paid_in_another_run), looked up for every line on each check.
 CREATE INDEX IF NOT EXISTS payments_item ON payments (item_key);
+CREATE INDEX IF NOT EXISTS journal_item ON journal (item_key);
+CREATE INDEX IF NOT EXISTS approvals_item ON approvals (item_key);
 CREATE TABLE IF NOT EXISTS order_checks (
     -- How many orders the provider has for a payment's receipt, counted there after paying (payments.count_orders).
     -- More than one is a double payment. The payments table can't show that: it holds one row per line.
@@ -173,6 +175,9 @@ CREATE TABLE IF NOT EXISTS ledger (
     detail TEXT,
     ts TEXT NOT NULL
 );
+-- Which runs used recorded or fixture data (books.py), found without reading a long run's whole ledger.
+CREATE INDEX IF NOT EXISTS ledger_practice ON ledger (run_id)
+    WHERE (provider='fake' OR provider LIKE '%-replay') AND COALESCE(step, '') != 'pay';
 """
 
 
@@ -181,8 +186,11 @@ def now_iso() -> str:
 
 
 class Store:
-    def __init__(self, path: str | Path = "state.db"):
+    def __init__(self, path: str | Path = "state.db", separate_runs: bool = False):
         self.path = str(path)
+        # The public demo only: each run starts clean, as if nobody had run its file before. Without it, one visitor paying
+        # the sample invoice would leave the next with nothing to try. Only simulated payments work (payments.settle).
+        self.separate_runs = separate_runs
         Path(self.path).parent.mkdir(parents=True, exist_ok=True)
         self.conn = sqlite3.connect(self.path, isolation_level=None, timeout=30)
         self.conn.row_factory = sqlite3.Row
@@ -212,10 +220,10 @@ class Store:
             self.conn.execute("ROLLBACK")
             raise
 
-    def q(self, sql: str, params: tuple = ()) -> list[sqlite3.Row]:
+    def q(self, sql: str, params: tuple | dict[str, Any] = ()) -> list[sqlite3.Row]:
         return self.conn.execute(sql, params).fetchall()
 
-    def one(self, sql: str, params: tuple = ()) -> sqlite3.Row | None:
+    def one(self, sql: str, params: tuple | dict[str, Any] = ()) -> sqlite3.Row | None:
         return self.conn.execute(sql, params).fetchone()
 
     # ---- runs ---------------------------------------------------------------
@@ -277,7 +285,7 @@ class Store:
         item_key: str,
         step: str,
         output: dict,
-        effects: list[tuple[str, tuple]] | None = None,
+        effects: list[tuple[str, Any]] | None = None,
     ) -> None:
         """Mark a step DONE and apply its local side effects in the same transaction."""
         with self.tx() as c:

@@ -132,7 +132,7 @@ def create_app(data_dir: str | Path | None = None, config_path: str | Path | Non
         def __getattr__(self, name):
             s = getattr(local, "store", None)
             if s is None:
-                s = local.store = Store(paths.db)
+                s = local.store = Store(paths.db, separate_runs=demo)
             return getattr(s, name)
 
     store = cast(Store, _StorePerThread())  # it hands every attribute on to this thread's Store
@@ -235,6 +235,9 @@ def create_app(data_dir: str | Path | None = None, config_path: str | Path | Non
         for ln in d["lines"]:  # account numbers never come back in full
             if ln.get("bank_account"):
                 ln["bank_account"] = _masked_bank(ln["bank_account"])
+            for f in ("description", "reference"):
+                if ln.get(f):
+                    ln[f] = _mask_long_numbers(ln[f])
         for c in d["columns"]:
             c["sample"] = _mask_long_numbers(c["sample"])
         for r in d["skipped"]:
@@ -441,15 +444,16 @@ def create_app(data_dir: str | Path | None = None, config_path: str | Path | Non
                         break
             st = steps.get(keys[row["line"]], {})
             outcome, waiting = outcomes[row["line"]]
-            if row["paid_in"]:
-                # The run that paid this line, named only when this browser may open it: in the public demo another
-                # visitor's run is private, so the page says "another run".
-                other = workers.load_meta(row["paid_in"]["run_id"])
-                if other is not None and not visible(other, owner):
-                    other = None
-                row = {**row, "paid_in": {**row["paid_in"], "run_id": other["run_id"] if other else None,
-                                          "label": other.get("label") if other else None,
-                                          "created_at": other.get("created_at") if other else None}}
+            for f in ("paid_in", "posted_in"):
+                if row[f]:
+                    # The run that paid or posted this line, named only when this browser may open it; else the page
+                    # says "another run".
+                    other = workers.load_meta(row[f]["run_id"])
+                    if other is not None and not visible(other, owner):
+                        other = None
+                    row = {**row, f: {**row[f], "run_id": other["run_id"] if other else None,
+                                      "label": other.get("label") if other else None,
+                                      "created_at": other.get("created_at") if other else None}}
             lines.append({**row, "outcome": outcome, "waiting": waiting,
                           "steps": [{"step": s, **st.get(s, {"status": "WAITING", "attempts": 0})} for s in STEPS],
                           "invoice_no": raw.get("invoice_no"), "vendor_id": raw.get("vendor_id"),
