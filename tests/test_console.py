@@ -539,6 +539,53 @@ def test_counts_at_the_top_of_a_run_page_say_where_lines_ended_up(client):
     assert counts(bank) == {"verified": 2, "released": 1, "cannot_verify": 1}   # posted, so no longer held
 
 
+def _hold(store, vid, status, check_id, name=None):
+    cfg = load_config(ROOT / "config.yaml")
+    vendor = load_vendor_master({**cfg, "vendor_master": ROOT / cfg["vendor_master"]})[vid]
+    return rechecks.record_answer(store, check_id, vendor, rechecks.VendorStatus(status, name or vendor["legal_name"],
+                                                                                 None, None))
+
+
+def test_vendor_holds_are_listed_and_cleared_as_on_the_command_line(client, tmp_path):
+    assert client.get("/api/holds").json() == {"vendors": [], "can_clear": True}
+    store = Store(tmp_path / "data" / "console.db")
+    _hold(store, "V001", "dormant", "c1")
+    _hold(store, "V001", "struck_off", "c2")
+    _hold(store, "V002", "gstin_cancelled", "c1")
+    listed = {v["vendor_id"]: v for v in client.get("/api/holds").json()["vendors"]}
+    assert list(listed) == ["V001", "V002"] and "VRL Logistics" in listed["V001"]["holds"][0]["reason"]
+    assert listed["V001"]["do_not_pay"] and not listed["V002"]["do_not_pay"]      # its strongest hold decides
+    assert [("dormant" in h["reason"], "struck off" in h["reason"]) for h in listed["V001"]["holds"]] == [
+        (True, False), (False, True)]
+    shown = [h["hold_id"] for h in listed["V001"]["holds"]]
+
+    def clear(**body):
+        return client.post("/api/holds/clear", json={"vendor_id": "V001", "holds": shown, "approver": "Asha", "reason": "Phoned them",
+                                                          **body})
+    # A name and a reason, always; and only the holds the person was shown.
+    assert [clear(approver=" ").status_code, clear(reason="  ").status_code, clear(reason="").status_code] == [400, 400, 422]
+    stale = clear(holds=shown[:1])
+    assert stale.status_code == 409 and "have changed" in stale.json()["detail"]
+    assert len(rechecks.open_holds(store)) == 3                                    # nothing cleared so far
+    assert clear().json() == {"cleared": 2}
+    assert [h["vendor_id"] for h in rechecks.open_holds(store)] == ["V002"]
+    # The same record `main.py holds --clear` leaves.
+    rows = store.q("SELECT cleared_by, cleared_reason, cleared_at FROM vendor_holds WHERE vendor_id='V001'")
+    assert all((r["cleared_by"], r["cleared_reason"]) == ("Asha", "Phoned them") and r["cleared_at"] for r in rows)
+    assert clear().status_code == 409                                              # already cleared
+
+
+def test_the_public_demo_lists_holds_but_never_clears_them(tmp_path):
+    app = create_app(data_dir=tmp_path / "d", config_path=ROOT / "config.yaml", demo=True, seed=False)
+    with TestClient(app) as c:
+        store = Store(tmp_path / "d" / "console.db")
+        _hold(store, "V001", "struck_off", "c1")
+        assert c.get("/api/holds").json()["can_clear"] is False
+        hold = rechecks.open_holds(store)[0]["hold_id"]
+        r = c.post("/api/holds/clear", json={"vendor_id": "V001", "holds": [hold], "approver": "Asha", "reason": "x"})
+        assert r.status_code == 403 and len(rechecks.open_holds(store)) == 1
+
+
 def test_bad_requests_are_explained(client):
     assert client.post("/api/runs", json={"sample": "bank-lines", "mode": "live"}).status_code == 400
     assert client.post("/api/runs", json={"sample": "nope", "mode": "replay"}).status_code == 400
