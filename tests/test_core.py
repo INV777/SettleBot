@@ -157,6 +157,81 @@ def test_duplicate_explanation_fits_the_line_kind(tmp_path, cfg):
     assert "descriptor" in bank[3]["explanation"]
 
 
+def _batch(tmp_path, content) -> Path:
+    path = tmp_path / "in.json"
+    path.write_text(content if isinstance(content, str) else json.dumps(content), encoding="utf-8")
+    return path
+
+
+@pytest.mark.parametrize("amount, says", [
+    (-48000, "more than zero"), (0, "more than zero"), (0.004, "more than zero"), ("-5", "more than zero"),
+    (True, "plain number"), (float("nan"), "plain number"), (float("inf"), "plain number"),
+    ("1,18,500.00", "plain number"), ([5], "plain number"), (None, "missing amount_inr"), (1e18, "too large"),
+])
+def test_an_amount_that_is_not_a_payment_stops_the_batch(tmp_path, cfg, capsys, amount, says):
+    """A negative or zero invoice was verified, approved and "paid", and NaN crashed half-way through the run."""
+    import main as cli
+    lines = [{"date": "2026-10-03", "description": "RAZ*SWIGGY BLR", "amount_inr": 1240},
+             {"kind": "invoice", "invoice_no": "N-1", "vendor_id": "V001", "date": "2026-10-05",
+              "description": "VRL Logistics", "amount_inr": amount}]
+    assert cli.main(["run", str(_batch(tmp_path, lines)), "--run-id", "t1", "--fake", "--db", str(tmp_path / "s.db"),
+                     "--out", str(tmp_path / "o"), "--config", str(ROOT / "config.yaml")]) == 2
+    err = capsys.readouterr().err
+    assert err.startswith("error: line 2: ") and says in err
+    assert Store(tmp_path / "s.db").one("SELECT 1 FROM runs") is None      # nothing half-started
+
+
+@pytest.mark.parametrize("content, says", [
+    ("{not json", "not valid JSON"), ("7", "not a list"), ('["x"]', "line 1: expected an object"),
+    ([{"amount_inr": 5, "kind": "credit"}], "kind is 'credit'"),
+])
+def test_a_batch_that_cannot_be_read_is_explained(tmp_path, cfg, content, says):
+    with pytest.raises(RunError, match=says):
+        Runner(Store(tmp_path / "s.db"), cfg, "t1", _batch(tmp_path, content), {"sources": ["fake"]})
+    (tmp_path / "utf16.json").write_bytes("[]".encode("utf-16"))
+    with pytest.raises(RunError, match="not valid JSON"):
+        Runner(Store(tmp_path / "s.db"), cfg, "t1", tmp_path / "utf16.json", {"sources": ["fake"]})
+    with pytest.raises(RunError, match="can't open"):
+        Runner(Store(tmp_path / "s.db"), cfg, "t1", tmp_path / "none.json", {"sources": ["fake"]})
+
+
+def test_a_run_from_before_the_checks_can_still_be_finished(tmp_path, cfg, monkeypatch):
+    """Its good invoices stay payable; one of zero or less is never sent."""
+    from settlebot import approvals, models
+    from settlebot.payments import FakeProvider
+    from settlebot.runner import settle_run
+    good = json.loads(INVOICES.read_text(encoding="utf-8"))[0]
+    refund = {"date": "2026-10-03", "description": "RAZ*SWIGGY BLR", "amount_inr": -50}
+    path = _batch(tmp_path, [good, {**good, "invoice_no": "NEG-1", "amount_inr": -48000}, refund])
+    options = {"sources": ["fake"], "no_llm": True, "out_dir": str(tmp_path / "out")}
+    store = Store(tmp_path / "s.db")
+    with monkeypatch.context() as m:
+        m.setattr(models, "_amount", lambda line_no, value: float(value))     # as it was
+        Runner(store, cfg, "old", path, options).run()
+    for item in store.items("old")[:2]:
+        approvals.record(store, "old", item["item_key"], "PAY", "asha", True)
+    provider = FakeProvider(tmp_path / "remote.db")
+    runner = Runner(store, cfg, "old", path, options)
+    runner.run()
+    assert settle_run(runner, provider)["paid"] == 1
+    assert [r[0] for r in provider.conn.execute("SELECT amount FROM orders")] == [4800000]
+    with pytest.raises(RunError, match="line 2"):
+        Runner(store, cfg, "new", path, options)
+
+
+def test_the_kind_of_a_line_is_read_in_any_case(tmp_path, cfg):
+    """"Invoice" was not "invoice", so the line skipped every invoice check: a changed bank account came back verified,
+    and a repeated invoice number was not noticed."""
+    lines = json.loads(INVOICES.read_text(encoding="utf-8"))
+    for line in lines:
+        line["kind"] = " Invoice "
+    got = run_fake(tmp_path, cfg, "caps", _batch(tmp_path, lines))
+    want = run_fake(tmp_path, cfg, "plain", INVOICES)
+    assert [r["status"] for r in got.items("caps")] == [r["status"] for r in want.items("plain")]
+    assert {r["kind"] for r in got.items("caps")} == {"invoice"}
+    assert {LineItem.from_dict(1, {"amount_inr": 5, "kind": k}).kind for k in ("bank", "Bank Line", "bank-line")} == {"bank_line"}
+
+
 def test_model_tokens_are_priced_in_rupees(tmp_path, cfg):
     """Regression: a broken price block once logged every Claude call at INR 0, so the cost cap ignored it."""
     from settlebot.ledger import Ledger

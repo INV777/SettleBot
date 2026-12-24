@@ -37,13 +37,27 @@ class RunError(Exception):
     pass
 
 
-def load_items(path: str | Path) -> tuple[list[LineItem], str]:
-    raw = Path(path).read_bytes()
-    data = json.loads(raw)
+class BatchError(RunError, ValueError):
+    """The input file can't be read as a batch. Raised before a run is created, so nothing is left half-started."""
+
+
+def load_items(path: str | Path, check: bool = True) -> tuple[list[LineItem], str]:
+    try:
+        raw = Path(path).read_bytes().decode("utf-8")
+        data = json.loads(raw.removeprefix("\ufeff"))
+    except OSError as e:
+        raise BatchError(f"can't open {path}: {e.strerror or e}") from e
+    except ValueError as e:
+        raise BatchError(f"{path} is not valid JSON: {e}") from e
     if isinstance(data, dict):  # tolerate {"lines": [...]} / {"items": [...]} wrappers
         data = data.get("lines") or data.get("items") or data.get("bank_lines") or data.get("invoices") or []
-    items = [LineItem.from_dict(i + 1, d) for i, d in enumerate(data)]
-    return items, sha256(raw.decode("utf-8"))
+    if not isinstance(data, list):
+        raise BatchError(f"{path} is not a list of lines")
+    try:
+        items = [LineItem.from_dict(i + 1, d, check) for i, d in enumerate(data)]
+    except ValueError as e:
+        raise BatchError(str(e)) from e
+    return items, sha256(raw)
 
 
 class Runner:
@@ -51,9 +65,9 @@ class Runner:
                  options: dict[str, Any] | None = None, decider=None):
         self.store, self.cfg, self.run_id = store, cfg, run_id
         self.options = options or {}
-        self.items, self.input_sha = load_items(input_path)
-
         existing = store.get_run(run_id)
+        self.items, self.input_sha = load_items(input_path, check=existing is None)
+
         if existing and existing["input_sha"] != self.input_sha:
             raise RunError(f"run-id '{run_id}' was started with a different input file; use a new run-id")
         store.create_run(run_id, self.input_sha, str(input_path), cfg)
@@ -140,7 +154,7 @@ class Runner:
         if inv_key:
             for r in self.store.q("SELECT line_no, raw_json FROM items WHERE run_id=? AND kind='invoice' "
                                   "AND line_no < ? ORDER BY line_no", (self.run_id, item.line_no)):
-                earlier = LineItem.from_dict(r["line_no"], json.loads(r["raw_json"]))
+                earlier = LineItem.from_dict(r["line_no"], json.loads(r["raw_json"]), check=False)
                 if invoice_number_key(earlier) == inv_key:
                     return {"duplicate_of_line": r["line_no"], "amount_differs": True,
                             "earlier_amount_inr": earlier.amount_inr, **self._unkeyed(item, r)}, []
@@ -151,7 +165,7 @@ class Runner:
     def _unkeyed(self, item: LineItem, earlier_row: Any) -> dict[str, Any]:
         """For an invoice held as a repeat of an earlier one's number when neither has a vendor ID: both lines' GSTINs,
         which are all that could tell their vendors apart, so the reason can say whether they do."""
-        earlier = LineItem.from_dict(earlier_row["line_no"], json.loads(earlier_row["raw_json"]))
+        earlier = LineItem.from_dict(earlier_row["line_no"], json.loads(earlier_row["raw_json"]), check=False)
         if (item.kind != "invoice" or not invoice_number(item) or str(item.vendor_id or "").strip()
                 or str(earlier.vendor_id or "").strip()):
             return {}
@@ -171,7 +185,7 @@ class Runner:
             return None
         for r in self.store.q("SELECT line_no, raw_json, status FROM items WHERE run_id=? AND kind='invoice' "
                               "AND line_no < ? ORDER BY line_no", (self.run_id, item.line_no)):
-            earlier = LineItem.from_dict(r["line_no"], json.loads(r["raw_json"]))
+            earlier = LineItem.from_dict(r["line_no"], json.loads(r["raw_json"]), check=False)
             if invoice_number(earlier) != number:
                 continue
             theirs = self._gstins(earlier)
@@ -566,6 +580,8 @@ def settle_run(runner: Runner, provider, ask=None, approver: str | None = None) 
             # The same line of the same file was paid (or its payment started) in another run: it is never paid here,
             # and nobody is asked to approve it (pending_actions), whatever this run's approvals or checks say.
             counts["paid_elsewhere" if other["status"] == "CREATED" else "paying_elsewhere"] += 1
+        elif it["kind"] == "invoice" and round(amount * 100) < 1:
+            counts["rejected"] += 1  # only in a run from before batches were checked: nothing of zero or less is ever sent
         elif it["kind"] == "invoice" and it["status"] == "VERIFIED":
             st, _ = approvals.state(store, cfg, run_id, key, "PAY", amount)
             # A re-check hold raised on the vendor after this invoice was verified (or approved) stops any new

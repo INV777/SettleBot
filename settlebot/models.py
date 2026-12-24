@@ -3,6 +3,8 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
+import re
 from dataclasses import asdict, dataclass, field
 from enum import Enum
 from typing import Any
@@ -22,6 +24,26 @@ HELD_STATUSES = {Status.CANNOT_VERIFY, Status.HELD_DUPLICATE, Status.HELD_FRAUD}
 
 def sha256(text: str) -> str:
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+KINDS = ("bank_line", "invoice")
+MAX_AMOUNT_INR = 1e12   # above any real payment, and well inside what the database can hold in paise
+
+
+def _amount(line_no: int, value: Any) -> float:
+    """The amount going out: a number of at least one paisa. A negative or zero invoice was verified and "paid"."""
+    try:
+        amount = math.nan if isinstance(value, bool) else float(value)
+    except (TypeError, ValueError, OverflowError):
+        amount = math.nan
+    if not math.isfinite(amount):
+        raise ValueError(f"line {line_no}: amount_inr is {value!r}; write it as a plain number, such as 118500.00")
+    if round(amount * 100) < 1:
+        raise ValueError(f"line {line_no}: amount_inr is {value!r}; a line is money going out, so it must be more than "
+                         "zero. Leave refunds, credit notes and money coming in out of the batch")
+    if amount > MAX_AMOUNT_INR:
+        raise ValueError(f"line {line_no}: amount_inr is {value!r}, which is too large to be a payment")
+    return amount
 
 
 @dataclass
@@ -46,17 +68,28 @@ class LineItem:
         return sha256(f"{input_sha}:{self.line_no}")[:32]
 
     @classmethod
-    def from_dict(cls, line_no: int, d: dict[str, Any]) -> LineItem:
+    def from_dict(cls, line_no: int, d: dict[str, Any], check: bool = True) -> LineItem:
+        """`check=False` is for a run started before these checks existed: it is read as it was then, so that it can
+        still be resumed and its good invoices paid."""
+        if not isinstance(d, dict):
+            raise ValueError(f"line {line_no}: expected an object with date, description and amount_inr")  # noqa: TRY004
         amount = d.get("amount_inr", d.get("amount"))
         if amount is None:
             raise ValueError(f"line {line_no}: missing amount_inr")
+        amount = _amount(line_no, amount) if check else float(amount)
         kind = d.get("kind") or ("invoice" if ("invoice_no" in d or "vendor_id" in d) else "bank_line")
+        # Every invoice check looks for exactly "invoice". "Invoice" used to skip them all, so a changed bank account
+        # came back verified.
+        kind = re.sub(r"[\s-]+", "_", str(kind).strip().lower())
+        kind = "bank_line" if kind == "bank" else kind
+        if check and kind not in KINDS:
+            raise ValueError(f"line {line_no}: kind is '{d['kind']}'; use {' or '.join(KINDS)}")
         return cls(
             line_no=line_no,
             kind=kind,
             date=str(d.get("date", "")),
             description=str(d.get("description", d.get("narration", ""))).strip(),
-            amount_inr=float(amount),
+            amount_inr=amount,
             raw=d,
             vendor_id=d.get("vendor_id"),
             invoice_no=d.get("invoice_no"),
