@@ -1,0 +1,28 @@
+# Settings for `python main.py check freight` and the Freight bills page. These are business settings, not law: set them
+# to what your transport contracts say.
+rules:
+  weight_tolerance_percent:
+    name: Weight difference not queried
+    value: 0.5
+    shown: up to 0.5% of the lorry receipt's weight
+    basis: Two weighbridges rarely agree to the kilogram. SettleBot's own starting value
+    source: Your own setting, in rules/freight.yaml
+    effective_from: 2026-12-25
+    checked_on: 2026-12-25
+  rupee_tolerance:
+    name: Rounding not queried
+    value: 1
+    shown: up to ₹1 a line
+    basis: Bills are often rounded to the rupee. SettleBot's own starting value
+    source: Your own setting, in rules/freight.yaml
+    effective_from: 2026-12-25
+    checked_on: 2026-12-25
+  same_places:
+    name: Two names for one place
+    value: {bangalore: bengaluru, bombay: mumbai, madras: chennai, calcutta: kolkata, gurgaon: gurugram, poona: pune,
+            baroda: vadodara, new delhi: delhi}
+    shown: Bangalore is Bengaluru, Bombay is Mumbai, and so on
+    basis: So a rate for Bengaluru is found for a trip to Bangalore
+    source: Your own setting, in rules/freight.yaml
+    effective_from: 2026-12-25
+    checked_on: 2026-12-25
