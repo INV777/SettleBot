@@ -99,6 +99,12 @@ chart_of_accounts:
   - {code: "6510", name: "Telecom and internet", keywords: [airtel, jio, vodafone, telecom, broadband]}
   - {code: "9999", name: "Suspense (needs review)", keywords: []}
 
+tally:
+  # Entries go to Tally as optional vouchers, which stay out of the books there until a person makes them regular.
+  bank_ledger: "Bank Account"   # the ledger bank lines were paid from, named exactly as in your Tally company
+  # An account code or payee here, and the ledger's exact name in Tally, for each one that isn't called the same there.
+  ledgers: {}                   # for example {"5110": "Transportation Charges", "Swiggy Limited": "Swiggy"}
+
 finance:
   # Our price, charged once per line finished without a person (billing.py, out/<run-id>/charges.jsonl). A run is
   # charged at the price in force when it started. Benchmark must carry a source before the finals.

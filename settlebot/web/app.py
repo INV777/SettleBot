@@ -41,6 +41,10 @@ from ..sources.base import LABELS
 from ..sources.crustdata import DEFAULT_CASSETTE, ReplayClient, search_name
 from ..spreadsheet import results_workbook
 from ..store import Store
+from ..tally import build as tally_entries
+from ..tally import file_name as tally_file_name
+from ..tally import to_json as tally_json
+from ..tally import to_xml as tally_xml
 from ..vendors import load_vendor_master
 from .guard import DOCS_PAGE, Guard, allowed_hosts
 from .workers import MODES, ROOT, Paths, Workers
@@ -602,6 +606,24 @@ def create_app(data_dir: str | Path | None = None, config_path: str | Path | Non
             raise HTTPException(404, "No stored response with that id in this run.")
         return {"evidence_id": evidence_id, "source": row["source"], "url": row["url"],
                 "retrieved_at": row["retrieved_at"], "body_sha256": row["body_sha256"], "body": row["body"][:400_000]}
+
+    def tally_for(run_id: str, owner: str | None) -> dict[str, Any]:
+        meta_or_404(run_id, owner)
+        try:
+            return tally_entries(store, cfg, run_id)
+        except ValueError as e:
+            raise HTTPException(409, str(e)) from e
+
+    @app.get("/api/runs/{run_id}/tally")
+    def tally_preview(run_id: str, owner: str | None = Depends(owner_dep)):
+        data = tally_for(run_id, owner)
+        return {**tally_json(data), "file_name": tally_file_name(run_id, data["sample"])}
+
+    @app.get("/api/runs/{run_id}/tally.xml")
+    def tally_file(run_id: str, owner: str | None = Depends(owner_dep)):
+        data = tally_for(run_id, owner)
+        return Response(tally_xml(data), media_type="application/xml", headers={"cache-control": "no-store",
+                        "content-disposition": f'attachment; filename="{tally_file_name(run_id, data["sample"])}"'})
 
     @app.get("/api/runs/{run_id}/results.xlsx")
     def results(run_id: str, owner: str | None = Depends(owner_dep)):

@@ -1069,7 +1069,8 @@ function renderRun(data) {
     </div>
     <table class="ledger lines">
       <caption class="small muted">Open a description to see the reason and its sources.${lines.some((l) => l.steps.some((s) => s.attempts > 1)) ? " An outlined check marks a step retried after the crash." : ""}
-        <button type="button" class="link" data-act="excel">Download all lines for Excel</button></caption>
+        <span class="run-links"><button type="button" class="link" data-act="excel">Download all lines for Excel</button>
+        <button type="button" class="link" data-act="tally">Send to Tally</button></span></caption>
       <thead><tr><th scope="col">Line</th><th scope="col" class="col-date">Date</th><th scope="col">Description</th>
         <th scope="col" class="num">Amount</th><th scope="col" class="col-steps">Checks</th><th scope="col">Verdict</th><th scope="col">Payee</th></tr></thead>
       <tbody>${lines.map((l) => {
@@ -1308,6 +1309,8 @@ main.addEventListener("click", async (e) => {
     } else if (btn.dataset.act === "excel") {
       await download(`/api/runs/${runId}/results.xlsx`, `settlebot-${runId}.xlsx`);
       toast("Results saved as an Excel file.");
+    } else if (btn.dataset.act === "tally") {
+      await showTally(runId);  // tally.js
     } else if (btn.dataset.act === "decide") {
       const name = approverName();
       if (!name) return;
