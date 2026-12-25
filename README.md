@@ -100,6 +100,6 @@ The invoice benchmarks come from [Pazy](https://www.pazy.io/blogs/outsource-ap-g
 
 ---
 
-Built by **DestructiblesYC** at ContextCon 05, BITS Pilani, on 22 Nov 2026. The [launch video](docs/media/settlebot-launch.mp4?raw=true) shows the original interface.
+Built by **DestructiblesYC** at ContextCon 05, BITS Pilani, on 22 Nov 2026. The [film](docs/media/settlebot-film.mp4?raw=true) shows what it does in just over a minute. The [first launch video](docs/media/settlebot-launch.mp4?raw=true) shows the original interface.
 
 [Hackathon release](https://github.com/INV777/Settlebot/releases/tag/Hackathon) · [Project notes](docs/project-notes.md) · [Architecture](docs/how-it-works.md) · [Generate the graphics](docs/readme/make_assets.py)
