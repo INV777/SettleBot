@@ -26,6 +26,15 @@ def load_vendor_master(cfg: dict[str, Any]) -> dict[str, dict[str, Any]]:
     return {str(v["vendor_id"]): v for v in rows}
 
 
+def vendors_by_name(master: dict[str, dict[str, Any]]) -> dict[str, str]:
+    """Vendor IDs by core name, for invoice lists that give no ID. A name that two vendors share is left out: such an
+    invoice waits for a person instead of going to one of them."""
+    ids: dict[str, set[str]] = {}
+    for vid, v in master.items():
+        ids.setdefault(core_name(v["legal_name"]), set()).add(vid)
+    return {name: vid for name, (vid, *others) in ids.items() if name and not others}
+
+
 def _acct(a: dict[str, Any] | None) -> tuple[str, str]:
     a = a if isinstance(a, dict) else {}
     return re.sub(r"\D", "", str(a.get("account_number", ""))), str(a.get("ifsc") or "").upper().strip()

@@ -32,7 +32,6 @@ from ..checks.web import router as checks_router
 from ..config import env, load_config, load_dotenv
 from ..importer import MAX_CELLS, analyse, read_tables
 from ..ledger import CALL_LABELS
-from ..lookalike import core_name
 from ..normalize import normalize_descriptor
 from ..people import People
 from ..pii_guard import mask_account
@@ -46,7 +45,7 @@ from ..tally import build as tally_entries
 from ..tally import file_name as tally_file_name
 from ..tally import to_json as tally_json
 from ..tally import to_xml as tally_xml
-from ..vendors import load_vendor_master
+from ..vendors import load_vendor_master, vendors_by_name
 from .guard import DOCS_PAGE, Guard, allowed_hosts
 from .workers import MODES, ROOT, Paths, Workers
 
@@ -146,8 +145,9 @@ def create_app(data_dir: str | Path | None = None, config_path: str | Path | Non
             return getattr(s, name)
 
     store = cast(Store, _StorePerThread())  # it hands every attribute on to this thread's Store
-    vendor_names = {vid: v["legal_name"] for vid, v in load_vendor_master(cfg).items()}
-    known_vendors = {core_name(name): vid for vid, name in vendor_names.items()}
+    vendor_master = load_vendor_master(cfg)
+    vendor_names = {vid: v["legal_name"] for vid, v in vendor_master.items()}
+    known_vendors = vendors_by_name(vendor_master)
     recorded = ReplayClient(DEFAULT_CASSETTE)  # what the "Recorded responses" mode can answer, for upload previews
 
     def owner_dep(x_settlebot_owner: str | None = Header(default=None)) -> str | None:

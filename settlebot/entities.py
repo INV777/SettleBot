@@ -25,10 +25,16 @@ def tokens(text: str) -> list[str]:
 
 def words(text: str) -> list[str]:
     """Like tokens, but a letter outside A-Z is part of its word. Used to tie a name to the descriptor, where tokens
-    would read "Café" as "CAF" and match the wrong word. canonical and the lookalike check stay on tokens."""
+    would read "Café" as "CAF" and match the wrong word. canonical and the lookalike check stay on tokens, except for a
+    name in another script, of which tokens would keep nothing."""
     kept = "".join(ch if ch.isalnum() or unicodedata.category(ch).startswith("M") else " "
                    for ch in unicodedata.normalize("NFC", text))
     return kept.upper().split()
+
+
+def _other_script(name: str) -> bool:
+    """Has a letter from outside the Latin alphabet, as "शर्मा ट्रेडर्स" does. Accented Latin letters don't count."""
+    return any(ch >= "\u0370" and ch.isalpha() and not unicodedata.name(ch, "").startswith("LATIN") for ch in name)
 
 
 def _trim(name: str) -> str:
@@ -101,4 +107,5 @@ def canonical(name: str) -> str:
     s = re.sub(r"\bPVT\.?\s+LTD\.?", "PRIVATE LIMITED", s)
     s = re.sub(r"\bLTD\.?(?=\s|$)", "LIMITED", s)
     s = re.sub(r"\bS\.?A\.?R\.?L\.?(?=\s|$)", "SARL", s)
-    return " ".join(tokens(s))
+    # tokens keep A-Z only, which would make every vendor named in Hindi or Tamil the same payee: an empty name.
+    return " ".join(words(s) if _other_script(s) else tokens(s))
