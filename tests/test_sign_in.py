@@ -89,12 +89,12 @@ def test_the_public_demo_never_asks(tmp_path, monkeypatch):
 def test_every_address_of_the_api_needs_a_session(app, staff):
     """Read from the app itself, so an address added later is covered too."""
     c, checked = TestClient(app, headers=PAGE), 0
-    for route in app.routes:
-        path = re.sub(r"\{[^}]+\}", "x", route.path)
-        for method in getattr(route, "methods", None) or ():
-            if path in ("/", "/healthz", "/api/session"):
+    for template, methods in app.openapi()["paths"].items():
+        path = re.sub(r"\{[^}]+\}", "x", template)
+        for method in methods:
+            if path == "/api/session":
                 continue
-            assert c.request(method, path).status_code == 401, (method, path)
+            assert c.request(method.upper(), path).status_code == 401, (method, path)
             checked += 1
     assert checked > 15
     assert c.get("/").status_code == c.get("/healthz").status_code == c.get("/static/app.js").status_code == 200
