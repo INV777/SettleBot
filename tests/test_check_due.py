@@ -108,3 +108,81 @@ def test_every_bill_that_is_not_held_is_in_one_week():
     assert res.bars and sum(b.paise for b in res.bars.bars) == sum(ln.cells[2].value for ln in res.lines if ln.group != "hold")
     assert res.headline == "₹10,10,830 to pay this week, ₹5,90,400 of it by law"
     assert "₹95,830 short" in res.summary
+
+
+@pytest.mark.parametrize("vendor, name, last, stamp", [
+    ("A,Micro,Manufacturing and trading,90,Yes", "A", date(2027, 1, 15), "Later"),            # a maker that also trades is covered
+    ("A,Micro,Services to retail chains,,No", "A", date(2026, 12, 16), "Pay now"),
+    ("A,Micro,Non-trading,,No", "A", date(2026, 12, 16), "Pay now"),
+    ("A,Medium,Services,90,Yes\nA,Micro,Services,,No", "A", date(2026, 12, 16), "Pay now"),   # listed twice: the strictest row
+    ("Sharma Pvt Ltd,Not registered,Services,90,Yes\nSharma & Co,Micro,Services,,No", "Sharma & Co", date(2026, 12, 16), "Pay now"),
+    ("श्याम ट्रेडर्स,Not registered,Services,90,Yes\nराम उद्योग,Micro,Manufacturing,,No", "राम उद्योग", date(2026, 12, 16), "Pay now"),
+    ("श्याम ट्रेडर्स,Not registered,Services,90,Yes", "राम उद्योग", date(2026, 12, 16), "Ask first"),
+    ("A,Micro,Services,9999999999,Yes", "A", date(2026, 12, 16), "Pay now"),                  # days nobody could have agreed
+])
+def test_nothing_hides_a_legal_date(vendor, name, last, stamp):
+    (line,) = check([f"{name},1,01-12-2026,01-12-2026,100000,"], vendor).lines
+    assert (pay_by(line), line.stamp) == (last, stamp), line.why
+
+
+def test_a_udyam_number_on_an_unregistered_vendor_is_a_question():
+    files = {"bills": HEADS["bills"] + "\nA,1,01-12-2026,01-12-2026,100000,", "vendors": "Vendor,Size,Activity,Udyam number,Credit days,Agreed in writing\n"
+             "A,Not registered,Services,UDYAM-XX-00-0000009,90,Yes"}
+    (line,) = run_check(CHECK, {k: Upload(f"{k}.csv", v.encode()) for k, v in files.items()}, TODAY).lines
+    assert line.stamp == "Ask first" and "Udyam number" in line.why[0]
+
+
+def test_a_vendor_that_grew_to_medium_may_keep_the_legal_date():
+    assert "three years" in " ".join(one("A,Medium,Services,90,Yes").why)
+
+
+@pytest.mark.parametrize("billed, accepted", [("01-12-2026", "01-12-2027"), ("01-12-2027", "")])
+def test_a_date_that_has_not_come_yet_is_not_a_late_deadline(billed, accepted):
+    line = one("A,Micro,Services,,No", billed=billed, accepted=accepted)
+    assert line.stamp == "Can't be read" and "hasn't come yet" in line.why[0]
+
+
+@pytest.mark.parametrize("status, stamp", [
+    ("Held for GST", "On hold"), ("HELD_FRAUD", "On hold"), ("Held: do not pay", "On hold"), ("Cannot verify", "On hold"), ("Under dispute", "On hold"),
+    ("Rejected", "On hold"), ("Paid", "Not counted"), ("Paid on 12 Dec", "Not counted"), ("Cancelled", "Not counted"),
+    ("Unpaid", "Pay now"), ("Not paid", "Pay now"), ("Part paid", "Pay now"), ("Paid in part", "Pay now"), ("Dispute resolved", "Pay now"),
+    ("Not on hold", "Pay now"), ("Approved", "Pay now"), ("Objection not resolved", "On hold"), ("On hold until GST is settled", "On hold"),
+    ("Paid 50%, balance pending", "Pay now"), ("Stop payment", "On hold")])
+def test_held_and_paid_bills_are_never_to_pay(status, stamp):
+    res = check([f"A,1,01-12-2026,01-12-2026,100000,{status}"], "A,Micro,Services,,No")
+    assert res.lines[0].stamp == stamp and res.headline.startswith("₹1,00,000" if stamp == "Pay now" else "Nothing")
+
+
+def test_a_bill_listed_twice_counts_once_and_a_credit_note_is_named():
+    bill = "A,1,01-12-2026,01-12-2026,100000,"
+    res = check([bill, bill, bill.replace("100000", "50000"), "A,CN1,05-12-2026,05-12-2026,-20000,"], "A,Micro,Services,,No")
+    assert res.headline.startswith("₹1,50,000 to pay")       # the 50,000 is another part of the bill
+    assert [ln.stamp for ln in res.lines].count("Not counted") == 1
+    assert "credit note" in res.lines[0].why[0] and "1 row can't be read" in res.summary
+
+
+def test_a_late_bill_from_last_tax_year_is_already_out_of_it():
+    why = " ".join(one("A,Micro,Services,,No", billed="01-02-2027", accepted="01-02-2027", as_of=date(2027, 4, 10)).why)
+    assert "31 Mar 2027" in why and "the year you pay it" in why and "2028" not in why
+
+
+def test_money_goes_to_the_law_first_and_has_to_be_there_on_the_day():
+    vendors = "A,Micro,Services,,No\nB,Not registered,Services,15,Yes"
+    bills = ["A,law,01-12-2026,01-12-2026,100000,", "B,own,01-12-2026,01-12-2026,40000,"]
+    enough = lambda res: {ln.cells[0].value: dict(ln.facts).get("Cash this week") for ln in res.lines}  # noqa: E731
+    assert enough(check(bills, vendors, ["21-12-2026,Bank balance,50000"])) == {"law": "Not enough", "own": "Not enough"}
+    # Money expected today is not the bank balance, and it does count.
+    res = check(bills, vendors, ["20-12-2026,Bank balance,10000", "21-12-2026,Customer,60000"])
+    assert "₹70,000 short" in res.summary
+    # Last day 22 December, money on the 27th.
+    res = check(["A,law,07-12-2026,07-12-2026,100000,"], vendors, ["21-12-2026,Bank balance,0", "27-12-2026,Customer,100000"])
+    assert "₹1,00,000 due by law needs money that comes in after its last day" in res.summary
+
+
+@pytest.mark.parametrize("cash, short", [
+    (["20-12-2026,Bank balance,10000", "21-12-2026,Bank balance,40000"], "₹60,000"),            # the newer balance replaces the older
+    (["15-12-2026,Old receipt,900000", "21-12-2026,Bank balance,40000"], "₹60,000"),           # already in the balance
+    (["21-12-2026,HDFC balance,10000", "21-12-2026,ICICI balance,40000"], "₹50,000"),          # two accounts
+])
+def test_the_bank_balance_is_the_row_that_says_so(cash, short):
+    assert f"is {short} short" in check(["A,1,01-12-2026,01-12-2026,100000,"], "A,Micro,Services,,No", cash).summary

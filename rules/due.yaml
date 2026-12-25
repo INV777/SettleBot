@@ -49,6 +49,14 @@ rules:
     source: https://www.dcmsme.gov.in/employ-corner/d/OM%20dated%2028th%20June%202024%20related%20to%20Payment%20to%20MSMEs.pdf
     effective_from: 2021-07-02
     checked_on: 2026-12-25
+  grown_years:
+    name: A small enterprise that grew to medium
+    value: 3
+    shown: keeps the benefits it had, delayed payments included, for 3 years from the day it grew
+    basis: Ministry of MSME notification S.O. 4926(E) of 18 October 2022, and its press note of 19 October 2022
+    source: https://udyamregistration.gov.in/docs/239737.pdf
+    effective_from: 2022-10-18
+    checked_on: 2026-12-25
   usual_days:
     name: Credit days when none are given
     value: 30
