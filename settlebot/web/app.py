@@ -28,6 +28,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from .. import approvals, billing, rechecks
+from ..checks.web import router as checks_router
 from ..config import env, load_config, load_dotenv
 from ..importer import analyse, read_tables
 from ..ledger import CALL_LABELS
@@ -474,7 +475,7 @@ def create_app(data_dir: str | Path | None = None, config_path: str | Path | Non
         pending = [{"line": p["item"]["line_no"], "action": p["action"], "amount_inr": p["amount_inr"],
                     "need": p["need"],
                     "have": [{"approver": h["approver"], "decision": h["decision"]} for h in p["have"]]}
-                   | ({"posts_to": p["posts_to"]} if p["action"] == "RELEASE_HOLD" else {})
+                   | ({"posts_to": p["posts_to"]} if p["action"] == "RELEASE_HOLD" else {"tds": p.get("tds")})
                    for p in approvals.pending_actions(store, cfg, run_id)]
         ue = unit_economics(report, cfg)
         retried = store.one("SELECT COALESCE(SUM(attempts - 1), 0) AS n FROM steps WHERE run_id=?", (run_id,))["n"]  # ty: ignore[not-subscriptable]
@@ -612,6 +613,8 @@ def create_app(data_dir: str | Path | None = None, config_path: str | Path | Non
         return Response(body, media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
                         headers={"content-disposition": f'attachment; filename="settlebot-{run_id}.xlsx"',
                                  "cache-control": "no-store"})
+
+    app.include_router(checks_router(DEMO_MAX_FILE_BYTES // 4 if demo else LOCAL_MAX_FILE_BYTES))  # settlebot/checks
 
     # ---- page -------------------------------------------------------------------
     app.mount("/static", StaticFiles(directory=STATIC), name="static")

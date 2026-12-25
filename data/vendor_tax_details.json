@@ -1,0 +1,11 @@
+{
+  "_comment": "INVENTED tax details for the demo vendors, for the TDS line shown before a payment is approved. No PAN here is real. Replace with the client's own records. small_transporter_year is the tax year of a declaration of 10 or fewer goods carriages. billed_this_year_inr counts bills booked before this run, and without_tds_inr the part of them no TDS was taken on.",
+  "vendors": [
+    {"vendor_id": "V001", "pan": "ZZZCV0001A", "work": "Freight", "small_transporter_year": null,
+     "billed_this_year_inr": 0, "without_tds_inr": 0},
+    {"vendor_id": "V002", "pan": "ZZZCT0002B", "work": "Freight", "small_transporter_year": null,
+     "billed_this_year_inr": 91000, "without_tds_inr": 91000},
+    {"vendor_id": "V003", "pan": null, "work": "Cloud hosting", "small_transporter_year": null,
+     "billed_this_year_inr": 0, "without_tds_inr": 0}
+  ]
+}
