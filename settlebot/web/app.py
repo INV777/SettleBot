@@ -28,6 +28,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from .. import approvals, billing, rechecks
+from ..checks.web import router as checks_router
 from ..config import env, load_config, load_dotenv
 from ..importer import analyse, read_tables
 from ..ledger import CALL_LABELS
@@ -612,6 +613,8 @@ def create_app(data_dir: str | Path | None = None, config_path: str | Path | Non
         return Response(body, media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
                         headers={"content-disposition": f'attachment; filename="settlebot-{run_id}.xlsx"',
                                  "cache-control": "no-store"})
+
+    app.include_router(checks_router(DEMO_MAX_FILE_BYTES // 4 if demo else LOCAL_MAX_FILE_BYTES))  # settlebot/checks
 
     # ---- page -------------------------------------------------------------------
     app.mount("/static", StaticFiles(directory=STATIC), name="static")

@@ -1,0 +1,43 @@
+# Rules for `python main.py check gstr2b` and the GST credit page. Each has its source, when it came into force, and the day
+# someone last read the source. If a rule changes, change it here and set both dates.
+rules:
+  in_gstr2b:
+    name: Credit needs the invoice in GSTR-2B
+    value: true
+    shown: "no GSTR-2B entry, no credit yet"
+    basis: CGST Act section 16(2)(aa) and CGST Rules rule 36(4)
+    source: https://taxinformation.cbic.gov.in/content-page/explore-rules/1000123/1000001
+    effective_from: 2022-01-01
+    checked_on: 2026-12-25
+  last_claim:
+    name: Last day to take credit
+    value: {month: 11, day: 30}
+    shown: 30 November after the financial year ends, or the annual return if you file it earlier
+    basis: CGST Act section 16(4)
+    source: https://indiacode.gov.in/server/api/core/bitstreams/ab59ae7d-dcb8-40e1-83c5-4e1ccc46821b/content
+    effective_from: 2022-10-01
+    checked_on: 2026-12-25
+  pay_within_days:
+    name: Pay the supplier within
+    value: 180
+    shown: 180 days of the invoice date, or give the credit back with interest until you pay
+    basis: CGST Act section 16(2), second proviso, and CGST Rules rule 37. Not for reverse charge
+    source: https://taxinformation.cbic.gov.in/content/html/tax_repository/gst/rules/cgst_rules/active/chapter5/rule37_v1.00.html
+    effective_from: 2022-10-01
+    checked_on: 2026-12-25
+  not_available:
+    name: Credit shown as not available
+    value: true
+    shown: when it is too late under section 16(4), or the supply was in the supplier's state and you are in another
+    basis: GST portal help, Form GSTR-2B, "What are the different scenarios where ITC is not available"
+    source: https://tutorial.gst.gov.in/userguide/returns/FAQ_gstr2b.htm
+    effective_from: 2020-08-01
+    checked_on: 2026-12-25
+  rupee_tolerance:
+    name: Tax difference not queried
+    value: 1
+    shown: up to ₹1 an invoice
+    basis: Rounding. SettleBot's own starting value
+    source: Your own setting, in rules/gstr2b.yaml
+    effective_from: 2026-12-25
+    checked_on: 2026-12-25
