@@ -220,14 +220,9 @@ def test_the_console_names_the_problem_instead_of_a_crash(batch, tmp_path):
     from settlebot.web.app import create_app
     store, _, runner = batch(2)
     settle_run(runner, Provider(tmp_path / "p.db", {1: REFUSED}))
+    (tmp_path / "console").mkdir()
+    store.conn.execute("VACUUM INTO ?", (str(tmp_path / "console" / "console.db"),))
     app = create_app(data_dir=tmp_path / "console", demo=False, seed=False)
-    paths = app.state.paths
-    store.conn.execute("VACUUM INTO ?", (str(tmp_path / "copy.db"),))
-    store.close()
-    paths.db.unlink()
-    for f in paths.db.parent.glob("console.db-*"):
-        f.unlink()
-    (tmp_path / "copy.db").rename(paths.db)
     app.state.workers.save_meta({"run_id": "f1", "label": "x", "mode": "fixtures", "input_path": str(tmp_path / "in.json"),
                                  "lines": 2, "created_at": "2026-12-25T00:00:00", "pay_provider": "fake"})
     with TestClient(app) as client:
