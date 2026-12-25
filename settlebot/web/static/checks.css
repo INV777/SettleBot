@@ -1,0 +1,125 @@
+/* Checks pages (checks.js). Colors, type and controls come from style.css. */
+.sections { display: flex; gap: .35rem; }
+.sections a { padding: .4rem .7rem; border-radius: 8px; color: var(--muted); font-size: .875rem; font-weight: 600; text-decoration: none; }
+.sections a:hover { color: var(--ink); }
+.sections a[aria-current] { color: var(--accent); background: var(--tint); }
+
+.check-list { list-style: none; padding: 0; margin-top: 1.75rem; display: grid; gap: 1rem;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 24rem), 1fr)); }
+.check-list li { position: relative; display: flex; align-items: center; gap: 1rem; padding: 1.35rem; transition: border-color var(--ease); }
+.check-list li:hover { border-color: var(--accent); }
+.check-list li > div { flex: 1; min-width: 0; }
+.check-list li > svg { color: var(--muted); }
+.check-list a { color: var(--ink); font-weight: 600; font-size: 1.0625rem; text-decoration: none; }
+.check-list a::after { content: ""; position: absolute; inset: 0; }
+.check-list p { margin-top: .3rem; font-size: .875rem; color: var(--muted); }
+
+.check-form fieldset { margin-top: 1.4rem; }
+.check-form .batch { flex: 0 1 auto; padding-inline: 1.1rem; }
+.check-form .hint { margin-top: .75rem; }
+#own { padding: 1.35rem; margin-top: 1rem; }
+#own > p:first-child { margin-top: 0; }
+.own-files { display: grid; gap: 1.2rem 1.5rem; margin: 1.2rem 0; grid-template-columns: repeat(auto-fit, minmax(min(100%, 17rem), 1fr)); }
+.own-files input[type="file"] { padding: .35rem; }
+#check-result[aria-busy] { opacity: .55; }
+
+/* The answer first: one sentence, and where the money ended up */
+.verdict-panel { margin-top: 1.5rem; padding: 1.75rem; background: linear-gradient(102deg, #141927 27%, #171c3d); border-color: #303650; }
+.verdict-panel .mode { margin: 0; }
+#check-headline { font-size: 2rem; margin: .5rem 0 .55rem; max-width: 26ch; }
+#check-headline em { font-style: normal; }
+#check-headline .neutral { color: inherit; }
+.share { display: flex; gap: 2px; height: .8rem; margin-top: 1.4rem; }
+.share i { flex: 1 1 0; min-width: 5px; background: currentColor; }
+.share i:first-child { border-radius: 4px 0 0 4px; }
+.share i:last-child { border-radius: 0 4px 4px 0; }
+.share i:only-child { border-radius: 4px; }
+.shares { display: flex; flex-wrap: wrap; gap: .6rem; margin-top: 1rem; }
+.shares button { flex-direction: column; align-items: flex-start; justify-content: flex-start; gap: .2rem; padding: .7rem .9rem; text-align: left; background: var(--panel); }
+.shares button[aria-pressed="true"] { border-color: var(--accent); background: var(--tint); }
+.shares .result { color: var(--soft); font-size: .84375rem; }
+.shares .result::before { color: var(--accent); }
+.shares .good::before, .share .good, .check-bars .good { color: var(--mint); }
+.shares .warn::before, .share .warn, .check-bars .warn { color: var(--amber); }
+.shares .bad::before, .share .bad, .check-bars .bad { color: var(--red); }
+.share .neutral, .check-bars .neutral { color: #7c86da; }
+.shares b { color: var(--ink); font-size: 1.1875rem; }
+.shares small { font-weight: 400; }
+
+.check-lines, .check-extra { margin-top: 1.25rem; }
+.check-lines td, .check-lines th { padding-inline: .85rem; }
+.check-lines td:first-child, .check-lines th:first-child { padding-left: 1.35rem; }
+.check-lines .breakdown:empty { display: none; }
+.check-lines .tally > button { margin-left: auto; }
+.check-row { cursor: pointer; }
+.check-row:hover { background: #1b2032; }
+.check-row:has([aria-expanded="true"]) { background: #1d2239; }
+button.link.expand { color: var(--ink); text-decoration: none; justify-content: start; gap: .4rem; }
+.expand svg { color: var(--accent); width: 1rem; transition: transform var(--ease); }
+.expand[aria-expanded="true"] svg { transform: rotate(90deg); }
+.expand + small { padding-left: 1.4rem; }
+.check-lines .detail p + p { margin-top: .6rem; }
+.check-lines .detail h3 + p { margin-top: .45rem; }
+
+.more-lines { padding: 1.1rem 1.35rem; border-top: 1px solid var(--line); font-size: .875rem; }
+.check-extra { padding: 1.5rem; }
+.check-extra h2 + .hint { margin-top: .35rem; }
+.detail .check-grid td { display: table-cell; background: none; }
+.check-grid td { overflow-wrap: break-word; }
+.check-grid td:first-child { overflow-wrap: normal; }
+.check-grid .whole { white-space: nowrap; }
+.check-grid caption { text-align: left; padding-bottom: .8rem; color: var(--ink); font-size: 1.4rem; font-weight: 600; letter-spacing: -.035em; }
+.check-grid th, .check-grid td { padding: .7rem .8rem; }
+.check-grid th:first-child, .check-grid td:first-child { padding-left: 0; }
+.check-grid + .hint, .scroll + .hint { margin-top: .75rem; }
+.check-grid.compare { margin-top: 1rem; background: var(--raised); border-radius: 8px; }
+.check-grid.compare th, .check-grid.compare td { padding: .55rem .8rem; }
+.check-grid.compare td:first-child { color: var(--muted); }
+.check-grid .tint { font-weight: 600; }
+.check-grid .tint.good { color: var(--mint); }
+.check-grid .tint.warn { color: var(--amber); }
+.check-grid .tint.bad { color: var(--red); }
+
+.letter { border-top: 1px solid var(--line); margin-top: 1rem; padding-top: 1rem; }
+.letter pre { white-space: pre-wrap; overflow-wrap: anywhere; font-family: inherit; line-height: 1.65; color: var(--soft);
+  background: var(--field); padding: 1rem; border-radius: 8px; margin: .8rem 0; font-size: .875rem; }
+.check-extra .missing { font-size: .875rem; color: var(--soft); }
+.check-extra .missing li + li { margin-top: .4rem; }
+.check-rules { list-style: none; padding: 0; margin-top: 1rem; display: grid; gap: .9rem; font-size: .875rem; }
+.check-rules b, .check-rules span { display: block; }
+.check-rules span { color: var(--muted); margin-top: .15rem; }
+.costs + .hint { margin-top: 1.25rem; }
+
+.check-bars { list-style: none; padding: 0; margin-top: 1.1rem; display: grid; gap: .8rem; }
+.check-bars li { display: grid; grid-template-columns: 9.5rem 1fr 8.5rem 13rem; gap: 1rem; align-items: center; font-size: .875rem; color: var(--soft); }
+.check-bars .track { height: .8rem; }
+.check-bars i { display: block; height: 100%; min-width: 2px; background: currentColor; border-radius: 0 4px 4px 0; }
+.check-bars b { color: var(--ink); text-align: right; }
+
+@media (max-width: 59rem) {
+  .check-lines > table > thead { position: absolute; overflow: hidden; width: 1px; height: 1px; clip-path: inset(50%); }
+  .check-lines > table, .check-lines > table > tbody, .check-lines .detail:not([hidden]), .check-lines .detail > td { display: block; }
+  .check-lines .check-row { display: grid; grid-template-columns: 1fr 1fr; gap: .7rem 1rem; padding: 1.1rem 1.35rem; border-top: 1px solid var(--line); }
+  .check-lines .check-row td, .check-lines .check-row td:first-child { display: block; padding: 0; border: 0; text-align: left; white-space: normal; }
+  .check-lines .check-row .verdict { grid-area: 1 / 2; text-align: right; }
+  .check-lines .check-row td:not(:first-child, .verdict)::before { content: attr(data-label); display: block; font-size: .8rem; font-weight: 400; color: var(--muted); }
+  .check-bars li { grid-template-columns: 1fr auto; gap: .35rem 1rem; }
+  .check-bars .track, .check-bars small { grid-column: 1 / -1; order: 1; }
+}
+@media (max-width: 40rem) {
+  .bar:has(.sections) { flex-wrap: wrap; row-gap: 0; }
+  .sections { order: 5; flex-basis: 100%; padding-bottom: .5rem; }
+  .verdict-panel, .check-extra, #own { padding: 1.15rem; }
+  #check-headline { font-size: 1.5rem; }
+  .check-grid.compare { font-size: .8125rem; }
+  .check-grid.compare th, .check-grid.compare td { padding: .5rem; }
+  .shares { display: grid; grid-template-columns: 1fr 1fr; gap: .5rem; }
+  .shares button { padding: .65rem .7rem; min-width: 0; }
+  .shares .result { gap: .35rem; align-items: baseline; }
+  .shares b { font-size: 1rem; }
+  .check-form .batch { flex: 1 1 0; flex-direction: row; font-size: .875rem; padding: .7rem .6rem; }
+  .check-form .batch span { min-height: 0; max-width: none; }
+  .check-lines .check-row { padding: 1rem; }
+  .check-lines .detail > td { padding: 1rem; }
+}
+@media (forced-colors: active) { .share i, .check-bars i { forced-color-adjust: none; } }

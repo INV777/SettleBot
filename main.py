@@ -6,6 +6,7 @@
   python main.py report --run-id oct-2026-run1                # print the audit report again
   python main.py recheck                                      # re-check every vendor (run it on a schedule)
   python main.py holds                                        # vendors held by a re-check; --clear one
+  python main.py check                                        # checks on your own files; pays nothing
 
 Re-running the same command with the same --run-id resumes after a crash: finished steps are
 skipped, cached source responses are reused, and nothing is posted or paid twice.
@@ -54,6 +55,9 @@ def main(argv: list[str] | None = None) -> int:
     argv = list(sys.argv[1:] if argv is None else argv)
     if argv and argv[0].endswith(".json"):
         argv = ["run"] + argv
+    if argv and argv[0] == "check":  # settlebot/checks: its own options, and no run, database or payment
+        from settlebot.checks.cli import main as check_files
+        return check_files(argv[1:])
 
     ap = argparse.ArgumentParser(prog="settlebot", description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -89,6 +93,8 @@ def main(argv: list[str] | None = None) -> int:
     g.add_argument("--no", action="store_true")
     apr.add_argument("--reason", default=None)
     _common(apr)
+
+    sub.add_parser("check", help="compare your own files before paying (python main.py check lists the checks)")
 
     con = sub.add_parser("console", help="start the web console (http://127.0.0.1:8000)")
     con.add_argument("--host", default="127.0.0.1")
