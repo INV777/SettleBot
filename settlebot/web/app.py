@@ -648,9 +648,9 @@ def create_app(data_dir: str | Path | None = None, config_path: str | Path | Non
     @app.get("/api/runs/{run_id}/results.xlsx")
     def results(run_id: str, owner: str | None = Depends(owner_dep)):
         meta = meta_or_404(run_id, owner)
-        if store.get_run(run_id) is None:
-            raise HTTPException(409, "This run has no lines yet. Try again in a moment.")
         items = store.items(run_id)
+        if len(items) < (meta.get("lines") or 1):     # the worker saves them one by one as it starts
+            raise HTTPException(409, "This run's lines are still being loaded. Try again in a moment.")
         facts = [("Run", meta.get("label") or run_id), ("Run ID", run_id), ("Started", meta.get("created_at")),
                  ("Data used", MODES.get(meta["mode"], meta["mode"]))]
         body = results_workbook(build_report(store, run_id), line_outcomes(store, cfg, run_id, items), items, facts)

@@ -108,3 +108,19 @@ def test_the_console_gives_a_private_run_only_to_its_owner(tmp_path, monkeypatch
             time.sleep(0.1)
         assert got.headers["content-disposition"].endswith('.xlsx"') and rows_of(got.content)[0]["Description"] == "SWIGGY"
         assert c.get("/api/runs/none/results.xlsx", headers=mine).status_code == 404
+
+
+def test_the_file_waits_until_every_line_of_the_run_is_saved(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr("settlebot.web.workers.Workers.start", lambda *a, **k: None)     # the test plays the worker
+    app = create_app(data_dir=tmp_path / "data", config_path=ROOT / "config.yaml", demo=False)
+    lines = [{"date": "2026-10-03", "description": f"SWIGGY {n}", "amount_inr": 10} for n in (1, 2)]
+    with TestClient(app) as c:
+        run_id = c.post("/api/runs", json={"lines": lines, "mode": "replay"}).json()["run_id"]
+        url, store = f"/api/runs/{run_id}/results.xlsx", Store(app.state.paths.db)
+        assert c.get(url).status_code == 409
+        store.create_run(run_id, "sha", "in.json", {})
+        for n, line in enumerate(lines, 1):
+            assert c.get(url).status_code == 409           # an Excel file with lines missing would look complete
+            store.upsert_item(run_id, f"key{n}", n, "bank_line", line)
+        assert [r["Description"] for r in rows_of(c.get(url).content)] == ["SWIGGY 1", "SWIGGY 2"]
