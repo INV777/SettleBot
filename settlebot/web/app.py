@@ -125,7 +125,7 @@ def create_app(data_dir: str | Path | None = None, config_path: str | Path | Non
     config_path = Path(config_path or ROOT / "config.yaml")
     cfg = load_config(config_path)
     workers = Workers(paths, config_path, keyless=demo)
-    Store(paths.db)  # create the schema once, before any request
+    Store(paths.db, separate_runs=demo)  # create the schema once, before any request
     local = threading.local()  # SQLite connections can't cross threads; FastAPI serves from a pool
 
     class _StorePerThread:

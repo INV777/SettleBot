@@ -107,6 +107,13 @@ def main(argv: list[str] | None = None) -> int:
     rc.add_argument("--check-id", default=None, help="resume a re-check pass that was cut off")
     _common(rc)
 
+    aud = sub.add_parser("audit", help="check that nothing but SettleBot changed its decisions, postings and payments")
+    aud.add_argument("--run-id", default=None, help="also list what happened in this run")
+    aud.add_argument("--seen", metavar="SEAL", default=None, help="a last seal you noted earlier; it must still be in the trail")
+    aud.add_argument("--accept", metavar="WHY", default=None, help="take every edit found as right, recorded under your name")
+    aud.add_argument("--approver", default=None, help="name recorded with --accept (default: OS user)")
+    _common(aud)
+
     hl = sub.add_parser("holds", help="list vendors held by a re-check, or clear one after checking with them")
     hl.add_argument("--clear", metavar="VENDOR_ID", help="clear every open hold on this vendor")
     hl.add_argument("--reason", default=None, help="why the hold can be cleared (required with --clear)")
@@ -129,6 +136,9 @@ def main(argv: list[str] | None = None) -> int:
         return _recheck(args, cfg, store)
     if args.cmd == "holds":
         return _holds(args, store)
+    if args.cmd == "audit":
+        from settlebot import audit
+        return audit.command(store.conn, args.run_id, args.seen, args.approver or getpass.getuser(), args.accept)
     if args.cmd != "run":
         return _batch(args, cfg, store)
     try:
@@ -163,6 +173,12 @@ def _batch(args, cfg, store) -> int:
         runner.run()
         billing.meter(store, cfg, args.run_id)  # charge what verification finished, before any payment step can fail
         if args.pay:
+            from settlebot import audit
+            changed = [] if args.separate_runs else audit.check(store.conn)
+            if changed:
+                print(f"payment error: nothing was paid. The audit trail doesn't match: {changed[0]}. "
+                      "See: python main.py audit", file=sys.stderr)
+                return 3
             options.update({"pay_provider": args.pay_provider, "fake_remote_db": args.fake_remote_db})
             try:
                 provider = build_provider(cfg, options)
