@@ -1,0 +1,59 @@
+# Rules for `python main.py check due` and the What to pay this week page. If a rule changes, change it here and set both dates.
+rules:
+  days_no_agreement:
+    name: Pay a micro or small enterprise within
+    value: 15
+    shown: 15 days of accepting the goods or service, when there is no written agreement
+    basis: MSMED Act, 2006, sections 15 and 2(b)
+    source: https://indiacode.gov.in/server/api/core/bitstreams/0a6e666f-ea51-4b64-b92c-74fae64c80b7/content
+    effective_from: 2006-10-02
+    checked_on: 2026-12-25
+  days_at_most:
+    name: Longest credit you can agree with one
+    value: 45
+    shown: 45 days from acceptance, whatever the agreement says
+    basis: MSMED Act, 2006, section 15, proviso
+    source: https://indiacode.gov.in/server/api/core/bitstreams/0a6e666f-ea51-4b64-b92c-74fae64c80b7/content
+    effective_from: 2006-10-02
+    checked_on: 2026-12-25
+  interest_times:
+    name: Interest on a late payment to one
+    value: 3
+    shown: three times the RBI's bank rate, compounded monthly. It can't be deducted from income (section 23)
+    basis: MSMED Act, 2006, section 16
+    source: https://indiacode.gov.in/server/api/core/bitstreams/0a6e666f-ea51-4b64-b92c-74fae64c80b7/content
+    effective_from: 2006-10-02
+    checked_on: 2026-12-25
+  bank_rate:
+    name: RBI's bank rate
+    # Add a line at the top each time the RBI changes it. Days before the oldest line can't be priced.
+    value: {2026-12-04: 6.25, 2026-10-07: 5.75, 2025-12-05: 5.50}
+    shown: 6.25% from 4 Dec 2026, 5.75% from 7 Oct 2026, 5.50% from 5 Dec 2025
+    basis: Reserve Bank of India, monetary policy statements
+    source: https://www.rbi.org.in/Scripts/BS_PressReleaseDisplay.aspx?prid=64116
+    effective_from: 2026-12-04
+    checked_on: 2026-12-25
+  expense_when_paid:
+    name: A late payment counts as an expense only when paid
+    value: true
+    shown: "the amount is not an expense of this tax year if it is still unpaid on 31 March"
+    basis: Income-tax Act, 2025, section 37(2)(g) (was section 43B(h))
+    source: https://www.incometaxindia.gov.in/w/section-37-176
+    effective_from: 2026-04-01
+    checked_on: 2026-12-25
+  traders:
+    name: Traders are outside this rule
+    value: [trading, trader, retail, wholesale]
+    shown: a retail or wholesale trader's Udyam registration doesn't bring the 45-day rule
+    basis: Ministry of MSME office memorandum of 28 June 2024
+    source: https://www.dcmsme.gov.in/employ-corner/d/OM%20dated%2028th%20June%202024%20related%20to%20Payment%20to%20MSMEs.pdf
+    effective_from: 2021-07-02
+    checked_on: 2026-12-25
+  usual_days:
+    name: Credit days when none are given
+    value: 30
+    shown: 30 days from the bill date, for vendors the law doesn't cover
+    basis: SettleBot's own starting value
+    source: Your own setting, in rules/due.yaml
+    effective_from: 2026-12-25
+    checked_on: 2026-12-25
