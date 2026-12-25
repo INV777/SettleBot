@@ -18,7 +18,7 @@ import os
 import sys
 from pathlib import Path
 
-from settlebot import approvals, billing, rechecks
+from settlebot import approvals, billing, rechecks, tally
 from settlebot.config import ConfigError, load_config, load_dotenv
 from settlebot.payments import PaymentError, build_provider, paid_in_another_run
 from settlebot.report import (
@@ -100,6 +100,7 @@ def main(argv: list[str] | None = None) -> int:
     rep = sub.add_parser("report", help="print the audit report for a run")
     rep.add_argument("--run-id", required=True)
     rep.add_argument("--excel", metavar="FILE", help="also write the results to this .xlsx file")
+    rep.add_argument("--tally", metavar="FILE", help="also write the posted entries to this .xml file, for Tally to import")
     _common(rep)
 
     rc = sub.add_parser("recheck", help="re-check every vendor's status; hold the vendors that changed")
@@ -259,6 +260,15 @@ def _batch(args, cfg, store) -> int:
             print(f"error: can't write {args.excel}: {e.strerror}. If it is open in Excel, close it first.", file=sys.stderr)
             return 2
         print(f"excel: {args.excel}")
+    if getattr(args, "tally", None):
+        try:
+            data = tally.build(store, cfg, args.run_id)
+            Path(args.tally).write_bytes(tally.to_xml(data))
+        except (ValueError, OSError) as e:
+            print(f"error: can't write {args.tally}: {e}", file=sys.stderr)
+            return 2
+        print(f"tally: {args.tally} ({len(data['vouchers'])} optional vouchers, {len(data['left_out'])} lines left out"
+              f"{'; sample data, for a test company only' if data['sample'] else ''})")
     print(f"charges: {charges}")
     return 0
 
