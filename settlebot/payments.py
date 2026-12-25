@@ -87,16 +87,22 @@ class RazorpayOrders(Provider):
             raise PaymentError(str(why or f"Razorpay answered HTTP {r.status_code}")[:200], refused=r.status_code == 400)
         return body
 
+    def _orders(self, receipt: str, count: int) -> list[dict]:
+        """The orders listed for a receipt. An answer without a list isn't "no order": taken so, a second would be placed."""
+        data = self._req("GET", "/orders", params={"receipt": receipt, "count": count})
+        items = data.get("items") if isinstance(data, dict) else None
+        if not isinstance(items, list) or not all(isinstance(o, dict) for o in items):
+            raise PaymentError("Razorpay's answer could not be read")
+        return items
+
     def find_by_receipt(self, receipt: str) -> dict | None:
-        data = self._req("GET", "/orders", params={"receipt": receipt, "count": 5})
-        for o in data.get("items", []):
+        for o in self._orders(receipt, 5):
             if o.get("receipt") == receipt:
                 return o
         return None
 
     def order_count(self, receipt: str) -> int:
-        data = self._req("GET", "/orders", params={"receipt": receipt, "count": 100})
-        return sum(o.get("receipt") == receipt for o in data.get("items", []))
+        return sum(o.get("receipt") == receipt for o in self._orders(receipt, 100))
 
     def create(self, receipt: str, amount_paise: int, notes: dict[str, str]) -> dict:
         return self._req("POST", "/orders", json={"amount": amount_paise, "currency": self.currency,

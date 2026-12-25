@@ -193,6 +193,18 @@ def test_only_a_bad_request_counts_as_a_refusal(monkeypatch, reply, refused, say
     assert e.value.refused is refused
 
 
+@pytest.mark.parametrize("answer", ["{}", "[]", '{"items": null}', '{"items": [1]}', '{"entity": "order"}'])
+def test_an_order_list_that_cannot_be_read_never_means_no_order(monkeypatch, answer):
+    """Read as "none", it placed a second order after an answer that was lost."""
+    monkeypatch.setenv("RAZORPAY_KEY_ID", "rzp_test_x")
+    monkeypatch.setenv("RAZORPAY_KEY_SECRET", "not-a-real-secret")
+    monkeypatch.setattr(payments.requests, "request", lambda *a, **k: _Reply(200, json.loads(answer)))
+    for ask in (RazorpayOrders({}).find_by_receipt, RazorpayOrders({}).order_count):
+        with pytest.raises(PaymentError, match="could not be read") as e:
+            ask("sb_1")
+        assert e.value.refused is False
+
+
 def test_an_answer_of_the_wrong_shape_is_no_answer(batch, tmp_path, monkeypatch):
     _, _, runner = batch(2)
     provider = Provider(tmp_path / "p.db")
