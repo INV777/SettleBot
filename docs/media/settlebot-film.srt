@@ -1,0 +1,115 @@
+1
+00:00:00,780 --> 00:00:02,620
+One of these invoices is a fake.
+
+2
+00:00:02,660 --> 00:00:04,108
+You have three seconds.
+
+3
+00:00:07,350 --> 00:00:08,210
+Time's up.
+
+4
+00:00:08,250 --> 00:00:09,458
+It was one letter.
+
+5
+00:00:11,500 --> 00:00:12,653
+People miss it.
+
+6
+00:00:12,750 --> 00:00:14,072
+SettleBot doesn't.
+
+7
+00:00:16,980 --> 00:00:18,330
+Meet SettleBot.
+
+8
+00:00:18,900 --> 00:00:20,324
+It proves who you're paying.
+
+9
+00:00:20,850 --> 00:00:22,294
+Then it pays them once.
+
+10
+00:00:22,980 --> 00:00:25,345
+This line from the bank could be anyone.
+
+11
+00:00:26,050 --> 00:00:30,293
+SettleBot finds the company, and shows you the sentence that proves it.
+
+12
+00:00:32,560 --> 00:00:34,915
+And when there's no proof, it doesn't guess.
+
+13
+00:00:37,230 --> 00:00:38,440
+New bank account?
+
+14
+00:00:38,480 --> 00:00:39,264
+Held.
+
+15
+00:00:39,560 --> 00:00:40,840
+Same invoice twice?
+
+16
+00:00:40,880 --> 00:00:41,621
+Held.
+
+17
+00:00:42,030 --> 00:00:43,240
+Copycat email?
+
+18
+00:00:43,280 --> 00:00:44,057
+Held.
+
+19
+00:00:44,550 --> 00:00:47,328
+Nothing is paid until a person says yes.
+
+20
+00:00:47,700 --> 00:00:49,259
+Big payments need two.
+
+21
+00:00:50,550 --> 00:00:52,001
+Now, pull the plug.
+
+22
+00:00:52,180 --> 00:00:53,925
+Right in the middle of a payment.
+
+23
+00:00:56,750 --> 00:00:59,788
+It wakes up, checks what already happened, and pays once.
+
+24
+00:01:00,480 --> 00:01:01,583
+Only once.
+
+25
+00:01:02,550 --> 00:01:04,716
+A hundred and twenty tricky lines.
+
+26
+00:01:04,860 --> 00:01:06,537
+A hundred and nineteen right.
+
+27
+00:01:06,850 --> 00:01:08,091
+None unsafe.
+
+28
+00:01:08,580 --> 00:01:09,646
+SettleBot.
+
+29
+00:01:09,720 --> 00:01:12,234
+Try the demo, and find the letter yourself.
