@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import io
 import json
+import time
 from datetime import date
 
 import openpyxl
@@ -119,6 +120,99 @@ def test_reverse_charge_is_kept_apart():
 def test_an_amended_invoice_replaces_the_first_one():
     res = check([row()], [inv("N-1", 180)], b2ba=[inv("N-1", 1800, oinum="N-1", oidt="05-11-2026")])
     assert only(res).stamp == "Safe to claim"
+    # Without the first version in this file, credit on it may have been taken in an earlier month.
+    res = check([row()], b2ba=[inv("N-1", 1800, oinum="N-1", oidt="05-11-2026")])
+    assert only(res).stamp == "Amended" and sums(res) == {"check": 180000}
+
+
+@pytest.mark.parametrize("register, portal, stamp, expected", [
+    # ₹1 unpaid after 180 days must not hide that GSTR-2B has a tenth of the tax, or the tax under other heads.
+    (row(day="20-05-2026", unpaid=1), inv("N-1", 180, day="20-05-2026"), "Unpaid too long", {"risk": 162002, "safe": 17998}),
+    (row(day="20-05-2026", unpaid=1), inv("N-1", 0, cgst=900, sgst=900, day="20-05-2026"), "Unpaid too long", {"risk": 180000}),
+    (row(day="20-05-2026", unpaid=-5000), inv("N-1", day="20-05-2026"), "Safe to claim", {"safe": 180000}),     # an advance
+    (row("FS-22", day="20-05-2026", unpaid=1), inv("FS/2026/22", day="20-05-2026"), "Unpaid too long", {"risk": 180000}),   # a likely match
+    (row(), inv("N-1", 0, cgst=500, sgst=500), "Tax differs", {"risk": 180000}),      # IGST is no credit for CGST
+    (row(day="05-11-2025"), inv("N-1"), "Another year", {"check": 180000}),           # numbers start again in April
+    (row(day="05-01-2027"), inv("N-1", day="05-01-2027"), "Date is ahead", {"check": 180000}),
+    (row(day="05-11-9999"), inv("N-1", day="05-11-9999"), "Date is ahead", {"check": 180000}),
+    (row(), inv("N-1", itcavl="T"), "Can't be read", {"check": 180000}),
+    (row(), inv("N-1", itcavl=None), "Not marked", {"check": 180000}),
+])
+def test_more_credit_that_is_not_safe(register, portal, stamp, expected):
+    res = check([register], [portal])
+    assert only(res).stamp == stamp and sums(res) == expected, only(res).why
+
+
+def test_reverse_charge_credit_the_portal_does_not_give():
+    line = only(check([row(rcm="Yes")], [inv("N-1", rev="Y", itcavl="N", rsn="C")]))
+    assert line.stamp == "Reverse charge" and "don't take it" in line.next
+
+
+def cn(number="CN-1", tax=360, **kw):
+    return {"ctin": A, "x": {"ntnum": number, "typ": "C", "dt": "25-11-2026", "txval": 2000, "igst": tax, "rev": "N", "itcavl": "Y", **kw}}
+
+
+@pytest.mark.parametrize("kind", ["Invoice", "Debit note", ""])
+def test_a_row_with_tax_below_zero_brings_the_credit_down(kind):
+    assert sums(check([row(), row("RET-1", -360, kind=kind, value=-2000)], [inv("N-1")])) == {"safe": 144000}
+
+
+def test_a_credit_note_that_cannot_be_read_still_counts():
+    unread = row("CN-1", "3x", kind="Credit note", value=2000)
+    assert sums(check([row(), unread], [inv("N-1")], [cn()])) == {"risk": 36000, "safe": 144000}
+    alone = check([row(), unread], [inv("N-1")])
+    assert "Can't be read" in {ln.stamp for ln in alone.lines} and alone.headline.startswith("1 line needs a second look")
+    # Last year's credit note with the same number is another one.
+    old = row("CN-1", 360, kind="Credit note", value=2000, day="25-11-2025")
+    assert "Credit note missed" in {ln.stamp for ln in check([row(), old], [inv("N-1")], [cn()]).lines}
+
+
+def test_a_credit_note_entered_twice_is_not_counted_three_times():
+    twice = [row("CN-1", 360, kind="Credit note", value=2000)] * 2
+    assert sums(check([row(), *twice], [inv("N-1")], [cn()])) == {"safe": 108000}
+
+
+def test_a_note_of_no_clear_type_is_never_taken_for_a_debit_note():
+    assert sums(check([row()], [inv("N-1")], [cn(typ="R", nttyp="C")])) == {"risk": 36000, "safe": 144000}
+    with pytest.raises(Problem, match="CN-1 has the type"):
+        check([row()], [inv("N-1")], [cn(typ=None)])
+
+
+def test_an_invoice_entered_twice_with_another_date_is_not_blamed_on_the_supplier():
+    res = check([row(), row(day="15-11-2026")], [inv("N-1")])
+    assert sorted(ln.stamp for ln in res.lines) == ["Entered twice", "Safe to claim"] and not res.letters
+
+
+def test_a_long_month_with_equal_amounts_is_read_in_time():
+    n = 3000
+    start = time.perf_counter()
+    res = check([row(f"N-{i}") for i in range(n)], [inv(f"M/{i}/X") for i in range(n)], b2ba=[inv(f"M/{i}/X") for i in range(n)])
+    assert len(res.lines) == 2 * n and time.perf_counter() - start < 15     # 50 seconds and more when each was compared with all
+
+
+def test_json_with_a_mark_in_front_and_json_that_never_ends():
+    portal = b'\xef\xbb\xbf\n{"data": {"docdata": {"b2b": []}}}'
+    files = {"register": Upload("r.csv", f"{REGISTER}\n{row()}".encode())}
+    assert only(run_check(CHECK, {**files, "gstr2b": Upload("2b.json", portal)}, TODAY)).stamp == "Not in GSTR-2B"
+    with pytest.raises(Problem, match="not a GSTR-2B"):
+        run_check(CHECK, {**files, "gstr2b": Upload("2b.json", b"[" * 200_000)}, TODAY)
+
+
+@pytest.mark.parametrize("change", ["no sheet", "heading", "amended"])
+def test_credit_notes_that_were_not_read_are_said_up_front(change):
+    wb = openpyxl.load_workbook(SAMPLES / "gstr2b" / "gstr2b_november.xlsx")
+    notes = wb["B2B-CDNR"]
+    if change == "no sheet":
+        del wb["B2B-CDNR"]
+    elif change == "heading":
+        notes["C6"] = "Note no."
+    else:
+        wb.copy_worksheet(notes).title = "B2B-CDNRA"
+    out = io.BytesIO()
+    wb.save(out)
+    register = f"{REGISTER}\nNamuna,27ZZZCN1001A1ZP,NR/1160,05-11-2026,120000,0,10800,10800,,No,0"
+    res = run_check(CHECK, {"gstr2b": Upload("2b.xlsx", out.getvalue()), "register": Upload("r.csv", register.encode())}, TODAY)
+    assert "wasn't read, so less may be safe" in res.summary and "All" not in res.headline and res.tone != "good"
 
 
 def test_the_portals_workbook_and_sheets_it_does_not_read():
