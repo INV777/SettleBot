@@ -162,6 +162,20 @@ def test_earlier_bills_count_towards_the_year(run):
     assert p["tds"]["deduct_paise"] == 0
 
 
+def test_the_yearly_limit_starts_again_in_april(tmp_path):
+    """Four bills in March and one in April: April's was told to carry 2% of all five."""
+    (tmp_path / "tax.json").write_text(json.dumps({"vendors": [{"vendor_id": "V1", "pan": "ZZZCV0001A", "work": "Freight",
+                                                                "billed_this_year_inr": 20000, "without_tds_inr": 20000}]}), encoding="utf-8")
+    cfg = {"vendor_tax_details": str(tmp_path / "tax.json"), "vendor_master": str(ROOT / "data/vendor_master.json")}
+    days = ["2027-04-02", "2027-03-20", "2027-03-21", "2027-03-22", "2027-03-23"]
+    items = [{"line_no": n, "kind": "invoice", "status": "VERIFIED", "decision_json": "{}",
+              "raw_json": json.dumps({"vendor_id": "V1", "amount_inr": 25000, "date": d})} for n, d in enumerate(days, 1)]
+    said = tds_advice.for_run(items, cfg)
+    assert [said[n]["deduct_paise"] for n in range(1, 6)] == [0, 0, 0, 0, 240000]   # 2% of the 20,000 on file and March's 1,00,000
+    assert "the year's bills come to ₹25,000" in said[1]["why"] and "the ₹0 on file" in said[1]["why"]
+    assert "this run and the ₹20,000 on file from before it, not bills in other runs" in said[2]["why"]
+
+
 def test_two_pans_on_file_are_not_guessed_between(tmp_path):
     (tmp_path / "master.json").write_text(json.dumps({"vendors": [{"vendor_id": "V001", "legal_name": "A", "pan": "ZZZCX9999X"}]}), encoding="utf-8")
     cfg = {"vendor_tax_details": str(ROOT / "data/vendor_tax_details.json"), "vendor_master": str(tmp_path / "master.json")}

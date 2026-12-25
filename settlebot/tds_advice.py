@@ -15,6 +15,7 @@ from .checks.rules import load_rules
 from .checks.tds import Deductor, Payee
 from .checks.view import rupees
 from .registry_ids import compact
+from .same_invoice import financial_year
 from .vendors import load_vendor_master, pan_on_file
 
 
@@ -29,12 +30,20 @@ def _cannot(why: str) -> dict[str, Any]:
     return {"deduct_paise": None, "pay_paise": None, "head": "TDS not worked out.", "why": f"{why[:1].upper()}{why[1:]} Check it before you approve."}
 
 
-def _payee(vendor_id: str, details: dict[str, Any], on_file: str | None) -> Payee:
+def _payee(vendor_id: str, details: dict[str, Any], on_file: str | None, first_year: bool) -> Payee:
+    """`first_year`: the totals on file are for the tax year the vendor's earliest bill in the run falls in. The next one
+    starts at nothing."""
     own, kept = compact(details.get("pan")), on_file or ""
     if own and kept and own != kept:
         raise Problem(f"two different PANs are on file for vendor {vendor_id}.")
     return Payee(vendor_id, own or kept, declared_for=str(details.get("small_transporter_year") or ""),
-                 billed=paise(details.get("billed_this_year_inr") or 0), untaxed=paise(details.get("without_tds_inr") or 0))
+                 billed=paise(details.get("billed_this_year_inr") or 0) if first_year else 0,
+                 untaxed=paise(details.get("without_tds_inr") or 0) if first_year else 0)
+
+
+def _vendor(it: Any) -> str:
+    extra = json.loads(it["decision_json"] or "{}").get("extra") or {}
+    return str(extra.get("vendor_id") or json.loads(it["raw_json"]).get("vendor_id") or "")
 
 
 def for_run(items: list[Any], cfg: dict[str, Any]) -> dict[int, dict[str, Any]]:
@@ -45,28 +54,42 @@ def for_run(items: list[Any], cfg: dict[str, Any]) -> dict[int, dict[str, Any]]:
         details, master, rules = _details(cfg), load_vendor_master(cfg), Deductor(load_rules("tds"))
     except (Problem, ValueError, KeyError, TypeError, OSError) as e:
         return {int(it["line_no"]): _cannot(f"{e}.") for it in items if it["kind"] == "invoice" and it["status"] == "VERIFIED"}
-    payees: dict[str, Payee] = {}
+    payees: dict[tuple[str, int | None], Payee] = {}   # the yearly limit starts again on 1 April
+    first: dict[str, int] = {}
+    for it in items:
+        if it["kind"] == "invoice" and it["status"] == "VERIFIED":
+            try:
+                raw, vid = json.loads(it["raw_json"]), _vendor(it)
+                if (year := financial_year(raw.get("date"))) is not None:
+                    first[vid] = min(year, first.get(vid, year))
+            except (ValueError, TypeError, AttributeError):
+                continue   # said below, on its own line
     for it in items:
         if it["kind"] != "invoice" or it["status"] != "VERIFIED":
             continue
         line = int(it["line_no"])
         try:
-            raw, extra = json.loads(it["raw_json"]), json.loads(it["decision_json"] or "{}").get("extra") or {}
-            vid = str(extra.get("vendor_id") or raw.get("vendor_id") or "")
+            raw, vid = json.loads(it["raw_json"]), _vendor(it)
             if vid not in details:
                 out[line] = _cannot(f"no tax details are on file for vendor {vid or '(none)'}.")
                 continue
-            if vid not in payees:
-                payees[vid] = _payee(vid, details[vid], pan_on_file(master[vid]) if vid in master else None)
+            key = (vid, financial_year(raw.get("date")))
+            if key not in payees:
+                payees[key] = _payee(vid, details[vid], pan_on_file(master[vid]) if vid in master else None,
+                                     key[1] == first.get(vid))
             whole = paise(raw.get("amount_inr", raw.get("amount")))
             base = paise(raw["taxable_inr"]) if raw.get("taxable_inr") else whole
             if not 0 < base <= whole:
                 raise Problem("the value before GST is more than the invoice.")
-            a = rules.decide(payees[vid], base, date.fromisoformat(str(raw.get("date"))), str(details[vid].get("work") or "Work not recorded"))
+            a = rules.decide(payees[key], base, date.fromisoformat(str(raw.get("date"))), str(details[vid].get("work") or "Work not recorded"))
         except (Problem, ValueError, KeyError, TypeError, ArithmeticError) as e:
             out[line] = _cannot(str(e) if isinstance(e, Problem) else "the invoice's date or amount can't be read.")
             continue
         out[line] = _advice(a, whole, raw)
+        if not a.due and a.covered and not a.exempt:   # a bill missed here is a limit missed
+            on_file = details[vid].get("billed_this_year_inr") if key[1] == first.get(vid) else 0
+            out[line]["why"] += (f" That counts this run and the {rupees(paise(on_file or 0))} on file from before it, "
+                                 "not bills in other runs.")
     return out
 
 

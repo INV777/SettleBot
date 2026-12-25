@@ -27,7 +27,9 @@ It also lists when each month's tax has to reach the government: the 7th of the 
 
 ## Before you approve a payment
 
-A payment waiting for approval, in the console and on the terminal's card, now starts its tax line with what to deduct and what the vendor should get. It uses the vendor's details in [`data/vendor_tax_details.json`](../../data/vendor_tax_details.json) (`vendor_tax_details` in `config.yaml`) and counts the vendor's earlier bills in the same run.
+A payment waiting for approval, in the console and on the terminal's card, now starts its tax line with what to deduct and what the vendor should get. It uses the vendor's details in [`data/vendor_tax_details.json`](../../data/vendor_tax_details.json) (`vendor_tax_details` in `config.yaml`) and counts the vendor's earlier bills in the same run and tax year.
+
+**Keep `billed_this_year_inr` and `without_tds_inr` in that file up to date.** SettleBot doesn't add a run's bills to them, so a second run starts from the old total and can miss the yearly limit. The line says which total it used.
 
 **SettleBot still pays the full invoice.** The line says so. It is advice: it changes no approval, hold or amount, and if details are missing or broken it says it couldn't work out the TDS.
 
