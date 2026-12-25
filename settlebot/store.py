@@ -11,6 +11,8 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from . import audit
+
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS runs (
     run_id TEXT PRIMARY KEY,
@@ -197,6 +199,8 @@ class Store:
         self.conn.execute("PRAGMA journal_mode=WAL")
         self.conn.execute("PRAGMA synchronous=FULL")
         self.conn.executescript(SCHEMA)
+        if not separate_runs:  # the public demo deletes visitors' runs, and with them every trace
+            audit.attach(self.conn)
         self._next_export: dict[str, float] = {}
 
     def delete_run(self, run_id: str) -> None:
