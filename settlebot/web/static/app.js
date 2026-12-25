@@ -1128,7 +1128,8 @@ function renderRun(data) {
           : `Possible duplicate of line ${l.related_line} (${money(p.amount_inr)}). Releasing it cannot post a journal entry until that line is verified`;
         return `<li>
           <div><p><b>Line ${p.line}.</b> ${esc(what)}.</p>
-            <p class="small muted">Needs ${plural(p.need, "approval", "different approvers")}${yes.length ? `; approved so far by ${esc(yes.join(", "))}` : ""}.</p></div>
+            <p class="small muted">Needs ${plural(p.need, "approval", "different approvers")}${yes.length ? `; approved so far by ${esc(yes.join(", "))}` : ""}.</p>
+            ${p.tds ? `<p class="small tds"><b>${esc(p.tds.head)}</b> ${esc(p.tds.why)}</p>` : ""}</div>
           <div class="actions">
             <input aria-label="Reason for line ${p.line} (optional)" placeholder="Reason (optional)" data-reason="${p.line}-${p.action}" maxlength="300" value="${esc(state.reasons.get(`${p.line}-${p.action}`))}">
             <button class="approve" data-act="decide" data-line="${p.line}" data-action="${p.action}" data-approve="1">${p.action === "PAY" ? "Approve payment" : "Release hold"}</button>

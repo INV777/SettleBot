@@ -491,7 +491,7 @@ def create_app(data_dir: str | Path | None = None, config_path: str | Path | Non
         pending = [{"line": p["item"]["line_no"], "action": p["action"], "amount_inr": p["amount_inr"],
                     "need": p["need"],
                     "have": [{"approver": h["approver"], "decision": h["decision"]} for h in p["have"]]}
-                   | ({"posts_to": p["posts_to"]} if p["action"] == "RELEASE_HOLD" else {})
+                   | ({"posts_to": p["posts_to"]} if p["action"] == "RELEASE_HOLD" else {"tds": p.get("tds")})
                    for p in approvals.pending_actions(store, cfg, run_id)]
         ue = unit_economics(report, cfg)
         retried = store.one("SELECT COALESCE(SUM(attempts - 1), 0) AS n FROM steps WHERE run_id=?", (run_id,))["n"]  # ty: ignore[not-subscriptable]

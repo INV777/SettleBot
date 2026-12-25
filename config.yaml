@@ -71,6 +71,8 @@ approvals:
     - {action: RELEASE_HOLD, min_amount_inr: 0, approvers: 1}
 
 vendor_master: data/vendor_master.json   # TODO: replace with the client's vendor master from the kit
+# PAN, type of work and small-transporter declarations, for the TDS line shown before a payment is approved (tds_advice.py).
+vendor_tax_details: data/vendor_tax_details.json   # TODO: replace with the client's records
 
 duplicates:
   # Lines with the same date, descriptor and amount are held as possible duplicates.

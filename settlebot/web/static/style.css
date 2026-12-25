@@ -298,6 +298,7 @@ blockquote { padding: 1rem; background: #1a2033; border-radius: 8px; color: var(
   margin-top: 1.25rem; padding-top: 1.25rem; border-top: 1px solid var(--line); }
 .queue li > div:first-child { max-width: 48ch; }
 .queue .small { margin-top: .4rem; }
+.queue .tds { padding-left: .8rem; border-left: 2px solid var(--amber); }
 .actions { flex-shrink: 0; gap: .55rem; }
 .costs { border: 1px solid var(--line); border-radius: 12px; background: var(--panel); padding-block: 1rem; }
 .economics { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%, 11rem),1fr)); gap: 1rem; margin: 1.25rem 0; }

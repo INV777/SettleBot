@@ -6,7 +6,7 @@ import json
 import unicodedata
 from typing import Any
 
-from . import books
+from . import books, tds_advice
 from .payments import paid_in_another_run
 from .pii_guard import mask_account
 from .rechecks import holds_for_item
@@ -95,7 +95,9 @@ def pending_actions(store: Store, cfg: dict[str, Any], run_id: str) -> list[dict
     paid again (payments.paid_in_another_run), so there is nothing to decide. Neither does a payment someone refused in
     another run of the same file, nor a duplicate another run has released and posted."""
     out = []
-    for it in store.items(run_id):
+    items = store.items(run_id)
+    tds: dict[int, dict[str, Any]] | None = None
+    for it in items:
         raw = json.loads(it["raw_json"])
         amount = float(raw.get("amount_inr", raw.get("amount", 0)))
         action = None
@@ -116,6 +118,9 @@ def pending_actions(store: Store, cfg: dict[str, Any], run_id: str) -> list[dict
                  "need": required_approvers(cfg, action, amount), "have": rows}
             if action == "RELEASE_HOLD":
                 p["posts_to"] = release_target(store, run_id, it)
+            else:  # what to deduct and what the vendor should get: advice, which changes nothing
+                tds = tds_advice.for_run(items, cfg) if tds is None else tds
+                p["tds"] = tds.get(it["line_no"])
             out.append(p)
     return out
 
@@ -136,6 +141,8 @@ def decision_card(p: dict) -> str:
         if raw.get("bank_account"):
             b = raw["bank_account"]
             lines.append(f"Pay to     : account {mask_account(b.get('account_number'))}, IFSC {b.get('ifsc')}")
+        if p.get("tds"):
+            lines.append(f"TDS        : {p['tds']['head'].removeprefix('TDS: ')} {p['tds']['why']}")
     lines.append(f"Why        : {dec.get('explanation', '')}")
     for c in dec.get("citations", [])[:2]:
         lines.append(f"Source     : {c.get('source_url')}  [{c.get('field') or 'passage'}]  "

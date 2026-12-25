@@ -1,0 +1,92 @@
+# Rules for `python main.py check tds`, the TDS page, and the TDS line shown before a payment is approved. The Income-tax Act,
+# 2025 replaced the 1961 Act on 1 April 2026: section 194C is now section 393(1), Table Sl. No. 6(i). If a rule changes, change
+# it here and set both dates.
+rules:
+  rate_person:
+    name: TDS when the contractor is a person or a Hindu undivided family
+    value: 1
+    shown: 1%
+    basis: Income-tax Act, 2025, section 393(1), Table Sl. No. 6(i) (was section 194C)
+    source: https://www.incometaxindia.gov.in/w/section-393-6
+    effective_from: 2026-04-01
+    checked_on: 2026-12-25
+  rate_other:
+    name: TDS when the contractor is a company, firm or anyone else
+    value: 2
+    shown: 2%
+    basis: Income-tax Act, 2025, section 393(1), Table Sl. No. 6(i) (was section 194C)
+    source: https://www.incometaxindia.gov.in/w/section-393-6
+    effective_from: 2026-04-01
+    checked_on: 2026-12-25
+  single_limit:
+    name: No TDS up to this much on one bill
+    value: 30000
+    shown: ₹30,000
+    basis: Section 393(1), Table Sl. No. 6(i), column D
+    source: https://www.incometaxindia.gov.in/documents/d/guest/faqs-on-tax-deducted-source
+    effective_from: 2026-04-01
+    checked_on: 2026-12-25
+  year_limit:
+    name: No TDS up to this much in a tax year
+    value: 100000
+    shown: ₹1,00,000 to one contractor. Above it, TDS is due on the whole year's bills
+    basis: Section 393(1)(a) and Table Sl. No. 6(i), column D
+    source: https://www.incometaxindia.gov.in/documents/d/guest/faqs-on-tax-deducted-source
+    effective_from: 2026-04-01
+    checked_on: 2026-12-25
+  rate_no_pan:
+    name: TDS when there is no valid PAN
+    value: 20
+    shown: 20%
+    basis: Section 397(2)(b)(i) (was section 206AA). Also for a PAN that has become inoperative
+    source: https://www.incometaxindia.gov.in/documents/d/guest/faqs-on-higher-rate-of-tds-under-section-397
+    effective_from: 2026-04-01
+    checked_on: 2026-12-25
+  small_transporter:
+    name: No TDS for a small transporter
+    value: 10
+    shown: who owns 10 or fewer goods carriages all year and gives you a declaration with their PAN. You still report the payment
+    basis: Section 393(4), Table Sl. No. 8(a) (was section 194C(6) and (7))
+    source: https://incometaxindia.gov.in/documents/20117/42998/Section-393_2026-05-01_04-55-07_3da0e0_en.pdf/7a95c7b1-1284-3f02-a521-67ab303e97db?t=1777634883451&version=2.0
+    effective_from: 2026-04-01
+    checked_on: 2026-12-25
+  gst_left_out:
+    name: GST is left out of the amount
+    value: true
+    shown: when the bill shows it separately
+    basis: CBDT Circular 23/2017. Old circulars stay valid under section 536(2)(j), says the department's transition FAQ (Q1.20)
+    source: https://www.incometaxindia.gov.in/documents/20117/43120/Updated-FQAs-on-Interplay%26Transitions.pdf
+    effective_from: 2017-07-19
+    checked_on: 2026-12-25
+  deposit_day:
+    name: Pay the tax to the government by
+    value: 7
+    shown: the 7th of the next month, and 30 April for March
+    basis: Income-tax Rules, 2026, rule 218(2)
+    source: https://www.incometaxindia.gov.in/w/rule-218-1
+    effective_from: 2026-04-01
+    checked_on: 2026-12-25
+  late_interest:
+    name: Interest when TDS was not deducted in time
+    value: 1
+    shown: 1% for every month or part of a month
+    basis: Section 398(3)(a)(i). It is 1.5% a month once deducted and not paid over
+    source: https://www.incometaxindia.gov.in/w/section-398-6
+    effective_from: 2026-04-01
+    checked_on: 2026-12-25
+  work_types:
+    name: Bills this check covers
+    value: [transport, freight, contract work, labour, loading, packing, housekeeping, security]
+    shown: transport, freight, contract work, labour, loading, packing, housekeeping, security
+    basis: Section 402(47) counts carriage of goods, other than by rail, as work
+    source: https://wm.incometaxindia.gov.in/w/section-402-5
+    effective_from: 2026-04-01
+    checked_on: 2026-12-25
+  rupee_tolerance:
+    name: Difference not queried
+    value: 1
+    shown: up to ₹1 a bill
+    basis: Rounding. SettleBot's own starting value
+    source: Your own setting, in rules/tds.yaml
+    effective_from: 2026-12-25
+    checked_on: 2026-12-25
