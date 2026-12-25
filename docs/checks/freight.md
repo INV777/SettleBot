@@ -31,10 +31,20 @@ If GST was billed on the extra amount, its share is counted too. A bill that is 
 
 - Freight is charged on the **loaded** weight. If your contract pays on the delivered weight, this check is not right for you yet.
 - A day of waiting is a change of date between "reached" and "unloaded". Reached on the 2nd and unloaded on the 5th is three days.
-- LR numbers run per transporter. `LR-050236` and `50236` from one transporter are the same trip.
-- Weights within 0.5% are not queried. That, a ₹1 allowance for rounding, and the list of cities with two names are in [`rules/freight.yaml`](../../rules/freight.yaml). They are our starting values, not a rule of law. Set your own.
+- LR numbers run per transporter. `LR-050236`, `L.R. No. 50236` and `50236` from one transporter are the same trip. The same number under an almost identical name (Namuna Roadline, Namuna Roadlines) waits for you to say.
+- Weights within 0.5% are not queried, except above an agreed minimum, which no weighbridge measures. What the allowances let through is added up under "What this did not check". The 0.5%, a ₹1 allowance for rounding on each amount, and the list of cities with two names are in [`rules/freight.yaml`](../../rules/freight.yaml). They are our starting values, not a rule of law. Set your own.
+- GST that is shown but not in the total is GST you pay yourself (reverse charge). It is noted and left out of the sums.
+- If the total is less than its parts, something was taken off. A discount can settle a rate that is too high, and an advance or TDS can't, so the line waits when that decides it.
 - "Matches" means the four papers agree. The bill still needs your usual approval.
 
+## What waits instead of being called wrong
+
+A weight of 0, weights or amounts hundreds of times apart (tonnes typed under a heading in kilograms), more delivered than loaded, a delivery dated before the lorry receipt or in the future, and a total that no column explains. These are usually slips in a file, so no amount is claimed from the transporter.
+
+A minimum weight with no unit in its heading stops the check, and so does a workbook with bills on two sheets.
+
 ## Limits
+
+The rate card can hold one agreed amount for other charges (`Other charges`, `Loading charges` or `Unloading charges`) and a `Minimum charge`. A fuel surcharge isn't worked out: it shows as too much until you agree it. Columns with other headings are not read. If the rate card has no `Valid to`, or the delivery file no `Remarks`, the result says so.
 
 It doesn't check the goods, e-way bills or the GST rate, and it can't tell whether the rate card is the one both sides signed. A billed trip that never went into your lorry receipts waits: it is never priced from the bill alone.
