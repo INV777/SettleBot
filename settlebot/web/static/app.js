@@ -750,6 +750,8 @@ function stampFor(l) {
   if (o) return o.status === "CREATED" ? { word: "Paid", note: "in another run" }
     : { word: "Paying", note: "in another run" };
   if (l.outcome === "held" && l.vendor_hold) return { word: "Held", note: "vendor re-check" };
+  if (p && p.problem) return p.problem.refused ? { word: "Not paid", note: "refused by the provider" }
+    : { word: "Paying", note: "not confirmed" };
   if (p && p.status === "IN_FLIGHT") return { word: "Paying", note: "order being placed" };
   if (l.outcome === "payment_rejected") {
     const no = l.approvals.filter((a) => a.action === "PAY" && a.decision === "REJECT");
@@ -881,6 +883,7 @@ function detailHtml(l, running) {
   if (!running && l.status === "HELD_DUPLICATE" && !l.posted_entry && !l.posted_in && !l.waiting && release.some((a) => a.decision === "APPROVE") &&
       !release.some((a) => a.decision === "REJECT"))
     facts.push(["Not posted", `Line ${l.related_line}, which this line repeats, has not been verified. A release is posted only under the payee and account of a verified line.`]);
+  if (l.payment && l.payment.problem) facts.push(["Payment problem", l.payment.problem.text]);
   if (l.payment) facts.push(["Payment", `${l.payment.status === "CREATED" ? "order placed" : l.payment.status.toLowerCase()} with ${l.payment.provider === "fake" ? "the simulated provider" : l.payment.provider}, order ${l.payment.provider_id || "pending"}, receipt ${l.payment.receipt}`]);
   else if (l.paid_in) facts.push(["Payment", paidInText(l.paid_in)]);
   return `
@@ -951,10 +954,15 @@ function recoveryText(m, t, running) {
   return out;
 }
 
+/* Payments the provider refused or never confirmed, that a payment run would try again. */
+const paymentProblems = (data) => data.lines.filter((l) => l.payment && l.payment.problem
+  && ((data.recovery || {}).payments_in_flight || []).includes(l.line));
+
 /* Stopped and not resumed yet: what the crash cut off, which is what resuming will redo. */
 function cutOffText(data) {
   const rec = data.recovery || {};
-  const steps = rec.cut_off_steps || [], pays = rec.payments_in_flight || [];
+  const steps = rec.cut_off_steps || [], problems = paymentProblems(data);
+  const pays = (rec.payments_in_flight || []).filter((no) => !problems.some((l) => l.line === no));
   let out = "";
   if (steps.length) {
     const which = steps.map((s) => `“${esc(stepName(s.step))}” on line ${s.line}`).join(", ");
@@ -966,6 +974,15 @@ function cutOffText(data) {
     out += pays.length === 1
       ? `The payment for line ${pays[0]} was cut off after it was started and before the provider’s answer was recorded. Resuming asks the provider about it first and records the order if one was already placed, so it is not paid twice. `
       : `The payments for lines ${pays.join(", ")} were cut off after they were started and before the provider’s answers were recorded. Resuming asks the provider about each first and records the order if one was already placed, so none is paid twice. `;
+  }
+  for (const l of problems.slice(0, 3)) {
+    const why = esc(l.payment.problem.text.replace(/\.$/, ""));
+    out += l.payment.problem.refused ? `The provider refused the payment for line ${l.line}: ${why}. No order was placed. `
+      : `The payment for line ${l.line} isn’t confirmed: ${why}. `;
+  }
+  if (problems.length > 3) out += `${plural(problems.length - 3, "more payment has", "more payments have")} a problem; open each line to see it. `;
+  if (problems.length) out += "Trying again asks the provider first, so nothing is paid twice. ";
+  if (pays.length || problems.length) {
     const others = readyToSettle(data).length;
     if (others) out += `It also settles the ${plural(others, "other approved item", "other approved items")} waiting below, as “Pay approved invoices” would. `;
   }
@@ -975,7 +992,7 @@ function cutOffText(data) {
 function workerHtml(data) {
   const w = data.worker, m = data.meta, t = data.totals, rec = data.recovery || {};
   // A worker that exited with an error (not one you crashed) leaves its log on the page.
-  const failed = w.exit_code && w.exit_code !== 0 && !m.killed_last;
+  const failed = w.exit_code && w.exit_code !== 0 && w.exit_code !== 6 && !m.killed_last;  // 6: payment problems, which the page names
   if (w.running) {
     const doing = w.kind === "settle" ? "Settling approved items." : "Checking lines.";
     // Started from a terminal, or by a console that was itself killed. This console can see it, but not stop it.
@@ -990,8 +1007,9 @@ function workerHtml(data) {
     // recorded. The resume button then restarts the payment worker, which asks the provider before paying.
     const paying = data.status !== "RUNNING" && data.status !== "STARTING" && (rec.payments_in_flight || []).length > 0;
     const why = m.killed_last ? ` after ${plural(m.kills, "crash", "crashes")}` : "";
-    return `<div class="worker is-crashed"><p><b>${paying ? "Payment interrupted" : "Worker stopped"}${why}.</b> ${cutOffText(data)}</p>
-      <button class="primary" data-act="resume" data-paying="${paying ? "1" : ""}">${paying ? "Resume paying" : "Resume run"}</button>
+    const problem = paying && !why && paymentProblems(data).length === rec.payments_in_flight.length;
+    return `<div class="worker is-crashed"><p><b>${problem ? "Not everything was paid" : paying ? "Payment interrupted" : "Worker stopped"}${why}.</b> ${cutOffText(data)}</p>
+      <button class="primary" data-act="resume" data-paying="${paying ? "1" : ""}">${problem ? "Try again" : paying ? "Resume paying" : "Resume run"}</button>
       ${failed && data.log ? `<pre class="json">${esc(data.log)}</pre>` : ""}</div>`;
   }
   const recovery = m.kills ? " " + recoveryText(m, t, false) : "";

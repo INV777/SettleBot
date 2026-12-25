@@ -150,7 +150,9 @@ def main(argv: list[str] | None = None) -> int:
 
 
 def _batch(args, cfg, store) -> int:
-    """The commands about one run: run, approve and report. Each ends by printing the run's report."""
+    """The commands about one run: run, approve and report. Each ends by printing the run's report. Exit code 6: the report
+    is complete, but a payment was refused or not confirmed, so whatever ran the command can alert."""
+    code = 0
     if args.cmd == "run":
         options = {"out_dir": args.out, "slow": args.slow, "no_llm": args.no_llm, "pace": args.pace}
         if args.fake and args.replay:
@@ -183,6 +185,9 @@ def _batch(args, cfg, store) -> int:
             finally:
                 billing.meter(store, cfg, args.run_id)  # charge what was paid, even if settling stopped half-way
             print(settlement_text(counts))
+            if counts["refused"] or counts["unconfirmed"] or counts["not_tried"]:
+                code = 6
+                print("To try those again, repeat this command. It asks the provider first, so nothing is paid twice.")
             if counts["waiting"]:
                 print(f"To decide: python main.py approve --run-id {args.run_id}")
             if counts["held"]:
@@ -276,7 +281,7 @@ def _batch(args, cfg, store) -> int:
         print(f"tally: {args.tally} ({len(data['vouchers'])} optional vouchers, {len(data['left_out'])} lines left out"
               f"{'; sample data, for a test company only' if data['sample'] else ''})")
     print(f"charges: {charges}")
-    return 0
+    return code
 
 
 def _console(args) -> int:

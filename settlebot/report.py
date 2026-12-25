@@ -8,7 +8,7 @@ from typing import Any
 
 from . import approvals, billing
 from .books import posted_in_other_runs
-from .payments import paid_in_other_runs
+from .payments import paid_in_other_runs, payment_problems
 from .rechecks import holds_for_item
 from .store import Store
 
@@ -41,6 +41,7 @@ def build_report(store: Store, run_id: str) -> dict[str, Any]:
     paid = {r["item_key"]: dict(r) for r in store.q("SELECT * FROM payments WHERE run_id=?", (run_id,))}
     order_counts = {r["item_key"]: r["orders"] for r in store.q("SELECT item_key, orders FROM order_checks WHERE "
                                                                  "run_id=?", (run_id,))}
+    problems = payment_problems(store, run_id)
     paid_elsewhere = paid_in_other_runs(store, run_id)
     posted_elsewhere = posted_in_other_runs(store, run_id)
     appr: dict[str, list] = {}
@@ -80,9 +81,10 @@ def build_report(store: Store, run_id: str) -> dict[str, Any]:
                           if it["item_key"] in posted_elsewhere else None),
             "approvals": appr.get(it["item_key"], []),
             # "orders" is how many the provider itself has for the receipt (payments.count_orders): more than one is a
-            # double payment, None is not counted yet.
+            # double payment, None is not counted yet. "problem" is why a started payment isn't confirmed
+            # (payments.payment_problems), None when it is, or when a crash cut it off.
             "payment": ({k: paid[it["item_key"]][k] for k in ("status", "provider", "provider_id", "receipt")}
-                        | {"orders": order_counts.get(it["item_key"])}
+                        | {"orders": order_counts.get(it["item_key"]), "problem": problems.get(it["item_key"])}
                         if it["item_key"] in paid else None),
             # The same line of the same file paid (or its payment started) by another run, which this run never pays
             # again (payments.paid_in_another_run); None when this run has a payment of its own, or none was made.
@@ -250,6 +252,9 @@ def settlement_text(counts: dict[str, int]) -> str:
         ("waiting", f"{counts.get('waiting', 0)} waiting for approval"),
         ("rejected", f"{counts.get('rejected', 0)} rejected"),
         ("held", f"{counts.get('held', 0)} not paid (vendor on hold after a re-check)"),
+        ("refused", f"{counts.get('refused', 0)} refused by the payment provider"),
+        ("unconfirmed", f"{counts.get('unconfirmed', 0)} not confirmed by the payment provider"),
+        ("not_tried", f"{counts.get('not_tried', 0)} not tried (the payment provider isn't answering)"),
     ) if counts.get(key)]
     return f"After settling: {', '.join(parts)}." if parts else "After settling: nothing to pay or post."
 
@@ -328,6 +333,11 @@ def _since_checking(r: dict[str, Any], outcome: str) -> str:
         return f"[payment rejected by {', '.join(dict.fromkeys(a['approver'] for a in no))}{where}]" if no else "[payment rejected]"
     if outcome == "held" and r.get("vendor_hold"):
         return "[payment held: vendor re-check]"
+    problem = (r.get("payment") or {}).get("problem")
+    if outcome == "paying" and problem:
+        text = problem["text"]
+        return (f"[not paid: the payment provider refused it: {text}]" if problem["refused"] else
+                f"[not confirmed: {text}; the next payment run asks the provider first]")
     if outcome == "paying":
         return "[payment started, not confirmed yet]"
     if r.get("posted_in"):

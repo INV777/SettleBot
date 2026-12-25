@@ -592,15 +592,41 @@ class RulesDecider:
 
 
 # ---- settlement: approvals + exactly-once payment / release ----------------------
+PROVIDER_DOWN_AFTER = 3   # each call can wait for a timeout, so a long batch must not try every line of it
+
+
 def settle_run(runner: Runner, provider, ask=None, approver: str | None = None) -> dict[str, int]:
     """Pay approved invoices and post approved duplicate releases. `ask(card) -> (yes, reason)`
     is called for pending actions when a person is at the terminal; otherwise they wait."""
     from . import approvals
-    from .payments import count_orders, paid_in_another_run, settle
+    from .payments import PaymentFailed, count_orders, paid_in_another_run, settle
 
     store, cfg, run_id = runner.store, runner.cfg, runner.run_id
     counts = {"paid": 0, "paid_elsewhere": 0, "paying_elsewhere": 0, "released": 0, "waiting": 0, "rejected": 0,
-              "held": 0}
+              "held": 0, "refused": 0, "unconfirmed": 0, "not_tried": 0}
+    silent = 0  # calls in a row the provider gave no usable answer to
+
+    def pay(key: str, amount: float, notes: dict[str, str], may_create: bool, otherwise: str) -> None:
+        """Settle one line and count how it ended. One the provider refuses or doesn't answer about never stops the
+        others, but a provider that has failed PROVIDER_DOWN_AFTER lines in a row is not asked about new ones."""
+        nonlocal silent
+        if silent >= PROVIDER_DOWN_AFTER and not store.one(
+                "SELECT 1 FROM payments WHERE run_id=? AND item_key=? AND status='CREATED'", (run_id, key)):
+            counts["not_tried"] += 1
+            return
+        try:
+            row = settle(store, runner.ledger, provider, cfg, run_id, key, int(round(amount * 100)), notes,
+                         may_create=may_create)
+        except PaymentFailed as e:
+            silent = 0 if e.refused else silent + 1
+            counts["refused" if e.refused else "unconfirmed"] += 1
+            return
+        silent = 0 if silent < PROVIDER_DOWN_AFTER else silent
+        if row and row["run_id"] != run_id:  # another run's worker started paying it a moment ago
+            counts["paid_elsewhere" if row["status"] == "CREATED" else "paying_elsewhere"] += 1
+        else:
+            counts["paid" if row and row["status"] == "CREATED" else otherwise] += 1
+
     if ask and approver:
         for p in approvals.pending_actions(store, cfg, run_id):
             if approvals.has_decided(p["have"], approver):
@@ -630,17 +656,11 @@ def settle_run(runner: Runner, provider, ask=None, approver: str | None = None) 
             if st == "APPROVED":
                 notes = {"run_id": run_id, "line": str(it["line_no"]), "invoice_no": str(raw.get("invoice_no", "")),
                          "vendor_id": str(raw.get("vendor_id", ""))}
-                row = settle(store, runner.ledger, provider, cfg, run_id, key, int(round(amount * 100)), notes,
-                             may_create=not held)
-                if row and row["run_id"] != run_id:  # another run's worker started paying it a moment ago
-                    counts["paid_elsewhere" if row["status"] == "CREATED" else "paying_elsewhere"] += 1
-                else:
-                    counts["paid" if row and row["status"] == "CREATED" else "held"] += 1
+                pay(key, amount, notes, may_create=not held, otherwise="held")
             elif st == "PENDING" and store.one("SELECT 1 FROM payments WHERE run_id=? AND item_key=?", (run_id, key)):
                 # Started when its approvals were enough, and they no longer are (one person's two spellings counted as
                 # two people). An order the provider already has is recorded; nothing new is sent.
-                row = settle(store, runner.ledger, provider, cfg, run_id, key, int(round(amount * 100)), {}, may_create=False)
-                counts["paid" if row and row["status"] == "CREATED" else "waiting"] += 1
+                pay(key, amount, {}, may_create=False, otherwise="waiting")
             elif held and st == "PENDING":
                 counts["held"] += 1
             else:
@@ -664,6 +684,7 @@ def settle_run(runner: Runner, provider, ask=None, approver: str | None = None) 
                 counts["waiting"] += 1
             else:
                 counts["rejected"] += 1
-    count_orders(store, runner.ledger, provider, run_id)
+    if silent < PROVIDER_DOWN_AFTER:  # else the next payment run counts them
+        count_orders(store, runner.ledger, provider, run_id)
     store.export_ledger_jsonl(run_id, runner.ledger_path())
     return counts
