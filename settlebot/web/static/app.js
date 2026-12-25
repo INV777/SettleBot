@@ -1170,7 +1170,7 @@ async function loadCalls() {
   if (!box) return;
   try {
     const rows = await api(`/api/runs/${state.runId}/ledger`);
-    box.innerHTML = rows.length ? `<div style="overflow-x:auto"><table class="calls">
+    box.innerHTML = rows.length ? `<div class="scroll"><table class="calls">
       <thead><tr><th scope="col">Line</th><th scope="col">Step</th><th scope="col">Provider</th><th scope="col">Call</th>
         <th scope="col" class="num">Units</th><th scope="col" class="num">Cost</th><th scope="col">Result</th></tr></thead>
       <tbody>${rows.map((r) => `<tr><td>${r.line ?? "–"}</td><td>${esc(r.step ? stepName(r.step) : "")}${r.attempt > 1 ? ` (try ${r.attempt})` : ""}</td>

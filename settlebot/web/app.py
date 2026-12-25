@@ -23,7 +23,7 @@ from typing import Any, cast
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Request
 from fastapi.concurrency import run_in_threadpool
-from fastapi.responses import FileResponse, Response
+from fastapi.responses import FileResponse, HTMLResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
@@ -41,6 +41,7 @@ from ..sources.crustdata import DEFAULT_CASSETTE, ReplayClient, search_name
 from ..spreadsheet import results_workbook
 from ..store import Store
 from ..vendors import load_vendor_master
+from .guard import DOCS_PAGE, Guard, allowed_hosts
 from .workers import MODES, ROOT, Paths, Workers
 
 STATIC = Path(__file__).resolve().parent / "static"
@@ -188,7 +189,8 @@ def create_app(data_dir: str | Path | None = None, config_path: str | Path | Non
         yield
         workers.stop_all()
 
-    app = FastAPI(title="SettleBot console", lifespan=lifespan, docs_url="/api/docs", redoc_url=None)
+    app = FastAPI(title="SettleBot console", lifespan=lifespan, docs_url=None, redoc_url=None)
+    app.add_middleware(Guard, hosts=allowed_hosts(cfg), any_host=demo)
     app.state.workers, app.state.paths, app.state.demo = workers, paths, demo
 
     def worker_state(run_id: str, run: Any) -> dict[str, Any]:
@@ -619,6 +621,10 @@ def create_app(data_dir: str | Path | None = None, config_path: str | Path | Non
     @app.get("/", include_in_schema=False)
     def index():
         return FileResponse(STATIC / "index.html")
+
+    @app.get("/api/docs", include_in_schema=False)
+    def api_docs():
+        return HTMLResponse(DOCS_PAGE)
 
     @app.get("/healthz", include_in_schema=False)
     def health():

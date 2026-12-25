@@ -4,6 +4,12 @@
 client:
   name: "TODO: client name from kickoff kit"
 
+console:
+  # Names the web console may be opened under, such as [settlebot.example.com], when you put it behind a domain name.
+  # This computer's own names and addresses always work. Any other name is refused, so that a web page can't reach the
+  # console by pointing its own domain at this computer.
+  allowed_hosts: []
+
 limits:
   max_cost_inr: 50.0        # TODO: set from kickoff kit (limits.max_cost_inr)
   max_time_seconds: 600     # TODO: set from kickoff kit (limits.max_time_seconds)
