@@ -17,8 +17,8 @@ async function showTally(runId) {
   const n = d.vouchers.length;
   dlg.innerHTML = `${head}
     ${d.sample ? `<p class="tally-sample">This run used sample data. Its file is for trying out on a test company: every entry says so.</p>` : ""}
-    <p>${n ? `This run posted ${plural(n, "entry", "entries")}. ${n === 1 ? "It goes" : "They go"} into Tally as <b>optional</b> ${n === 1 ? "voucher" : "vouchers"}, so your balances there don’t move until someone opens ${n === 1 ? "it and makes it" : "each one and makes it"} regular.`
-    : "This run has no entries of its own, so there is nothing to send."}</p>
+    <p>${n ? `This run has ${plural(n, "entry", "entries")} for Tally. ${n === 1 ? "It goes" : "They go"} in as <b>optional</b> ${n === 1 ? "voucher" : "vouchers"}, so your balances there don’t move until someone opens ${n === 1 ? "it and makes it" : "each one and makes it"} regular.`
+    : "This run has no entries to send."}</p>
     ${n ? `<div class="scroll"><table class="tally-table"><thead><tr><th scope="col">Date</th><th scope="col">Voucher</th><th scope="col">Debit</th><th scope="col">Credit</th><th scope="col" class="num">Amount</th></tr></thead>
       <tbody>${d.vouchers.map((v) => `<tr><td>${esc(fmtDate(v.date))}</td><td>${esc(v.type)}${v.reference ? `<small>Bill ${esc(v.reference)}</small>` : `<small>Line ${v.line}</small>`}</td>
         <td>${esc(v.debit)}</td><td>${esc(v.credit)}</td><td class="num">${money(v.amount_inr)}</td></tr>`).join("")}</tbody></table></div>

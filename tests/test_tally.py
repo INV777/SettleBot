@@ -9,7 +9,7 @@ from pathlib import Path
 import pytest
 
 import main
-from settlebot import approvals, tally
+from settlebot import approvals, rechecks, tally
 from settlebot.config import load_config
 from settlebot.payments import FakeProvider
 from settlebot.runner import Runner, settle_run
@@ -75,6 +75,34 @@ def test_a_file_run_again_is_not_sent_twice(tmp_path, cfg):
     run(tmp_path, cfg, INVOICES[:1], "r2", store)
     again = tally.build(store, cfg, "r2")
     assert not again["vouchers"] and "Another run posted it" in again["left_out"][0]["why"]
+
+
+def test_a_refused_bill_and_a_vendor_on_hold_stay_out(tmp_path, cfg):
+    store, _ = run(tmp_path, cfg, INVOICES[:1])
+    (it,) = store.items("r1")
+    vendor = json.loads(it["decision_json"])["extra"]["vendor_id"]
+    with store.tx() as c:
+        c.execute("INSERT INTO vendor_holds (vendor_id, check_id, status, reason, do_not_pay, raised_at) VALUES (?,?,?,?,?,?)",
+                  (vendor, "c1", "HELD", "GSTIN cancelled", 1, "2026-10-06"))
+    held = tally.build(store, cfg, "r1")
+    assert not held["vouchers"] and "on hold" in held["left_out"][0]["why"]
+    rechecks.clear_holds(store, vendor, "Asha", "Spoke to them")
+    assert len(tally.build(store, cfg, "r1")["vouchers"]) == 1
+    approvals.record(store, "r1", it["item_key"], "PAY", "Asha", False, "Not our order")
+    refused = tally.build(store, cfg, "r1")
+    assert not refused["vouchers"] and "refused" in refused["left_out"][0]["why"]
+
+
+def test_the_same_invoice_in_another_file_goes_once(tmp_path, cfg):
+    store, _ = run(tmp_path, cfg, INVOICES[:1])
+    again = [INVOICES[0], {**INVOICES[0], "invoice_no": "INV-102"}]      # a longer export, so a new file
+    run(tmp_path, cfg, again, "r2", store)
+    first, second = tally.build(store, cfg, "r1"), tally.build(store, cfg, "r2")
+    assert [v["reference"] for v in first["vouchers"] + second["vouchers"]] == ["INV-101", "INV-102"]
+    assert [(x["line"], x["why"]) for x in second["left_out"]] == [(1, "The same invoice is in run r1's file")]
+    # Refused in the first run and uploaded again: only the new file can carry it.
+    approvals.record(store, "r1", store.items("r1")[0]["item_key"], "PAY", "Asha", False, "Wrong period")
+    assert not tally.build(store, cfg, "r1")["vouchers"] and len(tally.build(store, cfg, "r2")["vouchers"]) == 2
 
 
 def test_ledger_names_come_from_config_and_odd_names_cannot_break_the_file(tmp_path, cfg):

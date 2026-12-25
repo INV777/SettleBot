@@ -20,7 +20,8 @@ The window shows every entry before you download: the date, the voucher, which l
 | A verified bank line, posted | A **Payment**: the expense ledger against the bank |
 | A released duplicate, posted | The same, under the payee and account it was posted to |
 | A held, rejected or unverified line | Nothing. It is listed as left out |
-| A line another run posted | Nothing. It is in that run's file |
+| A bill someone refused to pay, or whose vendor a re-check put on hold | Nothing, so nobody pays it from Tally. A bill comes back when the hold is cleared |
+| A line another run posted, or the same invoice in a later file | Nothing. It is in the first run's file |
 | A payment SettleBot made | Nothing. Every payment today is simulated or in Razorpay test mode |
 
 **Every voucher goes in as optional.** Tally keeps an optional voucher out of the books until someone opens it and makes it regular (Ctrl+L). So an accountant sees each entry, adds the GST and TDS split, which SettleBot doesn't have, and then accepts it.
@@ -41,4 +42,6 @@ Each voucher keeps the same ID however often you download the file. Tally uses i
 
 - **Not yet imported into a real TallyPrime.** The layout follows Tally's published samples ([sample XML](https://help.tallysolutions.com/sample-xml), [case study](https://help.tallysolutions.com/developer-reference/case-studies/case-study-1)), and the tests check that each voucher balances. Try the first file on a copy of your company.
 - GST and TDS are not split out.
+- A bill and the bank line that paid it are two entries, and both go to the expense. If a run holds both, set the bank line's debit to the vendor in Tally, or the expense counts twice.
+- A file you already imported doesn't change when a bill is refused later. Delete that voucher in Tally.
 - An entry whose date can't be read is left out and listed.
