@@ -15,11 +15,22 @@ import csv
 import datetime as dt
 import io
 import re
+import zipfile
+from collections.abc import Iterable
 from dataclasses import asdict, dataclass, field
 from html.parser import HTMLParser
 from typing import Any
 
 MAX_ROWS = 20_000
+# A small file can be made to unpack into gigabytes, or to claim a cell in the last column of the last row. These stop it
+# early; docs/upload-limits.md says how they were chosen. No bank or accounts export comes near them.
+MAX_UNPACKED_BYTES = 100_000_000   # all parts of an Excel file together, once unzipped
+MAX_CELLS = 1_000_000              # in the whole file; text counts once more for every 100 characters
+MAX_ROWS_SEEN = 3_000_000          # empty rows included: one stray format can put a sheet's last row at 1,048,576
+MAX_COLUMNS = 200
+MAX_SHEETS = 200
+MAX_TEXT = 500                     # characters read from one cell
+MAX_NUMBER_COLUMNS = 8             # beyond this, columns with no headings are for a person to name
 BILL_SIDES = {"bills_cr": "D", "bills_dr": "C"}   # a person's answer, and the marker of the rows it leaves out
 
 # ---- the fields SettleBot needs, and what files tend to call them -------------------------------
@@ -100,6 +111,10 @@ def _is_summary(text: str, dated: bool) -> bool:
     return all(w in _TOTAL_WORDS for w in re.findall(r"[a-z]+", text[total.end():].lower()))
 
 
+class TooBig(ValueError):
+    """The file asks for more work than any bank or accounts export would. Its message is shown to the person."""
+
+
 def norm_header(h: Any) -> str:
     s = str(h or "").lower().replace("₹", " ").replace("a/c", "a c")
     s = re.sub(r"\((inr|rs\.?|in rs\.?|in inr|₹)\)|\brs\.?\b|\binr\b", " ", s)
@@ -112,6 +127,7 @@ class Sheet:
     name: str
     rows: list[list[Any]]
     cut: bool = False   # the file has more rows than MAX_ROWS
+    shortened: int = 0  # cells with more than MAX_TEXT characters, read up to there
 
 
 class _TableParser(HTMLParser):
@@ -182,51 +198,86 @@ def _trim(row: list[Any]) -> list[Any]:
     return row
 
 
-def read_tables(data: bytes, filename: str = "") -> list[Sheet]:
+class _Reader:
+    """Turns rows into sheets, counting cells across the whole file and stopping at the limits above."""
+
+    def __init__(self, max_cells: int) -> None:
+        self.max_cells = max_cells
+        self.cells = self.rows = 0
+        self.sheets: list[Sheet] = []
+
+    def sheet(self, name: str, rows: Iterable[Iterable[Any]]) -> None:
+        if len(self.sheets) >= MAX_SHEETS:
+            raise TooBig(f"This file has more than {MAX_SHEETS} sheets or tables. Save the one to check in a file of its own.")
+        sheet = Sheet(name, [])
+        for raw in rows:
+            row = list(raw)
+            self.cells += len(row)            # before trimming: a row of empty cells costs time too
+            self.rows += 1                    # openpyxl gives an empty row for each one a file leaves out
+            for i, v in enumerate(row):
+                if isinstance(v, str) and len(v) > 100:
+                    self.cells += min(len(v), MAX_TEXT) // 100
+                    if len(v) > MAX_TEXT:
+                        row[i] = v[:MAX_TEXT] + "…"   # the mark keeps a cut amount or account from reading as a whole one
+                        sheet.shortened += 1
+            if self.cells > self.max_cells or self.rows > MAX_ROWS_SEEN:
+                raise TooBig(f"This file has more than {self.max_cells:,} cells. Export a shorter date range, or save only the "
+                             "sheet to check in a file of its own.")
+            row = _trim(row)
+            if len(row) > MAX_COLUMNS:
+                raise TooBig(f"The sheet '{name[:40]}' has more than {MAX_COLUMNS} columns. Save only the table to check in "
+                             "a file of its own.")
+            if len(sheet.rows) < MAX_ROWS:
+                sheet.rows.append(row)
+            elif row:                         # formatted but empty rows below the table don't count
+                sheet.cut = True
+                break
+        if any(any(str(v).strip() for v in r) for r in sheet.rows):
+            self.sheets.append(sheet)
+
+
+def _check_unpacked_size(data: bytes) -> None:
+    """Python's zipfile never unpacks a part beyond the size the file declares for it, so the declared sizes are enough."""
+    with zipfile.ZipFile(io.BytesIO(data)) as z:
+        if sum(part.file_size for part in z.infolist()) > MAX_UNPACKED_BYTES:
+            raise TooBig(f"This Excel file unpacks to more than {MAX_UNPACKED_BYTES // 1_000_000} MB. Export a shorter date "
+                         "range, or save only the sheet to check in a file of its own.")
+
+
+def read_tables(data: bytes, filename: str = "", max_cells: int = MAX_CELLS) -> list[Sheet]:
     """Every table in the file, by content rather than extension (bank '.xls' files are often HTML or text)."""
-    sheets: list[Sheet] = []
+    reader = _Reader(max_cells)
     if data[:2] == b"PK":  # .xlsx / .xlsm
         import openpyxl
+        _check_unpacked_size(data)
         wb = openpyxl.load_workbook(io.BytesIO(data), read_only=True, data_only=True)
         for ws in wb.worksheets:
-            rows, cut = [], False
-            for r in ws.iter_rows(values_only=True):
-                row = _trim(list(r))
-                if len(rows) < MAX_ROWS:
-                    rows.append(row)
-                elif row:          # formatted but empty rows below the table don't count
-                    cut = True
-                    break
-            sheets.append(Sheet(ws.title, rows, cut))
+            # The size a sheet claims is only a claim: some programs write A1:A1 for a full sheet, and a claim of the whole
+            # grid would make every row 16,384 cells wide. Without it, each row is as wide as its own last cell.
+            ws.reset_dimensions()
+            reader.sheet(ws.title, ws.iter_rows(values_only=True))
         wb.close()
     elif data[:8] == b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1":  # legacy .xls
         import xlrd
-        book = xlrd.open_workbook(file_contents=data)
+        book = xlrd.open_workbook(file_contents=data, ragged_rows=True)
+
+        def values(sh: Any) -> Iterable[list[Any]]:
+            for i in range(sh.nrows):
+                yield [xlrd.xldate_as_datetime(c.value, book.datemode) if c.ctype == xlrd.XL_CELL_DATE
+                       else "" if c.ctype in (xlrd.XL_CELL_EMPTY, xlrd.XL_CELL_BLANK) else c.value for c in sh.row(i)]
+
         for sh in book.sheets():
-            rows = []
-            for i in range(min(sh.nrows, MAX_ROWS)):
-                out = []
-                for c in sh.row(i):
-                    if c.ctype == xlrd.XL_CELL_DATE:
-                        out.append(xlrd.xldate_as_datetime(c.value, book.datemode))
-                    elif c.ctype in (xlrd.XL_CELL_EMPTY, xlrd.XL_CELL_BLANK):
-                        out.append("")
-                    else:
-                        out.append(c.value)
-                rows.append(_trim(out))
-            sheets.append(Sheet(sh.name, rows, any(sh.row_values(i)[c] not in ("", None) for i in range(MAX_ROWS, sh.nrows)
-                                                   for c in range(sh.row_len(i)))))
+            reader.sheet(sh.name, values(sh))
     else:
         text = decode_text(data)
         if re.search(r"<table", text[:50_000], re.I):
             p = _TableParser()
             p.feed(text)
-            sheets = [Sheet(f"Table {i + 1}", [_trim(r) for r in t[:MAX_ROWS]], any(map(_trim, t[MAX_ROWS:]))) for i, t in enumerate(p.tables)]
+            for i, t in enumerate(p.tables):
+                reader.sheet(f"Table {i + 1}", t)
         else:
-            delim = _sniff_delimiter(text)
-            rows = [_trim(r) for r in csv.reader(io.StringIO(text), delimiter=delim)]
-            sheets = [Sheet(filename or "File", rows[:MAX_ROWS], any(rows[MAX_ROWS:]))]
-    return [s for s in sheets if any(any(str(v).strip() for v in r) for r in s.rows)]
+            reader.sheet(filename or "File", csv.reader(io.StringIO(text), delimiter=_sniff_delimiter(text)))
+    return reader.sheets
 
 
 # ---- values ------------------------------------------------------------------------------------
@@ -302,7 +353,9 @@ def parse_amount(v: Any) -> tuple[float | None, str | None]:
     if not s or s in {"-", "--", "—", "NA", "N/A", "NIL"}:
         return None, None
     marker = None
-    if m := re.search(r"(?<=[\d.)\s])\s*\(?(DR|CR)\.?\)?$", s):  # 500.00 Dr, 500.00Dr or 500.00(Dr)
+    # 500.00 Dr, 500.00Dr or 500.00(Dr). What stands before the marker is checked apart from it: one pattern for both took
+    # minutes on a cell of spaces.
+    if (m := re.search(r"\(?(DR|CR)\.?\)?$", s)) and re.search(r"[\d.)\s]$", s[:m.start()]):
         marker, s = m[1], s[:m.start()].strip()
     neg = False
     if s.startswith("(") and s.endswith(")"):
@@ -332,15 +385,16 @@ def _text(v: Any) -> str:
 # ---- finding the table and the columns -----------------------------------------------------------
 def _field_scores(header: Any) -> dict[str, int]:
     h = norm_header(header)
-    if not h:
+    if not h or len(h) > 200:   # a sentence, not a heading
         return {}
+    words = f" {h} "
     out = {}
     for f, syns in SYNONYMS.items():
         best = 0
         for rank, syn in enumerate(syns):
             if h == syn:
                 best = max(best, 100 - rank)
-            elif re.search(rf"\b{re.escape(syn)}\b", h) and len(syn) > 2:
+            elif len(syn) > 2 and f" {syn} " in words:
                 best = max(best, 50 - rank)
         if best:
             out[f] = best
@@ -532,9 +586,9 @@ def analyse(sheets: list[Sheet], filename: str, choices: dict[str, Any] | None =
         h = last
     body = rows[body_start:]
     columns = []
+    not_totals = [r for r in body if not SUMMARY_ROW.search(" ".join(_text(c) for c in r))]
     for i in range(width):
-        sample = next((_text(r[i]) for r in body if i < len(r) and _text(r[i])
-                       and not SUMMARY_ROW.search(" ".join(_text(c) for c in r))), "")
+        sample = next((_text(r[i]) for r in not_totals if i < len(r) and _text(r[i])), "")
         columns.append({"index": i, "letter": _col_letter(i), "header": _text(headers[i]) or f"Column {_col_letter(i)}",
                         "sample": sample[:40]})
     col = lambda i: [r[i] if i < len(r) else "" for r in body]  # noqa: E731
@@ -599,6 +653,9 @@ def analyse(sheets: list[Sheet], filename: str, choices: dict[str, Any] | None =
         _check_bill_side(res, bills, choices.get("amount_mode"))
     rate = next((i for i, name in enumerate(headers) if norm_header(name) == "rate"), None) if sheet is gst else None
     _convert(res, body, body_start, known_vendors or {}, rate)
+    if sheet.shortened:
+        res.notes.append(f"{_n(sheet.shortened, 'cell is', 'cells are')} longer than {MAX_TEXT:,} characters and read only up "
+                         "to there.")
     if sheet.cut:
         res.problems.append(f"This sheet has more than {MAX_ROWS:,} rows. SettleBot would leave the rest out, so split the "
                             "file and check each part.")
@@ -801,6 +858,8 @@ def _infer_bank_columns(mapping: dict[str, int], col, width: int, notes: list[st
     nums = {i: [parse_amount(v)[0] for v in col(i)] for i in range(width)
             if i not in (mapping.get("date"), mapping.get("description"))
             and _share(col(i), lambda v: parse_amount(v)[0] is not None) >= 0.6}
+    if len(nums) > MAX_NUMBER_COLUMNS:
+        return  # every pairing of columns would be tried on every row
     if mapping.get("balance") is None and mapping.get("debit") is not None:
         for b, vals in nums.items():
             if b not in mapping.values() and _balance_fits(vals, nums.get(mapping["debit"], []),

@@ -30,7 +30,7 @@ from pydantic import BaseModel, Field
 from .. import approvals, billing, rechecks
 from ..checks.web import router as checks_router
 from ..config import env, load_config, load_dotenv
-from ..importer import analyse, read_tables
+from ..importer import MAX_CELLS, analyse, read_tables
 from ..ledger import CALL_LABELS
 from ..lookalike import core_name
 from ..normalize import normalize_descriptor
@@ -68,7 +68,10 @@ SAMPLES: dict[str, dict[str, Any]] = {
 DEMO_MAX_LINES = 300
 DEMO_MAX_BYTES = 200_000          # a JSON batch posted directly
 DEMO_MAX_FILE_BYTES = 2_000_000   # an uploaded export
+DEMO_MAX_CELLS = 100_000
 LOCAL_MAX_FILE_BYTES = 25_000_000
+LOCAL_UPLOAD_TTL_SECONDS = 86_400  # an upload nobody started a run from
+FILE_WAIT_SECONDS = 20             # for another file being read: one at a time, as each can take 100 MB of memory
 DEMO_MAX_WORKERS = 3
 DEMO_PRIVATE_TTL_SECONDS = 3600   # runs and uploads from a visitor's own file
 IMPORT_SAMPLES = ROOT / "tests" / "fixtures" / "imports"
@@ -161,11 +164,10 @@ def create_app(data_dir: str | Path | None = None, config_path: str | Path | Non
         return not demo or meta.get("owner") is None or meta.get("owner") == owner
 
     def purge_expired() -> None:
-        """Demo only: delete runs and uploads made from visitors' own files after an hour."""
-        if not demo:
-            return
+        """Delete uploads no run was started from: after an hour in the demo, a day elsewhere. In the demo, delete the runs
+        made from visitors' own files after an hour too."""
         now = time.time()
-        for m in workers.all_meta():
+        for m in workers.all_meta() if demo else ():
             if m.get("owner") and now - float(m.get("created_ts", now)) > DEMO_PRIVATE_TTL_SECONDS:
                 worker = workers.state(m["run_id"])
                 if worker["running"] and not worker["ours"]:
@@ -178,7 +180,7 @@ def create_app(data_dir: str | Path | None = None, config_path: str | Path | Non
                 created = float(json.loads(p.read_text(encoding="utf-8")).get("created_ts", 0))
             except (OSError, ValueError):
                 created = 0
-            if now - created > DEMO_PRIVATE_TTL_SECONDS:
+            if now - created > (DEMO_PRIVATE_TTL_SECONDS if demo else LOCAL_UPLOAD_TTL_SECONDS):
                 p.with_suffix(".bin").unlink(missing_ok=True)
                 p.unlink(missing_ok=True)
 
@@ -226,19 +228,27 @@ def create_app(data_dir: str | Path | None = None, config_path: str | Path | Non
             raise HTTPException(404, "That upload has expired or was already used. Upload the file again.")
         return meta
 
+    one_file = threading.Lock()
+
     def read_import(meta: dict[str, Any], choices: dict[str, Any]):
-        data = (paths.imports / f"{meta['import_id']}.bin").read_bytes()
+        if not one_file.acquire(timeout=FILE_WAIT_SECONDS):
+            raise HTTPException(503, "SettleBot is still reading another file. Try again in a minute.")
         try:
-            sheets = read_tables(data, meta["filename"])
+            data = (paths.imports / f"{meta['import_id']}.bin").read_bytes()
+            sheets = read_tables(data, meta["filename"], DEMO_MAX_CELLS if demo else MAX_CELLS)
             return analyse(sheets, meta["filename"], choices, known_vendors)
         except ValueError as e:
             raise HTTPException(400, str(e)) from e
         except Exception as e:  # a corrupt or unusual workbook
             raise HTTPException(400, "SettleBot couldn't find a table in this file. It reads Excel (.xlsx, .xls), "
                                      f"CSV and text exports. ({type(e).__name__})") from e
+        finally:
+            one_file.release()
 
     def import_view(meta: dict[str, Any], res) -> dict[str, Any]:
         d = res.to_dict()
+        if demo and len(res.lines) > DEMO_MAX_LINES:
+            d["problems"].append(f"The demo takes up to {DEMO_MAX_LINES} lines per file.")
         for ln in d["lines"]:  # account numbers never come back in full
             if ln.get("bank_account"):
                 ln["bank_account"] = _masked_bank(ln["bank_account"])
@@ -254,7 +264,7 @@ def create_app(data_dir: str | Path | None = None, config_path: str | Path | Non
         # Up to 3 examples, one per payee: numbers are left out of the comparison, so UPI or NEFT lines to one payee,
         # each with its own reference number, give one example, not three.
         lines_left, examples, more = 0, {}, False
-        for ln in res.lines:
+        for ln in res.lines if not d["problems"] else ():  # it is said only when the run could start
             desc = str(ln.get("description") or "")
             merchant = normalize_descriptor(desc, cfg)["merchant"]
             if not recorded.covers(search_name(desc, cfg)):
@@ -654,6 +664,11 @@ def create_app(data_dir: str | Path | None = None, config_path: str | Path | Non
     @app.get("/healthz", include_in_schema=False)
     def health():
         return {"ok": True}
+
+    from .body_limit import BodyLimit
+    # An upload has the file's own limit. Anything else has room for the largest batch of lines, or a file sent inside JSON.
+    file, other = (DEMO_MAX_FILE_BYTES, 5 * DEMO_MAX_BYTES) if demo else (LOCAL_MAX_FILE_BYTES, LOCAL_MAX_FILE_BYTES * 3 // 2)
+    app.add_middleware(BodyLimit, limit=lambda path: file if path == "/api/imports" else other)
 
     return app
 
