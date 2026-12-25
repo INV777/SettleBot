@@ -89,8 +89,8 @@ def add_sign_in(app: FastAPI, people: People) -> None:
             raise HTTPException(429, "Too many wrong passwords for this name. Wait five minutes, then try again.")
         token = people.sign_in(body.name, body.password)
         if token is None:
-            tries.wrong(body.name)
             raise HTTPException(401, "That name and password don't match.")
+        tries.right(body.name)
         if old := request.cookies.get(COOKIE):
             people.sign_out(old)
         https = request.url.scheme == "https" or request.headers.get("x-forwarded-proto") == "https"

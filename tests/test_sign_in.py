@@ -4,6 +4,7 @@ from __future__ import annotations
 import re
 import sqlite3
 import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import pytest
@@ -199,9 +200,19 @@ def test_guessing_is_slowed_down_and_says_nothing_about_who_exists(app, staff, m
     enter(app, "Ravi")
 
 
+def test_guesses_sent_all_at_once_are_counted_too(app, staff):
+    """80 at once had 49 of them checked, because each was counted only after its password had been."""
+    with ThreadPoolExecutor(16) as pool:
+        codes = list(pool.map(lambda n: TestClient(app).post("/api/session", json={"name": "Ravi", "password": f"guess {n}"})
+                              .status_code, range(16)))
+    assert (codes.count(401), codes.count(429)) == (10, 6)
+    for _ in range(12):   # signing in is no wrong try, however often
+        enter(app, "Asha Rao")
+
+
 def test_tries_forget_old_names():
     tries = Tries()
-    tries.wrong("x" * 10_000)
+    assert not tries.must_wait("x" * 10_000)
     assert max(map(len, tries.failed)) == 60
 
 

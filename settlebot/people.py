@@ -184,14 +184,21 @@ class Tries:
         self.lock = threading.Lock()
 
     def must_wait(self, name: str) -> bool:
+        """False starts a try, counted as wrong until `right` says otherwise: checking a password takes a moment, and many
+        sent at once would all get in before the first was counted."""
         with self.lock:
             now = time.monotonic()
             self.failed = {k: kept for k, v in self.failed.items() if (kept := [t for t in v if now - t < TRIES_SECONDS])}
-            return len(self.failed.get(person(name)[:60], [])) >= TRIES
+            tried = self.failed.setdefault(person(name)[:60], [])
+            if len(tried) >= TRIES:
+                return True
+            tried.append(now)
+            return False
 
-    def wrong(self, name: str) -> None:
+    def right(self, name: str) -> None:
         with self.lock:
-            self.failed.setdefault(person(name)[:60], []).append(time.monotonic())
+            if tried := self.failed.get(person(name)[:60]):
+                tried.pop()
 
 
 # ---- python main.py people ... ------------------------------------------------------------------------------
