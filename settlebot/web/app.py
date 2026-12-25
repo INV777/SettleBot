@@ -34,6 +34,7 @@ from ..importer import MAX_CELLS, analyse, read_tables
 from ..ledger import CALL_LABELS
 from ..lookalike import core_name
 from ..normalize import normalize_descriptor
+from ..people import People
 from ..pii_guard import mask_account
 from ..report import build_report, line_outcomes, payments_to_resume, unit_economics
 from ..runner import STEP_LABELS, STEPS, load_items
@@ -109,14 +110,14 @@ class Decision(BaseModel):
     line: int
     action: str
     approve: bool
-    approver: str = Field(min_length=1, max_length=60)
+    approver: str = Field(default="", max_length=60)   # not read when someone is signed in: it is their name
     reason: str | None = Field(default=None, max_length=300)
 
 
 class ClearHolds(BaseModel):
     vendor_id: str                           # in the body, as an ID may contain a slash
     holds: list[int] = Field(min_length=1)   # the holds the person was shown
-    approver: str = Field(min_length=1, max_length=60)
+    approver: str = Field(default="", max_length=60)
     reason: str = Field(min_length=1, max_length=300)
 
 
@@ -199,6 +200,14 @@ def create_app(data_dir: str | Path | None = None, config_path: str | Path | Non
     app = FastAPI(title="SettleBot console", lifespan=lifespan, docs_url=None, redoc_url=None)
     app.add_middleware(Guard, hosts=allowed_hosts(cfg), any_host=demo)
     app.state.workers, app.state.paths, app.state.demo = workers, paths, demo
+    if not demo:  # the public demo has no accounts
+        from .sign_in import add_sign_in
+        add_sign_in(app, People(store))
+
+    def decided_by(request: Request, typed: str) -> str:
+        """The name a decision is recorded under: whoever is signed in, else the name typed on the page."""
+        person = getattr(request.state, "person", None)
+        return person.name if person else typed.strip()
 
     def worker_state(run_id: str, run: Any) -> dict[str, Any]:
         """Workers.state, saying what a worker this console did not start is doing, from the run's own status: a run is
@@ -358,11 +367,11 @@ def create_app(data_dir: str | Path | None = None, config_path: str | Path | Non
         return out
 
     @app.post("/api/runs", status_code=201)
-    def new_run(body: NewRun, owner: str | None = Depends(owner_dep)):
+    def new_run(body: NewRun, request: Request, owner: str | None = Depends(owner_dep)):
         purge_expired()
-        return start_run(body, owner)
+        return start_run(body, owner, decided_by(request, ""))
 
-    def start_run(body: NewRun, owner: str | None = None) -> dict[str, str]:
+    def start_run(body: NewRun, owner: str | None = None, started_by: str = "") -> dict[str, str]:
         if body.mode not in MODES:
             raise HTTPException(400, f"Unknown data mode '{body.mode}'. Use replay, fixtures or live.")
         if body.mode == "live" and not live_allowed():
@@ -415,6 +424,7 @@ def create_app(data_dir: str | Path | None = None, config_path: str | Path | Non
             "created_at": time.strftime("%Y-%m-%dT%H:%M:%S"), "kills": 0, "resumes": 0,
             "pay_provider": "razorpay" if (body.mode == "live" and _can_pay_live()) else "fake",
             "created_ts": time.time(), "owner": owner if private else None, "source": source,
+            "started_by": started_by or None,
         }
         workers.save_meta(meta)
         workers.start(meta)
@@ -543,14 +553,14 @@ def create_app(data_dir: str | Path | None = None, config_path: str | Path | Non
         return {"resumed": True}
 
     @app.post("/api/runs/{run_id}/decisions")
-    def decide(run_id: str, body: Decision, owner: str | None = Depends(owner_dep)):
+    def decide(run_id: str, body: Decision, request: Request, owner: str | None = Depends(owner_dep)):
         meta_or_404(run_id, owner)
         pending = approvals.pending_actions(store, cfg, run_id)
         match = [p for p in pending if p["item"]["line_no"] == body.line and p["action"] == body.action]
         if not match:
             raise HTTPException(409, f"Line {body.line} has no {body.action} waiting for a decision.")
         p = match[0]
-        name = body.approver.strip()
+        name = decided_by(request, body.approver)
         if not approvals.person(name):
             raise HTTPException(400, "Type your name. It is recorded with the decision.")
         if approvals.has_decided(p["have"], name):
@@ -587,10 +597,10 @@ def create_app(data_dir: str | Path | None = None, config_path: str | Path | Non
         return {"vendors": list(by_vendor.values()), "can_clear": not demo}
 
     @app.post("/api/holds/clear")
-    def clear_hold(body: ClearHolds):
+    def clear_hold(body: ClearHolds, request: Request):
         if demo:
             raise HTTPException(403, "Holds can't be cleared in the public demo, where every visitor shares them.")
-        name = body.approver.strip()
+        name = decided_by(request, body.approver)
         if not name:
             raise HTTPException(400, "Type your name. It is recorded with the decision.")
         try:
@@ -675,7 +685,7 @@ def create_app(data_dir: str | Path | None = None, config_path: str | Path | Non
 
 def _public_meta(m: dict[str, Any]) -> dict[str, Any]:
     out = {k: m.get(k) for k in ("run_id", "label", "mode", "slow", "lines", "created_at", "kills", "resumes",
-                                 "pay_provider", "source")}
+                                 "pay_provider", "source", "started_by")}
     # Runs saved before this flag existed: any kill counts, as the page assumed then.
     out["killed_last"] = bool(m.get("killed_last", bool(m.get("kills"))))
     out["private"] = bool(m.get("owner"))
