@@ -1,0 +1,9 @@
+Transporter,From,To,Truck type,Rate basis,Rate,Minimum weight (kg),Free days,Detention per day,Valid from,Valid to
+Namuna Roadlines Pvt Ltd,Pune,Chennai,32 ft container,per trip,58500,,1,1800,01-04-2026,30-09-2026
+Namuna Roadlines Pvt Ltd,Pune,Chennai,32 ft container,per trip,62000,,1,1800,01-10-2026,
+Namuna Roadlines Pvt Ltd,Pune,Bengaluru,32 ft container,per trip,46500,,1,1800,01-10-2026,
+Namuna Roadlines Pvt Ltd,Pune,Delhi,Trailer,per tonne,4150,18000,1,2500,01-10-2026,
+Udaharan Carriers,Mumbai,Delhi,Trailer,per tonne,3900,20000,1,2500,01-10-2026,
+Udaharan Carriers,Mumbai,Ahmedabad,14 ft open,per trip,14800,,1,900,01-10-2026,
+Kalpit Transport Co,Bhiwandi,Nagpur,10 wheeler,per tonne,2700,12000,1,1500,01-10-2026,
+Kalpit Transport Co,Bhiwandi,Hyderabad,14 ft open,per kg,3.1,9000,1,1500,01-10-2026,

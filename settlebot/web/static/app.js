@@ -116,6 +116,7 @@ function route() {
   if ($("#evidence").open) $("#evidence").close();
   window.scrollTo(0, 0);
   state.lastJson = "";
+  if (showChecks(location.hash)) return;  // checks.js
   const m = location.hash.match(/^#\/run\/([\w-]+)/);
   if (m) showRun(m[1]); else showHome();
 }

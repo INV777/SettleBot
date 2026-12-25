@@ -1,0 +1,14 @@
+LR No,LR Date,Transporter,Vehicle No,From,To,Truck type,Loaded weight (kg)
+50231,01-12-2026,Namuna Roadlines Pvt Ltd,MH 00 XX 4412,Pune,Chennai,32 ft container,14200
+50236,30-11-2026,Namuna Roadlines Pvt Ltd,MH 00 XX 4419,Pune,Bangalore,32 ft container,13900
+50240,03-12-2026,Namuna Roadlines Pvt Ltd,MH 00 XX 5120,Pune,New Delhi,Trailer,19850
+50244,07-12-2026,Namuna Roadlines Pvt Ltd,MH 00 XX 4412,Pune,Chennai,32 ft container,14050
+50251,08-12-2026,Namuna Roadlines Pvt Ltd,MH 00 XX 4425,Pune,Bangalore,32 ft container,13750
+U7781,02-12-2026,Udaharan Carriers,GJ 00 YY 2201,Mumbai,Delhi,Trailer,24300
+U7790,05-12-2026,Udaharan Carriers,GJ 00 YY 2207,Mumbai,Delhi,Trailer,22000
+U7796,08-12-2026,Udaharan Carriers,GJ 00 YY 3310,Mumbai,Ahmedabad,14 ft open,3900
+U7802,10-12-2026,Udaharan Carriers,GJ 00 YY 3310,Mumbai,Ahmedabad,14 ft open,4100
+K-311,04-12-2026,Kalpit Transport Co,MH 00 ZZ 8101,Bhiwandi,Nagpur,10 wheeler,14600
+K-315,06-12-2026,Kalpit Transport Co,MH 00 ZZ 8117,Bhiwandi,Hyderabad,14 ft open,8200
+K-318,11-12-2026,Kalpit Transport Co,MH 00 ZZ 8101,Bhiwandi,Nagpur,10 wheeler,14500
+K-298,26-11-2026,Kalpit Transport Co,MH 00 ZZ 8104,Bhiwandi,Nagpur,10 wheeler,13500
