@@ -486,3 +486,12 @@ code, pre { font-family: var(--mono); }
   .slow input { appearance: auto; }
   .slow input:before { display: none; }
 }
+
+/* Sign-in: only when it is on. The server refuses what these hide. */
+.sign-in { max-width: 26rem; margin: 3rem auto; padding: 2rem; display: grid; gap: 1.1rem; }
+.sign-in .form-error { margin: 0; }
+.account { display: flex; align-items: center; gap: .8rem; font-size: .875rem; }
+.account small { color: var(--muted); }
+#approver[readonly] { background: none; border-color: transparent; padding-inline: 0; font-weight: 600; }
+[data-role="viewer"] :is(.start, .actions, #signer), [data-role="viewer"] [data-act]:not([data-act="excel"]),
+[data-role="approver"] :is([data-act="kill"], #holds .actions, #holds #signer) { display: none; }

@@ -56,6 +56,7 @@ async function api(path, opts = {}) {
   try { body = await r.json(); } catch { /* empty body */ }
   if (!r.ok) {
     const d = body && body.detail;
+    if (r.status === 401 && path !== "/api/session") showSignIn();  // signin.js
     throw Object.assign(new Error(typeof d === "string" ? d : Array.isArray(d) ? d.map((x) => x.msg).join("; ")
       : `The server answered ${r.status}.`), { status: r.status });
   }
@@ -106,6 +107,7 @@ function approverName() {
 /* ---- routing ---- */
 function stopPolling() { clearTimeout(state.timer); state.timer = null; }
 function route() {
+  if (!state.info) return;  // signed out: signin.js has the page
   stopPolling();
   state.impSeq++;
   state.costsOpen = false;
@@ -1051,7 +1053,7 @@ function renderRun(data) {
 
   main.innerHTML = `
     <div class="crumb"><a class="back" href="#/">${icon("back")}All runs</a>
-      <span>Run ${esc(m.run_id)}</span></div>
+      <span>Run ${esc(m.run_id)}${m.started_by ? `, started by ${esc(m.started_by)}` : ""}</span></div>
     <div class="run-head">
       <h1>${esc(title)}</h1>
       ${data.pending.length || approvedUnpaid.length ? `<button type="button" id="review">Waiting for you (${data.pending.length + approvedUnpaid.length}) ${icon("down")}</button>` : ""}
@@ -1333,15 +1335,17 @@ main.addEventListener("click", async (e) => {
   }
 });
 
-/* ---- start ---- */
-(async function init() {
+/* ---- start: once signin.js, which loads after this file, is there too ---- */
+document.addEventListener("DOMContentLoaded", async () => {
   try {
+    if (!(await loadSession())) return;  // signin.js shows the sign-in page
     state.info = await api("/api/info");
   } catch (x) {
+    if (x.status === 401) return;
     main.innerHTML = `<p>The console could not reach its server: ${esc(x.message)}</p>`;
     return;
   }
   $("#demo-note").hidden = !state.info.demo;
   if (state.info.demo) approverInput.placeholder = "Fictional name";
   route();
-})();
+});

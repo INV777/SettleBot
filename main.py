@@ -21,6 +21,9 @@ from pathlib import Path
 from settlebot import approvals, billing, rechecks
 from settlebot.config import ConfigError, load_config, load_dotenv
 from settlebot.payments import PaymentError, build_provider, paid_in_another_run
+from settlebot.people import People
+from settlebot.people import add_commands as add_people_commands
+from settlebot.people import command as people_command
 from settlebot.report import (
     build_report,
     decisions_text,
@@ -79,6 +82,8 @@ def main(argv: list[str] | None = None) -> int:
                           "(simulated payments only)")
     _common(run)
 
+    add_people_commands(sub)
+
     apr = sub.add_parser("approve", help="approve or reject pending actions (decision cards)")
     apr.add_argument("--run-id", required=True)
     apr.add_argument("--approver", default=None)
@@ -117,6 +122,8 @@ def main(argv: list[str] | None = None) -> int:
     if getattr(args, "approver", None) and not approvals.person(args.approver):
         ap.error("--approver needs a name: it is recorded with the decision")
     load_dotenv()
+    if args.cmd == "people":
+        return people_command(args)
     try:
         if args.cmd == "console":
             return _console(args)
@@ -125,6 +132,10 @@ def main(argv: list[str] | None = None) -> int:
         print(f"error: {e}", file=sys.stderr)
         return 2
     store = Store(args.db, separate_runs=getattr(args, "separate_runs", False))
+    if (args.cmd == "approve" or getattr(args, "clear", None)) and People(store).sign_in_on():
+        print("error: sign-in is on for this state file, and the terminal can't tell who you are. Decide in the web console, "
+              "where your name comes from your sign-in.", file=sys.stderr)
+        return 4
     if args.cmd == "recheck":
         return _recheck(args, cfg, store)
     if args.cmd == "holds":
@@ -170,7 +181,7 @@ def _batch(args, cfg, store) -> int:
                 print(f"payment error: {e}", file=sys.stderr)
                 return 3
             approver = args.approver or getpass.getuser()
-            ask = _ask if _has_terminal() else None
+            ask = _ask if _has_terminal() and not People(store).sign_in_on() else None
             try:
                 counts = settle_run(runner, provider, ask=ask, approver=approver)
             finally:
@@ -274,6 +285,10 @@ def _console(args) -> int:
         return 2
     app = create_app(data_dir=args.data_dir, config_path=args.config, demo=True if args.demo else None)
     mode = "public demo" if app.state.demo else "local"
+    if not app.state.demo and args.host not in ("127.0.0.1", "localhost", "::1") and not People(
+            Store(app.state.paths.db)).sign_in_on():
+        print("WARNING: anyone who can reach this computer can open the console and approve payments under any name. Turn "
+              "sign-in on first: python main.py people add NAME --role admin", file=sys.stderr)
     print(f"SettleBot console ({mode}) on http://{args.host}:{args.port}  (Ctrl+C to stop)")
     uvicorn.run(app, host=args.host, port=args.port, log_level="warning")
     return 0
