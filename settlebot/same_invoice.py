@@ -96,6 +96,16 @@ def _same_invoice(a: _Invoice, b: _Invoice) -> bool:
     return same_amount and abs((a.day - b.day).days) <= 90
 
 
+def invoice_key(raw_json: str) -> str:
+    """What two copies of one invoice always share, to look up the few that same_invoice has to compare."""
+    return _invoice(raw_json).joined
+
+
+def same_invoice(a_json: str, b_json: str) -> bool:
+    """_same_invoice for two items rows' raw_json."""
+    return _same_invoice(_invoice(a_json), _invoice(b_json))
+
+
 _PAID: WeakKeyDictionary[Store, tuple[tuple[int, int], dict[str, list[Any]]]] = WeakKeyDictionary()
 
 
