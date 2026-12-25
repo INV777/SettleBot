@@ -24,6 +24,8 @@ python main.py restore backups/state-20261225-060000-….db
 - It is refused while a worker runs. A console may stay open.
 - **It is refused when payments were made after the copy.** SettleBot would forget them, and could pay such an invoice again from another file. Deal with those payments first, then add `--forget-payments`.
 - The same goes for a state file too damaged to read, since nobody can tell what was paid. Compare with the payment provider first.
+- **Refusals and vendor holds made after the copy are forgotten too.** The command says how many. Make them again before anyone pays.
+- Sign-in accounts, if you use them, stay as they are now, so someone you disabled after the copy stays out. If the state file is lost or damaged, they come from the copy: check them with `python main.py people list`.
 
 Only the state file is covered. Copy `config.yaml`, the vendor master and `.env` yourself. In the console, runs started after the copy stay in the list, and have no lines.
 

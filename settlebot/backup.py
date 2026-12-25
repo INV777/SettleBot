@@ -5,6 +5,7 @@ have no tables. These use SQLite's own backup, which takes everything as of one 
 """
 from __future__ import annotations
 
+import glob
 import os
 import sqlite3
 import sys
@@ -18,6 +19,7 @@ from filelock import Timeout
 VERSION = 1   # of the tables in store.SCHEMA. New tables and indexes need no new version; a changed column does.
 # version: what brings a state file from the version before up to it, inside one transaction
 MIGRATIONS: dict[int, Callable[[sqlite3.Connection], None]] = {}
+ACCOUNTS = ("people", "sessions")   # who may sign in to the console, when that is set up. Going back never changes these
 
 
 class BackupError(ValueError):
@@ -87,7 +89,10 @@ def look(path: str | Path, what: str = "state file") -> dict[str, Any]:
             raise BackupError(f"{path} is not a SettleBot state file, or it is a copy made by hand that missed the data")
         if _version(conn) > VERSION:
             raise BackupError(f"{path} was last used by a newer SettleBot; update SettleBot first")
+        holds = "SELECT hold_id, vendor_id, raised_at FROM vendor_holds WHERE cleared_at IS NULL"
         return {"runs": conn.execute("SELECT COUNT(*) FROM runs").fetchone()[0],
+                "refusals": {tuple(r) for r in conn.execute("SELECT run_id, item_key, approver FROM approvals WHERE decision='REJECT'")},
+                "holds": {tuple(r) for r in conn.execute(holds)} if "vendor_holds" in tables else set(),
                 "payments": {tuple(r) for r in conn.execute("SELECT run_id, item_key, receipt FROM payments")}}
     except sqlite3.DatabaseError as e:
         raise BackupError(f"the {what} {path} can't be read: {e}") from e
@@ -137,17 +142,49 @@ def back_up(db: str | Path, to: str | Path | None = None, tag: str = "") -> Path
     return target
 
 
-def _busy(db: Path) -> bool:
-    """Whether a worker holds any run of this state file (worker_lock.py)."""
+def _hold_workers(db: Path) -> list[Any]:
+    """Take the lock of every run of this state file (worker_lock.py), so no payment starts between comparing the payments
+    and going back. Raises BackupError when a worker has one."""
     from .worker_lock import _lock
-    for path in db.resolve().parent.glob(f"{db.name}.*.lock"):
+    db, held = db.resolve(), []   # the locks are named after the file itself, not after a link to it
+    for path in db.parent.glob(f"{glob.escape(db.name)}.*.lock"):
         lock = _lock(path)
         try:
             lock.acquire(timeout=0)
-        except (Timeout, OSError):
-            return True
+        except (Timeout, OSError) as e:
+            _let_go(held)
+            raise BackupError("a worker is running on this state file. Let it finish, then restore") from e
+        held.append(lock)
+    return held
+
+
+def _let_go(locks: list[Any]) -> None:
+    for lock in locks:
         lock.release()
-    return False
+
+
+def _keep_accounts(staged: Path, now: Path | None) -> None:
+    """Give a copy the accounts the state file has now, or going back would let someone disabled since sign in again, bring
+    back an old password, or turn sign-in off. Without any accounts now, the copy keeps its own, and everyone signs in again."""
+    conn = sqlite3.connect(staged, timeout=30)
+    try:
+        has = lambda db: {r[0]: r[1] for r in conn.execute(f"SELECT name, sql FROM {db}.sqlite_master WHERE type='table'")  # noqa: E731
+                          if r[0] in ACCOUNTS}
+        current: dict[str, str] = {}
+        if now:
+            conn.execute("ATTACH DATABASE ? AS now", (str(now),))
+            current = has("now")
+        if "people" in current and conn.execute("SELECT 1 FROM now.people LIMIT 1").fetchone():
+            for table in ACCOUNTS:
+                conn.execute(f"DROP TABLE IF EXISTS main.{table}")
+                if table in current:
+                    conn.execute(current[table])
+                    conn.execute(f"INSERT INTO main.{table} SELECT * FROM now.{table}")
+        elif "sessions" in has("main"):
+            conn.execute("DELETE FROM main.sessions")
+        conn.commit()
+    finally:
+        conn.close()
 
 
 def restore(copy: str | Path, db: str | Path, forget_payments: bool = False) -> tuple[Path | None, int]:
@@ -156,18 +193,25 @@ def restore(copy: str | Path, db: str | Path, forget_payments: bool = False) -> 
     kept = look(copy, "copy")
     if db.exists() and copy.resolve() == db.resolve():
         raise BackupError("that is the state file itself, not a copy of it")
-    if _busy(db):
-        raise BackupError("a worker is running on this state file. Let it finish, then restore")
-    forgotten, before = 0, None
+    locks = _hold_workers(db)
+    try:
+        return _go_back(copy, db, kept["payments"], forget_payments)
+    finally:
+        _let_go(locks)
+
+
+def _go_back(copy: Path, db: Path, known: set[tuple], forget_payments: bool) -> tuple[Path | None, int]:
+    forgotten, before, readable = 0, None, db.exists()
     if db.exists():
         try:
-            forgotten = len(look(db)["payments"] - kept["payments"])
+            forgotten = len(look(db)["payments"] - known)
             before = back_up(db, tag="before-restore-")
         except BackupError as e:   # damaged: the reason to restore, most likely. Its payments can't be compared
             if not forget_payments:
                 raise BackupError(f"{e}. Payments made since the copy can't be read from it, so SettleBot would forget them and "
                                   "could pay such an invoice again from another file. Check with the payment provider what was "
                                   "paid since the copy, then add --forget-payments") from e
+            readable = False
             before = db.with_name(f"{db.name}.damaged-{datetime.now():%Y%m%d-%H%M%S}")
             for end in ("", "-wal", "-shm"):
                 if (part := db.with_name(db.name + end)).exists():
@@ -179,9 +223,27 @@ def restore(copy: str | Path, db: str | Path, forget_payments: bool = False) -> 
                               "payments, add --forget-payments")
     if not db.exists():
         _private(db)
-    _copy(copy, db)   # one transaction, so a console that has the file open goes from the old state to the new one
+    staged = db.with_name(db.name + ".restoring")
+    staged.unlink(missing_ok=True)
+    try:
+        _private(staged)
+        _copy(copy, staged)
+        _keep_accounts(staged, db if readable else None)
+        _copy(staged, db)   # one transaction, so a console that has the file open goes from the old state to the new one
+    finally:
+        staged.unlink(missing_ok=True)
     look(db)
     return before, forgotten
+
+
+def _also_forgotten(before: Path, db: str) -> str:
+    """Refusals and vendor holds made after the copy. Without them something could be paid that a person or a re-check stopped."""
+    try:
+        was, now = look(before), look(db)
+    except BackupError:   # the file as it was is damaged
+        return ""
+    lost = [f"{len(gone)} {what}" for key, what in (("refusals", "refusal(s)"), ("holds", "vendor hold(s)")) if (gone := was[key] - now[key])]
+    return f"WARNING: {' and '.join(lost)} made after the copy are no longer known here. Make them again before anyone pays\n" if lost else ""
 
 
 # ---- python main.py backup | restore -------------------------------------------------------------------------------
@@ -208,6 +270,7 @@ def command(args: Any) -> int:
                 print(f"{forgotten} payment(s) made after the copy are no longer known here")
             if before:
                 print(f"the state file as it was: {before}")
+                print(_also_forgotten(before, args.db), end="")
     except BackupError as e:
         print(f"error: {e}.", file=sys.stderr)
         return 4

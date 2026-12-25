@@ -14,7 +14,7 @@ from settlebot import backup
 from settlebot.backup import BackupError, back_up, look, restore
 from settlebot.payments import FakeProvider, settle
 from settlebot.store import Store
-from settlebot.worker_lock import hold_run
+from settlebot.worker_lock import RunBusy, hold_run
 
 ROOT = Path(__file__).resolve().parents[1]
 INVOICES = ROOT / "tests" / "fixtures" / "invoices_sample.json"
@@ -96,6 +96,91 @@ def test_nothing_is_restored_under_a_running_worker(live):
     finally:
         lock.release()
     restore(made, live.path)
+
+
+@pytest.mark.parametrize("name, link", [("s[1].db", False), ("real.db", True)])
+def test_a_running_worker_is_seen_whatever_the_file_is_called(tmp_path, name, link):
+    """The locks were looked for by the name typed, as a pattern. Under a link, or with a [ in the name, none was found."""
+    (tmp_path / "data").mkdir()
+    db = tmp_path / "data" / name
+    Store(db).close()
+    made = back_up(db)
+    if link:
+        try:
+            (tmp_path / "s.db").symlink_to(db)
+        except OSError:
+            pytest.skip("this account can't make links")
+        db = tmp_path / "s.db"
+    lock = hold_run(db, "r1")
+    with pytest.raises(BackupError, match="a worker is running"):
+        restore(made, db)
+    lock.release()
+    restore(made, db)
+
+
+def test_no_worker_can_start_while_going_back(live, monkeypatch):
+    """A payment made after the comparison and before the copy would be forgotten without a word."""
+    hold_run(live.path, "r0").release()   # r0 has had a worker
+    made, copy_file, tried = back_up(live.path), backup._copy, []
+
+    def while_copying(source, target):
+        with pytest.raises(RunBusy):
+            hold_run(live.path, "r0", wait=0)
+        tried.append(target)
+        copy_file(source, target)
+
+    monkeypatch.setattr(backup, "_copy", while_copying)
+    restore(made, live.path)
+    assert tried
+    hold_run(live.path, "r0", wait=0).release()
+
+
+def accounts(store, *people):
+    store.conn.executescript("CREATE TABLE IF NOT EXISTS people (person TEXT PRIMARY KEY, active INTEGER);"
+                             "CREATE TABLE IF NOT EXISTS sessions (token_sha TEXT PRIMARY KEY, person TEXT);"
+                             "DELETE FROM people; DELETE FROM sessions;")
+    for person, active in people:
+        store.conn.execute("INSERT INTO people VALUES (?,?)", (person, active))
+        if active:
+            store.conn.execute("INSERT INTO sessions VALUES (?,?)", (f"session of {person}", person))
+
+
+def test_going_back_does_not_let_a_disabled_person_in_again(live):
+    """The accounts are in the state file. A copy from before Ravi was disabled brought him, and his open session, back."""
+    before_sign_in = back_up(live.path)
+    accounts(live, ("asha", 1), ("ravi", 1))
+    with_ravi = back_up(live.path)
+    accounts(live, ("asha", 1), ("ravi", 0))
+    for copy in (with_ravi, before_sign_in):   # the older one would have turned sign-in off
+        restore(copy, live.path)
+        assert [tuple(r) for r in live.q("SELECT * FROM people ORDER BY person")] == [("asha", 1), ("ravi", 0)]
+        assert [r[0] for r in live.q("SELECT person FROM sessions")] == ["asha"]
+
+
+def test_a_lost_state_file_gets_the_accounts_of_the_copy_and_nobody_signed_in(live, tmp_path):
+    accounts(live, ("asha", 1))
+    made = back_up(live.path)
+    empty = Store(tmp_path / "new.db")
+    accounts(empty)
+    empty.close()
+    for db in (tmp_path / "new.db", tmp_path / "gone.db"):
+        restore(made, db)
+        with sqlite3.connect(db) as c:
+            assert c.execute("SELECT person FROM people").fetchall() == [("asha",)]
+            assert c.execute("SELECT * FROM sessions").fetchall() == []
+        c.close()
+        assert not list(tmp_path.glob("*.restoring*"))
+
+
+def test_forgotten_refusals_and_holds_are_said(live, capsys):
+    made = back_up(live.path)
+    live.conn.execute("INSERT INTO approvals VALUES ('r0','k','PAY','ravi','REJECT','wrong goods','2026-12-25T00:00:00Z')")
+    live.conn.execute("INSERT INTO vendor_holds (vendor_id, check_id, status, reason, do_not_pay, raised_at) VALUES "
+                      "('V001','c','struck_off','struck off',1,'2026-12-25T00:00:00Z')")
+    assert cli.main(["restore", str(made), "--db", live.path]) == 0
+    assert "WARNING: 1 refusal(s) and 1 vendor hold(s) made after the copy" in capsys.readouterr().out
+    assert cli.main(["restore", str(made), "--db", live.path]) == 0
+    assert "WARNING" not in capsys.readouterr().out
 
 
 @pytest.mark.parametrize("content, says", [(b"hello " * 500, "can't be read"), (b"", "not a SettleBot state file"), (None, "there is no copy")])
