@@ -152,6 +152,14 @@ def test_a_state_file_from_before_versions_opens_and_gets_one(live):
     assert again.one("PRAGMA user_version")[0] == backup.VERSION and len(again.q("SELECT 1 FROM runs")) == 3  # ty: ignore[not-subscriptable]
 
 
+def test_a_state_file_too_old_to_use_says_so_at_once(tmp_path):
+    with sqlite3.connect(tmp_path / "old.db") as c:
+        c.execute("CREATE TABLE payments (run_id TEXT, item_key TEXT, receipt TEXT)")
+    c.close()
+    with pytest.raises(SystemExit, match=r"too old to use here \(it has no payments.amount_paise"):
+        Store(tmp_path / "old.db")
+
+
 def test_a_state_file_from_a_newer_version_is_left_alone(live):
     """It opened without a word, and failed with "no such column" in the middle of a run."""
     live.conn.execute("PRAGMA user_version=99")

@@ -37,6 +37,9 @@ def bring_up_to_date(conn: sqlite3.Connection, path: str) -> None:
     if found > VERSION:
         raise SystemExit(f"error: {path} was last used by a newer SettleBot (state file version {found}, this one knows "
                          f"{VERSION}). Nothing was changed. Update SettleBot, or restore a copy from before.")
+    if found == 0 and (missing := _missing_columns(conn)):
+        raise SystemExit(f"error: {path} is from a version of SettleBot too old to use here (it has no {', '.join(missing[:3])}). "
+                         "Nothing was changed. Finish its runs with that version, or start a new state file.")
     steps = [v for v in range(max(found, 1) + 1, VERSION + 1) if v in MIGRATIONS]
     if steps and conn.execute("SELECT 1 FROM sqlite_master LIMIT 1").fetchone():
         print(f"Updating {path} to version {VERSION}. A copy from before: {back_up(path)}", file=sys.stderr)
@@ -50,6 +53,20 @@ def bring_up_to_date(conn: sqlite3.Connection, path: str) -> None:
     except BaseException:
         conn.execute("ROLLBACK")
         raise
+
+
+def _missing_columns(conn: sqlite3.Connection) -> list[str]:
+    """Columns this version needs that a file from before versions lacks. Whole tables are no problem: they are added."""
+    from .store import SCHEMA
+    fresh = sqlite3.connect(":memory:")
+    fresh.executescript(SCHEMA)
+    columns = lambda c, table: {r[1] for r in c.execute(f"PRAGMA table_info({table})")}  # noqa: E731
+    out = []
+    for (table,) in fresh.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall():
+        have = columns(conn, table)
+        out += [f"{table}.{c}" for c in sorted(columns(fresh, table) - have)] if have else []
+    fresh.close()
+    return out
 
 
 def _open(path: Path, what: str) -> sqlite3.Connection:
