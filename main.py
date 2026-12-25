@@ -114,6 +114,9 @@ def main(argv: list[str] | None = None) -> int:
     rep.add_argument("--tally", metavar="FILE", help="also write the posted entries to this .xml file, for Tally to import")
     _common(rep)
 
+    from settlebot import backup
+    backup.add_commands(sub)
+
     rc = sub.add_parser("recheck", help="re-check every vendor's status; hold the vendors that changed")
     rc.add_argument("--fake", action="store_true", help="use the fixture provider (tests and demos only)")
     rc.add_argument("--check-id", default=None, help="resume a re-check pass that was cut off")
@@ -135,6 +138,8 @@ def main(argv: list[str] | None = None) -> int:
     args = ap.parse_args(argv)
     if getattr(args, "approver", None) and not approvals.person(args.approver):
         ap.error("--approver needs a name: it is recorded with the decision")
+    if args.cmd in ("backup", "restore"):  # before the state file is opened: it may be damaged
+        return backup.command(args)
     load_dotenv()
     if args.cmd == "people":
         return people_command(args)

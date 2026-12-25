@@ -3,6 +3,7 @@ at any moment leaves the run either before or after a step, never half-way."""
 from __future__ import annotations
 
 import json
+import os
 import sqlite3
 import time
 from collections.abc import Generator
@@ -194,7 +195,14 @@ class Store:
         # the sample invoice would leave the next with nothing to try. Only simulated payments work (payments.settle).
         self.separate_runs = separate_runs
         Path(self.path).parent.mkdir(parents=True, exist_ok=True)
+        from .backup import bring_up_to_date
+        if self.path != ":memory:" and not Path(self.path).exists():
+            try:  # only this user may read it: it holds bank details
+                os.close(os.open(self.path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600))
+            except FileExistsError:
+                pass  # another process got there first
         self.conn = sqlite3.connect(self.path, isolation_level=None, timeout=30)
+        bring_up_to_date(self.conn, self.path)
         self.conn.row_factory = sqlite3.Row
         self.conn.execute("PRAGMA journal_mode=WAL")
         self.conn.execute("PRAGMA synchronous=FULL")

@@ -63,6 +63,7 @@ class Paths:
         return self.data / "fake_provider.db"
 
     def make(self) -> None:
+        self.data.mkdir(mode=0o700, parents=True, exist_ok=True)   # bank details: only this user may look in
         for p in (self.data, self.out, self.uploads, self.meta, self.imports):
             p.mkdir(parents=True, exist_ok=True)
 
