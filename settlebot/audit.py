@@ -43,6 +43,7 @@ WATCHED: dict[str, tuple[list[str], list[str], list[str]]] = {
     "vendor_holds": (["hold_id"], ["vendor_id", "check_id", "status", "reason", "do_not_pay", "raised_at", "cleared_by",
                                    "cleared_reason", "cleared_at"], ["citation_json"]),
 }
+TRAIL = 0x5342_4154   # "SBAT", kept in the file's header: a file that carries it had a trail, even when the table is gone
 WORDS = {"items": "line", "approvals": "decision", "journal": "journal entry", "payments": "payment", "vendor_holds": "vendor hold"}
 
 
@@ -79,7 +80,8 @@ def _add(table: str, change: str, row: str = "", where: str = "") -> str:
 
 
 def attach(conn: sqlite3.Connection) -> None:
-    """Make this connection keep the trail. Rows already there when the trail begins are recorded as found."""
+    """Make this connection keep the trail. Rows already there when the trail begins are recorded as found. A file that had
+    a trail and has lost the whole table gets a new one that says so, or dropping the table would hide any edit."""
     conn.create_function("settlebot_sha256", 1, _sha, deterministic=True)
     conn.create_function("settlebot_seal", -1, _seal, deterministic=True)
     if not conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='audit'").fetchone():
@@ -87,6 +89,9 @@ def attach(conn: sqlite3.Connection) -> None:
         try:
             if not conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='audit'").fetchone():
                 conn.execute(SCHEMA)
+                if conn.execute("PRAGMA application_id").fetchone()[0] == TRAIL:
+                    _write(conn, "trail", "removed", None, "[]", "{}")
+                conn.execute(f"PRAGMA application_id={TRAIL}")
                 for table in WATCHED:
                     conn.create_function("settlebot_seal", -1, _Chain(conn), deterministic=False)
                     conn.execute(_add(table, "found"))
@@ -149,7 +154,7 @@ def _compare(conn: sqlite3.Connection, seen: str | None) -> tuple[list[str], lis
     """(what is wrong with the trail itself, the rows that don't match it as (problem, table, row key, last record))."""
     problems: list[str] = []
     edits: list[tuple[str, str, str, Any]] = []
-    before, n, last = None, 0, {}
+    before, n, last, removed = None, 0, {}, None
     for r in conn.execute("SELECT * FROM audit ORDER BY n"):
         if not problems:   # after the first broken record every later one is broken too
             if r["n"] != n + 1:
@@ -159,6 +164,10 @@ def _compare(conn: sqlite3.Connection, seen: str | None) -> tuple[list[str], lis
                 problems.append(f"{name(r)} was changed after it was written")
         before, n = r["seal"], r["n"]
         last[(r["what"], r["row_key"])] = r
+        removed = r if r["what"] == "trail" else None if r["what"] == "note" else removed   # a note: a person accepted it
+    if removed:
+        edits.append((f"the whole trail was removed, and a new one begun at {removed['at']}: nothing shows what was changed "
+                      "before then", "trail", "[]", removed))
     counter = conn.execute("SELECT seq FROM sqlite_sequence WHERE name='audit'").fetchone()
     if counter and counter[0] > n:
         problems.append(f"the trail ends at record {n}, but {counter[0]} were written: the last ones were removed")
@@ -194,6 +203,8 @@ def accept(conn: sqlite3.Connection, who: str, why: str) -> list[str]:
             note = json.dumps({"by": who, "why": why, "edits": [text for text, *_ in edits]}, ensure_ascii=False)
             _write(conn, "note", "accepted", None, "[]", note)
         for _, table, key, record in edits:
+            if table not in WATCHED:   # the trail itself: the note says it was accepted
+                continue
             added = conn.execute(_add(table, "accepted", where=f"WHERE {_key(table)} = ?"), (key,)).rowcount
             if not added:
                 _write(conn, table, "deleted", record["run_id"], key, record["row"])

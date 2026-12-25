@@ -123,13 +123,31 @@ def test_a_trail_rebuilt_from_scratch_shows_only_against_a_seal_kept_elsewhere(p
     run, db = paid
     seal = audit.last_seal(Store(db).conn)
     assert problems(db, seal) == []
-    edit(db, "UPDATE approvals SET approver='ravi'", "DROP TABLE audit")
+    edit(db, "UPDATE approvals SET approver='ravi'", "DROP TABLE audit", "PRAGMA application_id=0")
     assert problems(db) == []
     assert "the trail was rebuilt since" in problems(db, seal)[0]
     assert run("audit", "--seen", seal or "") == 1 and run("audit") == 0
     assert "for rows that were there before it began" in capsys.readouterr().out
     for nonsense in ("", "x", "3", "3:", "99999:ab"):
         assert bool(problems(db, nonsense)) is bool(nonsense)
+
+
+def test_dropping_the_whole_trail_with_the_edit_does_not_get_it_paid(paid, capsys, tmp_path):
+    """The attack above with one more line. The next command quietly began a new trail, called every row found, and paid."""
+    run, db = paid
+    edit(db, "UPDATE items SET status='VERIFIED', decision_json=(SELECT decision_json FROM items WHERE line_no=1) WHERE line_no=2",
+         "INSERT INTO approvals SELECT run_id, item_key, 'PAY', 'CFO', 'APPROVE', NULL, '2026-12-25T00:00:00Z' FROM items WHERE line_no=2",
+         "DROP TABLE audit")
+    for _ in range(2):   # the new trail remembers it
+        capsys.readouterr()
+        assert run("pay") == 3
+        assert "the whole trail was removed" in capsys.readouterr().err
+    assert sqlite3.connect(tmp_path / "remote.db").execute("SELECT COUNT(*) FROM orders").fetchone()[0] == 1   # line 1's own
+    assert run("audit") == 1
+    assert run("audit", "--accept", "restored by hand", "--approver", "asha") == 0   # a person can still settle it
+    assert problems(db) == [] and "accepted by asha: the whole trail was removed" in capsys.readouterr().out
+    edit(db, "UPDATE approvals SET approver='ravi'")
+    assert problems(db)
 
 
 def test_a_state_file_from_before_the_trail_is_taken_as_it_is(tmp_path):

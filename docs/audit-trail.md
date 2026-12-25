@@ -24,6 +24,8 @@ The invoice as it was uploaded, bank details included, and the reasons for a ver
 - Only SettleBot's own connections add records. An edit with any other program has none, and `audit` finds the row that no longer matches its last record.
 - `run --pay`, and so **Pay approved invoices** in the console, checks first. If anything is off it pays nothing, ends with exit code 3 and says what it found.
 
+- The file itself is marked as having a trail. If the whole trail is removed, the next command starts a new one that says so, and payments stop the same way.
+
 ## What it can't show
 
 Someone who can write to the file and knows how the trail is built can rebuild all of it. To catch that, keep the **last seal** that `audit` prints somewhere they can't reach, such as an email to your accountant after each payment run. Later, `audit --seen` with that seal says whether the trail was rebuilt since.
