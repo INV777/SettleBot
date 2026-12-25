@@ -18,7 +18,7 @@ class BodyLimit:
             await self.app(scope, receive, send)
             return
         limit, seen = self.limit(scope["path"]), 0
-        too_large = f"Files up to {limit / 1_000_000:g} MB can be read here."
+        too_large = f"Files up to {limit // 1_000_000} MB can be read here."
         declared = next((v for k, v in scope["headers"] if k == b"content-length"), b"0")
         if declared.isdigit() and int(declared) > limit:
             body = json.dumps({"detail": too_large}).encode()

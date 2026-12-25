@@ -175,7 +175,7 @@ def test_a_body_over_the_limit_is_stopped_while_it_arrives(client, path, declare
             sent.append(1)
             yield b"x" * 100_000
 
-    r = client.post(path, headers=OWNER, **({"content": b"x" * 3_100_000} if declared else {"content": chunks()}))
+    r = client.post(path, headers=OWNER, **({"content": b"x" * 4_600_000} if declared else {"content": chunks()}))
     if path in ("/api/imports?filename=x.csv", "/api/runs") or declared:
         assert r.status_code == 413 and "MB can be read here" in r.json()["detail"]
     else:

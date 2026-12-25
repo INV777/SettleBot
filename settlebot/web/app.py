@@ -635,9 +635,9 @@ def create_app(data_dir: str | Path | None = None, config_path: str | Path | Non
         return {"ok": True}
 
     from .body_limit import BodyLimit
-    # The person's own limit for a file, and room for the largest batch of lines for anything else.
-    app.add_middleware(BodyLimit, limit=lambda path: (LOCAL_MAX_FILE_BYTES if not demo else
-                                                      DEMO_MAX_FILE_BYTES if path == "/api/imports" else 5 * DEMO_MAX_BYTES))
+    # An upload has the file's own limit. Anything else has room for the largest batch of lines, or a file sent inside JSON.
+    file, other = (DEMO_MAX_FILE_BYTES, 5 * DEMO_MAX_BYTES) if demo else (LOCAL_MAX_FILE_BYTES, LOCAL_MAX_FILE_BYTES * 3 // 2)
+    app.add_middleware(BodyLimit, limit=lambda path: file if path == "/api/imports" else other)
 
     return app
 
