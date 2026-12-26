@@ -542,9 +542,11 @@ def test_a_payment_run_says_what_settling_did_in_words(tmp_path, capsys, monkeyp
     assert cli.main(["run", str(INVOICES), "--run-id", "w1", "--fake", *pay, *common]) == 0
     out = capsys.readouterr().out
     # Line 1 is paid; line 3, a duplicate of it, waits for a person to release it or not.
-    # The command names the run's state file: without --db, approve opened state.db ("no run with id 'w1'").
+    # The command names the run's state file (without --db, approve opened state.db: "no run with id 'w1'") and the
+    # folder its report goes to.
     assert ("After settling: 1 invoice paid so far, 1 waiting for approval.\n"
-            f"To decide: python main.py approve --run-id w1 --db {tmp_path / 's.db'}\n") in out and "{'paid'" not in out
+            f"To decide: python main.py approve --run-id w1 --db {cli._shell_word(str(tmp_path / 's.db'))} "
+            f"--out {cli._shell_word(str(tmp_path / 'o'))}\n") in out and "{'paid'" not in out
     # Paying again sends nothing new, and the words don't suggest a second payment.
     assert cli.main(["run", str(INVOICES), "--run-id", "w1", "--fake", *pay, *common]) == 0
     assert "After settling: 1 invoice paid so far, 1 waiting for approval.\n" in capsys.readouterr().out

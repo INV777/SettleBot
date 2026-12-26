@@ -60,7 +60,7 @@ Built by team DestructiblesYC at ContextCon 05 (BITS Pilani, track *Buying and p
 - **An invoice with no bank details is "cannot verify", not fraud.** Every known vendor's bill in a GSTR-2B, which never has bank details, was labelled do-not-pay as if its account had been changed. Still never paid; partial or unreadable details are still held as fraud.
 - **An invoice a GSTR-2B lists once per tax rate is read as one bill.** Its rows were held as duplicates of each other. They are joined only when GSTIN, number, date and value agree and the rates differ, and the preview lists the rows left out.
 - **Account numbers in descriptions are masked in upload previews.** The preview masked the bank columns but showed a number inside a narration in full. The lines themselves are unchanged.
-- **The terminal says what waits for you after `run` and `report`.** Both ended on the report with no word of the decisions waiting or of `approve`. They now count them as the console does and give the approve command, then what a payment run would settle. The command names the state file and config the run used: the one `run --pay` printed opened `state.db`, so after a run with `--db` it found no such run.
+- **The terminal says what waits for you after `run` and `report`.** Both ended on the report with no word of the decisions waiting or of `approve`. They now count them as the console does and give the approve command, then what a payment run would settle. The command names the state file, config and report folder the run used: the one `run --pay` printed opened `state.db`, so after a run with `--db` it found no such run.
 
 **Still open**
 

@@ -16,8 +16,8 @@ from __future__ import annotations
 import argparse
 import getpass
 import os
+import re
 import shlex
-import subprocess
 import sys
 from pathlib import Path
 
@@ -178,19 +178,31 @@ def main(argv: list[str] | None = None) -> int:
         lock.release()
 
 
+def _shell_word(word: str) -> str:
+    """One word of a command to copy into this computer's shell. On Windows, double quotes around anything but plain
+    path characters, so `&` or a space in a run id stays inside it in cmd and PowerShell (list2cmdline quotes only
+    spaces)."""
+    if os.name != "nt":
+        return shlex.quote(word)
+    if re.fullmatch(r"[\w.:\\/-]+", word):
+        return word
+    return '"' + word.replace('"', '\\"') + '"'
+
+
 def _decide_with(args, store) -> str:
-    """How to decide this run's waiting actions from here: the approve command for the run, with the state file and the
-    config this command used when they aren't the defaults (the config holds the approval rules), or the web console
-    when sign-in is on, since `approve` then refuses. It said "python main.py approve --run-id …" alone, which opens
-    state.db, so after a run with --db it answered "no run with id"."""
+    """How to decide this run's waiting actions from here: the approve command for the run, with the state file, the
+    config (it holds the approval rules) and the report folder this command used when they aren't the defaults. It said
+    "python main.py approve --run-id …" alone, which opens state.db, so after a run with --db it answered "no run with
+    id". With sign-in on, `approve` refuses at the terminal, so it says that instead."""
     if People(store).sign_in_on():
-        return "sign-in is on for this state file, so decide in the web console"
+        return ("sign-in is on for this state file, so approve refuses at the terminal. A run started in the web "
+                "console is decided there")
     words = ["python", "main.py", "approve", "--run-id", args.run_id]
-    for flag, value, default in (("--db", args.db, "state.db"), ("--config", args.config, "config.yaml")):
+    for flag, value, default in (("--db", args.db, "state.db"), ("--config", args.config, "config.yaml"),
+                                 ("--out", args.out, "out")):
         if Path(value).resolve() != Path(default).resolve():
             words += [flag, value]
-    quote = (lambda w: subprocess.list2cmdline([w])) if os.name == "nt" else shlex.quote
-    return " ".join(quote(w) for w in words)
+    return " ".join(_shell_word(w) for w in words)
 
 
 def _batch(args, cfg, store) -> int:
