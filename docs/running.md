@@ -99,6 +99,8 @@ A reused call was answered from a response the run already had, so it cost nothi
 
 Before its report, `approve` says what it recorded and what it left pending (`2 decisions recorded by asha.`, `No decision recorded; 2 left pending.`), or that nothing was waiting. It shows no card you have already answered: an action above the two-approver threshold that you approved says `1 waiting for another approver`, and `approve --line` refuses a second decision on it, since only one per person counts. When something approved is ready, it says what (`Ready to settle: 1 invoice to pay, 1 release to post.`, or `1 payment to finish (started, not confirmed yet)` after a crash) and that repeating the run command with `--pay` settles it.
 
+`run` and `report` say the same before their report: what waits for a decision, as the console's "Waiting for you" counts it, with the command that makes it (`Waiting for you: 2 decisions. To decide: python main.py approve --run-id inv-1`), then `Ready to settle` when something approved is ready. The command adds `--db` and `--config` when the run used other ones, and `run --pay`'s `To decide` line gives the same command. With sign-in on, `approve` refuses at the terminal, so the line says to decide in the web console instead. `report` leaves out `Ready to settle` while a worker has the run.
+
 Each fact cites the source, the URL, the exact field or passage, the record date where the source gives one, and when it was retrieved. Example from a real run: payee **Swiggy Limited**, from `results[2].snippet`, which reads "Name of the Listed Entity Swiggy Limited…" in a Crustdata web search response, retrieved 22 Nov 2026.
 
 ## Command line
