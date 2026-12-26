@@ -16,6 +16,8 @@ from __future__ import annotations
 import argparse
 import getpass
 import os
+import shlex
+import subprocess
 import sys
 from pathlib import Path
 
@@ -35,12 +37,13 @@ from settlebot.report import (
     ready_to_settle_text,
     settlement_text,
     unit_economics,
+    waiting_text,
     write_report,
 )
 from settlebot.runner import RunError, Runner, settle_run
 from settlebot.spreadsheet import results_workbook
 from settlebot.store import Store
-from settlebot.worker_lock import RunBusy, hold_run
+from settlebot.worker_lock import RunBusy, hold_run, is_held
 
 
 def _common(p: argparse.ArgumentParser) -> None:
@@ -175,6 +178,21 @@ def main(argv: list[str] | None = None) -> int:
         lock.release()
 
 
+def _decide_with(args, store) -> str:
+    """How to decide this run's waiting actions from here: the approve command for the run, with the state file and the
+    config this command used when they aren't the defaults (the config holds the approval rules), or the web console
+    when sign-in is on, since `approve` then refuses. It said "python main.py approve --run-id …" alone, which opens
+    state.db, so after a run with --db it answered "no run with id"."""
+    if People(store).sign_in_on():
+        return "sign-in is on for this state file, so decide in the web console"
+    words = ["python", "main.py", "approve", "--run-id", args.run_id]
+    for flag, value, default in (("--db", args.db, "state.db"), ("--config", args.config, "config.yaml")):
+        if Path(value).resolve() != Path(default).resolve():
+            words += [flag, value]
+    quote = (lambda w: subprocess.list2cmdline([w])) if os.name == "nt" else shlex.quote
+    return " ".join(quote(w) for w in words)
+
+
 def _batch(args, cfg, store) -> int:
     """The commands about one run: run, approve and report. Each ends by printing the run's report. Exit code 6: the report
     is complete, but a payment was refused or not confirmed, so whatever ran the command can alert."""
@@ -221,7 +239,7 @@ def _batch(args, cfg, store) -> int:
                 code = 6
                 print("To try those again, repeat this command. It asks the provider first, so nothing is paid twice.")
             if counts["waiting"]:
-                print(f"To decide: python main.py approve --run-id {args.run_id}")
+                print(f"To decide: {_decide_with(args, store)}")
             if counts["held"]:
                 print("To see the vendor holds: python main.py holds")
 
@@ -282,6 +300,17 @@ def _batch(args, cfg, store) -> int:
                                      resume=len(payments_to_resume(store, cfg, args.run_id)))
         if ready:
             print(ready)
+
+    if (args.cmd == "report" or (args.cmd == "run" and not args.pay)) and store.get_run(args.run_id) is not None:
+        # What waits for a person, and the command for it, as `approve` and `run --pay` already say. Paying and posting
+        # are offered only while no worker has the run, as in the console: `run` holds it itself, and `report` asks.
+        outcomes = line_outcomes(store, cfg, args.run_id, store.items(args.run_id))
+        idle = args.cmd == "run" or not is_held(args.db, args.run_id)
+        for text in (waiting_text(outcomes, _decide_with(args, store)),
+                     ready_to_settle_text(outcomes, resume=len(payments_to_resume(store, cfg, args.run_id)))
+                     if idle else None):
+            if text:
+                print(text)
 
     billing.meter(store, cfg, args.run_id)  # charge each line finished without a person, once (billing.py)
     report = build_report(store, args.run_id)
