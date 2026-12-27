@@ -48,13 +48,40 @@
 - id: bank-city-not-in-list
   category: Payee from a bank line
   about: >-
-    A city missing from descriptor.city_tokens stays in the merchant name, so the lookup misses and the
-    line is held. Expected answer is VERIFIED; SettleBot abstains (0 points, never a wrong payee).
-    Adding the city to config.yaml fixes it.
+    A city missing from descriptor.city_tokens stays in the merchant name, so the first lookup misses. The company's
+    own record names it and states the same city, which accounts for every word of the description.
   lines:
     - {date: "2026-10-03", description: "POS PARVATI FUELS NASHIK", amount_inr: 7200}
   expect:
     - {status: VERIFIED, payee: Parvati Fuels Limited, account: "6210"}
+
+- id: bank-city-not-in-evidence
+  category: Payee from a bank line
+  about: >-
+    The same company name with a city its record never mentions. It could be another firm of that name, so it is held,
+    and the reason says what was found.
+  lines:
+    - {date: "2026-10-03", description: "POS PARVATI FUELS JAIPUR", amount_inr: 7200}
+  expect:
+    - {status: CANNOT_VERIFY, says: "does not mention JAIPUR"}
+
+- id: bank-extra-word-is-not-a-city
+  category: Payee from a bank line
+  about: >-
+    The record uses the extra word ("a road freight carrier"), but it is not a place, so it may be part of another
+    company's name. Held.
+  lines:
+    - {date: "2026-10-03", description: "TARANGINI FREIGHT CARRIER", amount_inr: 5600}
+  expect:
+    - {status: CANNOT_VERIFY}
+
+- id: bank-city-with-part-of-a-name
+  category: Payee from a bank line
+  about: Two known companies in Nashik start with this word. One word and a city do not say which, so it is held.
+  lines:
+    - {date: "2026-10-03", description: "TARANGINI NASHIK", amount_inr: 5600}
+  expect:
+    - {status: CANNOT_VERIFY}
 
 - id: bank-unknown-merchant
   category: Payee from a bank line

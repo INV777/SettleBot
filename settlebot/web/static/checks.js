@@ -65,7 +65,7 @@ function showCheck(check) {
           <label class="batch"><input type="radio" name="files" value="own">${icon("upload")}<span>Your files</span></label>
         </div></fieldset>
       <p class="hint" id="sample-hint">Everything in the samples is invented. Open them:
-        ${check.files.map((f) => `<a href="/api/checks/${esc(check.id)}/samples/${esc(f.key)}" download>${esc(f.label)}</a>`).join(", ")}.</p>
+        ${check.files.map((f) => `<a href="${apiRoot}/api/checks/${esc(check.id)}/samples/${esc(f.key)}" download>${esc(f.label)}</a>`).join(", ")}.</p>
       <div id="own" class="panel" hidden>
         ${state.info.demo ? `<p class="privacy">This is a public demo. Use made-up details only.</p>` : ""}
         <p class="hint">Excel, CSV or text, up to ${check.max_mb} MB in all. Files are read in memory and dropped as soon as the result is ready.</p>
@@ -254,8 +254,8 @@ async function onCheckClick(e) {
   if (!excel) return;
   excel.disabled = true;
   try {
-    const r = await fetch(`/api/checks/${checks.check.id}/excel`, { method: "POST", body: JSON.stringify(checks.sent),
-      headers: { "content-type": "application/json", "x-settlebot-owner": OWNER } });
+    const r = await fetch(`${apiRoot}/api/checks/${checks.check.id}/excel`, { method: "POST", body: JSON.stringify(checks.sent),
+      headers: { "content-type": "application/json", ...(apiRoot ? { "X-SettleBot": "1" } : { "x-settlebot-owner": OWNER }) } });
     if (!r.ok) throw new Error((await r.json().catch(() => ({}))).detail || `The server answered ${r.status}.`);
     const url = URL.createObjectURL(await r.blob());
     Object.assign(document.createElement("a"), { href: url, download: `settlebot-${checks.check.id}.xlsx` }).click();

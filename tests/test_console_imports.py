@@ -318,6 +318,9 @@ def test_demo_never_spends_money_even_with_keys_set(tmp_path, monkeypatch):
                 assert ("--replay" in cmd or "--fake" in cmd) and "--no-llm" in cmd
                 if settle:
                     assert cmd[cmd.index("--pay-provider") + 1] == "fake"
+    readers = [env for cmd, env in started if cmd[1:] == ["-m", "settlebot.importer"]]
+    assert readers and not any(name in env for env in readers for name in API_KEY_NAMES)
+    started = [(cmd, env) for cmd, env in started if cmd[1:] != ["-m", "settlebot.importer"]]
     assert len(started) >= 6
     for cmd, env in started:
         assert ("--replay" in cmd or "--fake" in cmd) and "--no-llm" in cmd

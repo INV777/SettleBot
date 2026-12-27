@@ -12,3 +12,9 @@ cost_ledger.jsonl
 .pytest_cache/
 console_data/
 *.db.*.lock
+
+portal_data/
+*.env
+!deploy/example.env
+*.settlebot-backup.tar
+.cookie-key

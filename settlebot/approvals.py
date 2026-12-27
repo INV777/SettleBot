@@ -68,10 +68,25 @@ def state(store: Store, cfg: dict[str, Any], run_id: str, item_key: str, action:
                                      "ORDER BY decided_at", (run_id, item_key, action))]
     if action == "PAY":
         rows += rejected_in_other_runs(store, run_id, item_key)
+    return verdict(cfg, action, amount_inr, rows), rows
+
+
+def verdict(cfg: dict[str, Any], action: str, amount_inr: float, rows: list[dict]) -> str:
+    """Use the same identity rules for the run list and a single decision."""
     if any(r["decision"] == "REJECT" for r in rows):
-        return "REJECTED", rows
+        return "REJECTED"
     need = required_approvers(cfg, action, amount_inr)
-    return ("APPROVED" if len(approved_by(rows)) >= need else "PENDING"), rows
+    return "APPROVED" if len(approved_by(rows)) >= need else "PENDING"
+
+
+def by_line(store: Store, run_id: str) -> dict[tuple[str, str], list[dict]]:
+    """Include previous refusals, just as state() does, without a query per invoice."""
+    out: dict[tuple[str, str], list[dict]] = {}
+    for r in store.q("SELECT * FROM approvals WHERE run_id=? ORDER BY decided_at", (run_id,)):
+        out.setdefault((r["item_key"], r["action"]), []).append(dict(r))
+    for refusal in rejected_in_other_runs(store, run_id):
+        out.setdefault((refusal["item_key"], "PAY"), []).append(refusal)
+    return out
 
 
 def release_target(store: Store, run_id: str, item: Any) -> dict[str, Any] | None:

@@ -496,3 +496,28 @@ code, pre { font-family: var(--mono); }
 #approver[readonly] { background: none; border-color: transparent; padding-inline: 0; font-weight: 600; }
 [data-role="viewer"] :is(.start, .actions, #signer), [data-role="viewer"] [data-act]:not([data-act="excel"]),
 [data-role="approver"] :is([data-act="kill"], #holds .actions, #holds #signer) { display: none; }
+
+/* Keep the workspace link and report action within reach on a phone. */
+.portal .source { font-weight: 600; color: #bdc4ff; font-size: .875rem; }
+.portal .crumb { flex-wrap: wrap; gap: .8rem; }
+.portal .report { margin-left: auto; font-size: .875rem; color: #bdc4ff; }
+.portal section[hidden] { display: none; }
+@media (max-width: 430px) {
+  .portal .source { font-size: .8rem; border: 0; padding: 0; }
+  .portal .wordmark { gap: .28rem; font-size: 1.02rem; }
+  .portal .wordmark img { width: 1.55rem; height: 1.55rem; }
+  .portal .environment, .portal .environment > span { font-size: .7rem; }
+  .portal .bar { gap: .35rem; }
+}
+@media (max-width: 355px) {
+  .portal .wordmark { width: 28px; overflow: hidden; }
+  .portal .wordmark img { flex-shrink: 0; }
+}
+
+@media (max-width: 590px) {
+  .portal .bar { display: grid; grid-template-columns: auto 1fr; row-gap: .5rem; }
+  .portal .bar .sections { grid-area: 2 / 1; }
+  .portal .bar .product { display: none; }
+  .portal .bar .environment { grid-area: 1 / 2; justify-self: end; }
+  .portal .bar a.source { display: inline-flex; grid-area: 2 / 2; justify-self: end; align-items: center; min-height: 36px; }
+}

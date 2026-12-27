@@ -237,11 +237,17 @@ def open_holds(store: Store, vendor_id: str | None = None) -> list[dict[str, Any
     return [dict(r) for r in store.q(sql + " ORDER BY hold_id", params)]
 
 
+def held_vendor(item: Any) -> str | None:
+    """Use the matched vendor, never a vendor supplied only in the input file."""
+    if item["kind"] != "invoice" or not item["decision_json"]:
+        return None
+    vid = (json.loads(item["decision_json"]).get("extra") or {}).get("vendor_id")
+    return str(vid) if vid else None
+
+
 def holds_for_item(store: Store, item: Any) -> list[dict[str, Any]]:
     """Open holds on the vendor of an invoice (an items row), by the vendor its decision was matched to."""
-    if item["kind"] != "invoice" or not item["decision_json"]:
-        return []
-    vid = (json.loads(item["decision_json"]).get("extra") or {}).get("vendor_id")
+    vid = held_vendor(item)
     return open_holds(store, vid) if vid else []
 
 

@@ -7,7 +7,7 @@
 - [What comes out](#what-comes-out)
 - [Command line](#command-line)
 - [Screening demo](#screening-demo)
-- [Public demo on Render](#public-demo-on-render)
+- [Self-hosted website](#self-hosted-website)
 - [Tests](#tests)
 - [Live-fix cheat sheet](#live-fix-cheat-sheet)
 - [Repository layout](#repository-layout)
@@ -136,11 +136,11 @@ python scripts/demo.py --offline   # same flow on fixtures and a fake provider, 
 
 The demo runs five steps: verify and post the bank lines; `kill -9` mid-run and restart with the same run ID (shows postings = 2, the steps redone, the cached responses reused); invoice holds (fraud, duplicate, unknown vendor, lookalike domain, lookalike name); approve line 1 and pay, then pay again to show nothing changes; print the last cost-ledger rows. `scripts/demo.sh` is the same demo for bash. On Windows, if `pip.exe` is blocked, use `python -m pip install -r requirements.txt`.
 
-## Public demo on Render
+## Self-hosted website
 
-[![Deploy to Render](https://render.com/images/deploy-to-render-button.svg)](https://render.com/deploy?repo=https://github.com/INV777/Settlebot)
+From the repository root run `python -m settlebot.portal`. Visit [the homepage](http://127.0.0.1:8080/) for the animated site, [the demo](http://127.0.0.1:8080/demo) for a private guest check, or [the workspace](http://127.0.0.1:8080/app) to create a team. Enter fictional information only.
 
-`render.yaml` describes one free web service that runs `python main.py console --demo` on Python 3.12 (`.python-version`). Demo mode allows only recorded and fixture data, pays a simulated provider, takes files up to 2 MB and 300 lines, runs three workers at a time, and starts with one finished run of each sample. **It cannot spend money:** workers start with every API key blanked (so even a `.env` file can't supply one), with `--no-llm`, and with replay or fixture data only; a test checks this with keys set. Runs from a visitor's own file open only in that browser (a random id kept in its local storage) and are deleted, database rows included, after an hour. Free instances sleep after 15 idle minutes and take about a minute to wake, and the disk is temporary, so runs are cleared whenever the instance restarts.
+The website runs the existing engine in simulation. The standalone console commands above start a different interface with separate storage. Use the [deployment guide](../deploy/DEPLOY.md) for Docker and PostgreSQL and the [code walkthrough](CODE-WALKTHROUGH.md) to trace each request.
 
 ## Tests
 
@@ -173,6 +173,7 @@ python -m ty check
 | Second approver above ₹X | Add `{action: PAY, min_amount_inr: X, approvers: 2}` to `approvals.rules` |
 | New account or mapping | `chart_of_accounts` |
 | New processor prefix (e.g. `PHONEPE*`) | `descriptor.processor_prefixes` |
+| Another city that banks add after the merchant | `descriptor.place_names`, which needs the source to state the city too. `descriptor.city_tokens` drops the word without that check |
 | New output field | `output.extra_fields`, plus the report builder |
 | Switch Claude model | `llm.model`, plus `llm.price_inr_per_mtok` |
 | New vendor domain on file | `domains` in the vendor master |

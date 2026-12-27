@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import subprocess
 import sys
 import threading
@@ -84,12 +85,20 @@ class Workers:
     paths: Paths
     config_path: Path
     keyless: bool = False  # public demo: workers never see an API key, so they cannot spend anything
+    workspace: bool = False  # team runs share previous postings, refusals and simulated payments
     jobs: dict[str, Job] = field(default_factory=dict)
     lock: threading.Lock = field(default_factory=threading.Lock)
+    _seen: dict[str, tuple[int, int, dict[str, Any]]] = field(default_factory=dict)  # all_meta's cache, by file name
 
     # ---- run metadata (survives a console restart) -------------------------
     def meta_path(self, run_id: str) -> Path:
         return self.paths.meta / f"{run_id}.json"
+
+    def input_path(self, meta: dict[str, Any]) -> Path:
+        """The lines a run was given. The saved path is absolute, so a workspace restored into another folder has them
+        beside it, not where they were first written. Runner refuses a file whose content differs, wherever it is."""
+        own = self.paths.uploads / re.split(r"[\\/]", meta["input_path"])[-1]
+        return own if own.exists() else Path(meta["input_path"])
 
     def load_meta(self, run_id: str) -> dict[str, Any] | None:
         p = self.meta_path(run_id)
@@ -100,20 +109,31 @@ class Workers:
         tmp = p.with_suffix(".tmp")
         tmp.write_text(json.dumps(meta, ensure_ascii=False, indent=2), encoding="utf-8")
         os.replace(tmp, p)
+        self._seen.pop(p.name, None)
 
     def all_meta(self) -> list[dict[str, Any]]:
-        out = []
-        for p in self.paths.meta.glob("*.json"):
-            try:
-                out.append(json.loads(p.read_text(encoding="utf-8")))
-            except (OSError, ValueError):
-                continue
-        return sorted(out, key=lambda m: m.get("created_at", ""), reverse=True)
+        """Every run's metadata, newest first. Open pages ask for this every few seconds and a team keeps its runs for
+        good, so only files that changed since the last call are read again."""
+        found = {}
+        with os.scandir(self.paths.meta) as entries:
+            for entry in entries:
+                if not entry.name.endswith(".json"):
+                    continue
+                try:
+                    st = entry.stat()
+                    known = self._seen.get(entry.name)
+                    if known is None or known[:2] != (st.st_mtime_ns, st.st_size):
+                        known = (st.st_mtime_ns, st.st_size, json.loads(Path(entry.path).read_text(encoding="utf-8")))
+                    found[entry.name] = known
+                except (OSError, ValueError):
+                    continue
+        self._seen = found
+        return sorted((dict(m) for _, _, m in found.values()), key=lambda m: m.get("created_at", ""), reverse=True)
 
     # ---- commands ----------------------------------------------------------
     def command(self, meta: dict[str, Any], settle: bool = False) -> list[str]:
         p = self.paths
-        cmd = [sys.executable, str(MAIN), "run", meta["input_path"], "--run-id", meta["run_id"],
+        cmd = [sys.executable, str(MAIN), "run", str(self.input_path(meta)), "--run-id", meta["run_id"],
                "--db", str(p.db), "--out", str(p.out), "--config", str(self.config_path)]
         mode = meta["mode"]
         if mode == "replay":
@@ -121,7 +141,9 @@ class Workers:
         elif mode == "fixtures":
             cmd.append("--fake")
         if self.keyless:
-            cmd += ["--no-llm", "--separate-runs"]  # each visitor's run starts clean (Store.separate_runs)
+            cmd.append("--no-llm")
+            if not self.workspace:
+                cmd.append("--separate-runs")
         if meta.get("slow") and mode != "live":
             cmd += ["--slow", str(SLOW_CALL_SECONDS), "--pace", str(SLOW_STEP_PAUSE_SECONDS)]
         if settle:
@@ -145,6 +167,8 @@ class Workers:
             env = dict(os.environ, PYTHONIOENCODING="utf-8")
             if self.keyless:  # set to empty so a .env file can't fill them back in either
                 env.update({k: "" for k in API_KEY_NAMES})
+                for key in ("DATABASE_URL", "POSTGRES_PASSWORD", "SETTLEBOT_SECRET", "SETTLEBOT_DATABASE_URL"):
+                    env.pop(key, None)
             proc = subprocess.Popen(self.command(meta, settle), cwd=str(ROOT), stdin=subprocess.DEVNULL,
                                     stdout=log, stderr=subprocess.STDOUT, env=env)
             self.jobs[meta["run_id"]] = Job(proc, "settle" if settle else "run", time.time(), log)

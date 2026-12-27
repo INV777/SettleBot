@@ -11,11 +11,12 @@ from typing import Any
 from . import books
 from .accounts import map_account
 from .bank_names import AccountNameSource, account_and_ifsc, build_account_names, compare_holder
-from .entities import canonical, corroborates
+from .entities import canonical, corroborates, states_place
 from .grounding import name_in_passage, passage_in_body
 from .ledger import Guard, Ledger, LimitReached, is_limit_note
+from .lookalike import core_name
 from .models import Citation, Decision, LineItem, Status, sha256
-from .normalize import fingerprint, invoice_number, invoice_number_key, normalize_descriptor
+from .normalize import fingerprint, invoice_number, invoice_number_key, normalize_descriptor, split_place
 from .payee_doubt import payee_doubt
 from .pii_guard import mask_account
 from .rechecks import hold_invoice, holds_for_item, open_holds
@@ -239,6 +240,38 @@ class Runner:
             return {"hits": [], "problems": [], "skipped": "duplicate"}, []
         query = {"merchant": done["normalize"]["merchant"], "descriptor": item.description,
                  "city": done["normalize"]["city"], "processor": done["normalize"]["processor"]}
+        out = self._search(query, key, attempt)
+        # An invoice states its vendor's name, so only a bank line's text can carry a place the bank added.
+        place = split_place(query["merchant"], self.cfg) if item.kind == "bank_line" else None
+        if place and not out["hits"] and not out.get("limit"):
+            self._without_place(out, query, *place, key, attempt)
+        return out, []
+
+    def _without_place(self, out: dict, query: dict, merchant: str, place: str, key: str, attempt: int) -> None:
+        """Nothing was found for a bank line that ends in a listed place: look it up again without the place. The place
+        is not ignored. A hit is kept only if the source names exactly this company and states the same place
+        (_grounded checks both, here and again when deciding), so another firm with that name elsewhere is not matched.
+        Otherwise the first answer stands, with a note of what was found for the person who checks the line."""
+        again = self._search({**{k: query[k] for k in ("descriptor", "processor")}, "merchant": merchant, "city": place},
+                             key, attempt)
+        if again.get("limit"):
+            out["limit"] = again["limit"]
+            return
+        named = {canonical(h["legal_name"]): h for h in again["hits"] if self._grounded(h, merchant)}
+        for h in again["hits"]:
+            h["extra"] = {**(h.get("extra") or {}), "without_place": {"merchant": merchant, "place": place}}
+        if len(named) > 1:
+            names = "; ".join(sorted(h["legal_name"] for h in named.values()))
+            out["problems"].append(f"Without '{place}', more than one possible payee fits '{merchant}': {names}.")
+        elif any(self._grounded(h, query["merchant"]) for h in again["hits"]):
+            out.update({k: again[k] for k in ("hits", "problems", "evidence_ids", "not_recorded")})
+        elif named:
+            name = next(iter(named.values()))["legal_name"]
+            out["problems"].append(f"A source names {name} for '{merchant}', but does not mention {place} with that exact "
+                                   "company name, so it was not matched to this line.")
+
+    def _search(self, query: dict, key: str, attempt: int) -> dict[str, Any]:
+        """Ask each source in order until one names the payee with a passage that can be checked."""
         hits, problems, tried = [], [], []
         for src in self.sources:
             try:
@@ -246,7 +279,7 @@ class Runner:
             except LimitReached as e:
                 self.limit_hit = True
                 return {"hits": [h.to_dict() for h in hits], "problems": problems, "limit": str(e),
-                        "evidence_ids": query.get("_evidence", [])}, []
+                        "evidence_ids": query.get("_evidence", [])}
             tried.append(src.name)
             try:
                 h, p = src.lookup(query, item_key=key, step="resolve", attempt=attempt)
@@ -261,7 +294,7 @@ class Runner:
         missed = query.get("_not_recorded", [])
         return {"hits": [h.to_dict() for h in hits], "problems": problems,
                 "evidence_ids": query.get("_evidence", []),
-                "not_recorded": bool(tried) and all(name in missed for name in tried)}, []
+                "not_recorded": bool(tried) and all(name in missed for name in tried)}
 
     def step_decide(self, item: LineItem, key: str, done: dict, attempt: int):
         dup = done["dedupe"]["duplicate_of_line"]
@@ -408,6 +441,13 @@ class Runner:
         if not (ev and hit.get("legal_name") and passage_in_body(hit["passage"], ev["body"])
                 and name_in_passage(hit["legal_name"], hit["passage"])):
             return False
+        cut = (hit.get("extra") or {}).get("without_place")
+        if cut:  # found only after leaving a place out (_without_place): the source has to account for both parts
+            if (merchant != f"{cut['merchant']} {cut['place']}"
+                    or core_name(hit["legal_name"]) != core_name(cut["merchant"])
+                    or not states_place(hit["passage"], hit["legal_name"], cut["place"])):
+                return False
+            merchant = cut["merchant"]
         if merchant is None or hit.get("source") == "fake":
             return True
         ident = (hit.get("extra") or {}).get("identify") or {}
@@ -586,7 +626,10 @@ class RulesDecider:
             kw_text = kw
         else:
             kw_text = f"'{kw}' matches the chart of accounts"
-        expl = (f"Descriptor '{item.description}' points to merchant '{norm['merchant']}'. "
+        cut = (h.get("extra") or {}).get("without_place")
+        merchant = (f"'{cut['merchant']}' in {cut['place']}, and the source states both" if cut
+                    else f"'{norm['merchant']}'")
+        expl = (f"Descriptor '{item.description}' points to merchant {merchant}. "
                 f"{says(h)} \"{shorten(h['passage'])}\", naming the payee {h['legal_name']}. "
                 f"Posted to {name} because {kw_text}.")
         return Decision(status=Status.VERIFIED, payee=h["legal_name"], account_code=code, account_name=name,

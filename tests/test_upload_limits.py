@@ -213,14 +213,15 @@ def test_an_upload_nobody_used_is_deleted(client):
 
 def test_files_are_read_one_at_a_time(client, monkeypatch):
     busy, go = threading.Event(), threading.Event()
-    real = console.read_tables
+    reader = "read_apart" if client.app.state.demo else "read_tables"
+    real = getattr(console, reader)
 
     def slow(*a, **k):
         busy.set()
         go.wait(20)
         return real(*a, **k)
 
-    monkeypatch.setattr(console, "read_tables", slow)
+    monkeypatch.setattr(console, reader, slow)
     monkeypatch.setattr(console, "FILE_WAIT_SECONDS", 0.2)
     csv = b"Date,Narration,Withdrawal\n01/10/2026,RAZ*SWIGGY BLR,500\n"
     first: list = []

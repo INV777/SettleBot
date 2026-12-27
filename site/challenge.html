@@ -1,0 +1,424 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Catch the wrong payment · SettleBot</title>
+<meta name="description" content="Compare two fictional invoices, find the lookalike and the changed bank account, then cut the power mid-payment and see one receipt stop a second payment.">
+<link rel="icon" href="/static/mark.svg" type="image/svg+xml">
+<meta name="theme-color" content="#0d0830">
+<style>
+@font-face{font-family:"Inter Tight";font-weight:100 900;font-display:swap;src:url(/assets/inter.woff2) format("woff2")}
+@font-face{font-family:"Instrument Serif";font-style:italic;font-weight:400;font-display:swap;src:url(/assets/serif.woff2) format("woff2")}
+@font-face{font-family:"Fira Code";font-weight:400;font-display:swap;src:url(/assets/fira.woff2) format("woff2")}
+@font-face{font-family:"Inter Tight Rupee";font-weight:100 900;unicode-range:U+20B9;src:url(data:font/woff2;base64,d09GMgABAAAAAARAABIAAAAACJgAAAPbAAEAAAAAAAAAAAAAAAAAAAAAAAAAAAAAGyAcKj9IVkFSTQZgP1NUQVSBOAA0L2wRCAp4gQowgU4BNgIkAwgLBgAEIAWGEgcgDAcbaQcRFaS/EfxIsN1D/cO4kEFj2zR7JjiM4Hm6snq/e+VeeJIzFWJyIDSLcx6UqRyR+tSBoR1wmlMA+PSnAmVowOZLOhbVYS7qt4Ln6mthsVbQUPB7J1g32JhkGwhrVadbN+iOPQUtJUgIQ9TDjQrUGzAkVl9z/c3VyqFSAQTqzWluCTPTvP8uow7UA0cvWFJgLdW+aJVQwpxCetCDYGUrEyCEJHDpu0iSPH89TlRF1WL5czj7aC4959h0gQAk97TpZhts5sHSXaW7ah78v53aN9LxCMh3rHoZJY1CqJVQqMfs0ti99h4Vrewzapf9o08olMxvaWvb3M72N05ZQLTZHRnaPcmiHTE/MiQpTiTdi4DojF8butLWdHaj6MlKCL1Z2T8TUvQzQkKGQiaGfa6EvDQo3VWp+PAHPfEaxlCoU3vfH2x34kSyMkRrtGF3oh1PEh3E/ERBnEh0Er+KLtLWRDfpXqKHrET0kpURolLRAhLIkWEElgXkgCzvzSdu3rrV+DFbNh3zxhvx+uubN27VcMxrr5n26qv19fuYuPmBW6146aGLXHV9PLvh1Q/tOCYbX7/XictuMGZb5fPPuEzPIpd8ftMno/d/atqo3R9+d9Tt+VfbNDbNenmRqz6rWuQSIBCgTwJ9YNtpSauNpnmQzaZZmez6F0f+v7LDi9bi86pF13X7on3k/+0f3Eu94c53V66M8rffvv/DI0/op2nend7y7d57f2v5z038t7T4xqN8ZtQWCyy+4Cpbz/Hv9Jgwqtx18L6LLp2vuPrs6YmLG/l29kUXWXSz/e1O13CMN2Mo2j3q0fzQffNGK7t0etXH1177sXNnZNl3j5+waoVWWIXNqG2o/v6Dr9+7+uI0PR69u0wgi+rvN15z7Z1alv+tNqsFr+7bsip8cMeVY//64r9Diwm1d6NaAsGvyHUWEP/n3AOEvpuUs2f2c71AcrJGB6sRAJBPKvyeibwO55IhdDkXSbObkVnWg8jN6W9U6YsSqs0ey6rNlowd3aJVY5yKNrVxIdoVcSU61Me9hYI+H50M5nF0aY2X0a02PkaP9vgaverjX/RpTNX/pF99areaPcv/EHg+EsuwLLLyKemnSIHMIAvpE0n9jX4GnAg+Ys5ruu4F6L8f2jNLdOAJ1wNJUcV9ukV5dlV/44J67/gOtmYYjrtYjpcuIep9VGtE0ovM5Aa04kGWEm3TqtoPMoo/IciRa3xKrGXgWfm0M9pScuAj7IO0/SNwx6Ijmiw0pq/gnSxpEjSy+OVRUrRINraVnlH/we5x8FxkyT2twv83HCsY74zKrBvz4wAAAAA=) format("woff2")}
+@font-face{font-family:"Fira Code Rupee";font-weight:100 900;unicode-range:U+20B9;src:url(data:font/woff2;base64,d09GMgABAAAAAAQcABQAAAAACLgAAAO0AAEAAAAAAAAAAAAAAAAAAAAAAAAAAAAAGyAcQj9IVkFSMD9NVkFSRAZgP1NUQVR0JyYANC9gEQgKeIEIMHoBNgIkAwYLBgAEIAWGVAcgDAcbaAdInoWxsyOMjRbq0/0iIoLk5H/2cokfgAof6gxWANQB8v9/rd0/s4to24iJJbM2Ln/e4CHSIZMJiWSNQ/WUSDSPJ/q//Ocs/PnLaa+t3zpsvNoUW3Rj/ca0A2rQWAMso/QsCuTCiVkcWe9EhRiPmPRMJkmOGyromawBW35j8xAVKvwPEPQsaUlZ5FzHdofwAEM77Wv67Np9G4qYQ3eJHPUQYWFRwq8QMBrM8f95IBiOoQCKCOhomL3d3g4Bsh/xGODgnW0ChGHsLcLSlqAgtAdqvT/zFKm/1DNwhg4pN1q4nDb3O90mpTFC+U7Lrb+2gqfp90+/v/3Qv4dDZ3/xCwTqxKYEmK4ooiMYrQyTCQfZDjEYGK/LmCWbGCSZBxooKTmN8hACaeQJizW/gM2yMbDTujFctB/zGBiu7sbxSjdO17zBggZuXNoSUNDAaKJoUjAdamuYfv//KO7TlTGoDSfIoFRvjDYPtlDeLBL80E4KOY1004AnSC8Vfqn206R9LYO0JLxHhoj8zzBQQEXFLLAYgAqoY2pZ3Yr1T3w3x7zzTm+wUfUGH9Lv6LfW35SNcLk+qGbs5rtU7frGUR966ZHnbbX09d2Sxw9dN35tpQ2r99mcOmKjn5/4Zeh9F+y4mTV++5zNNzP+V+hdds2WV52yPkAQMJEAJgIWPDp6Njja0tB94ok3r7sMzp97709Le28/8fmcBZdaRcrLuHGXoz0xdOi+bFn8uN75ZYvbv47zxLGTfv7+67ceRb3B4NkX77vmpl9+fuKsN98866a3+z97S+MY7xwnaDpujSsO20CuX/zXTqP9GnzYne8g4OMNbnnkp7n/jO/uVm4NaCkg/Ej2wAacv912Aow8LvU2azvHUErL1s5VCQBoqBgTQUNqFzdhMaZ6wGKoF7BhYd+7NYZNE1OFLZPT5htq0Sy1hUH2B4xejp6tMIVF2wm0ou0cbBqee2zp5I6dTl1MuqbnEXum5pf2wfaHAzNLyYghJpYpq2KJC5zL5iBNRgwZNqafeGZ9engGc3iDi1M1XacMpLvEWvBSeoYxy3LEEeMyTbo4CElkZgwaZHNDejnNAF0sNIg0jZj4LuQymY531+c2u9N9T9eWC6i4cQOGDGDMWsU1K2Zncnf7M+CY75xym+w0pax+KY8TqT6j41zPTTID17oCA2KcbdCODZtOmBmLJriJK6JbFgx3LnQAYeeKWMDQS5ot+oTlEblk2TNbuwQWNlkWko8lkST2/xYG0Xhf/u+2ejI=) format("woff2")}
+:root{color-scheme:dark;--bg:#0d0830;--ink:#f4f2ff;--body:#d3cdf0;--dim:#b0a8d8;--line:#c4b2ff2e;--peri:#6f78ff;--accent:#a9afff;--mint:#7cf0bd;--pink:#ff96db;--pen:#1b1450;--pen2:#544a8c;--bad:#a80f63;--good:#0a6446;--sans:"Inter Tight","Inter Tight Rupee",system-ui,sans-serif;--serif:"Instrument Serif",Georgia,serif;--mono:"Fira Code","Fira Code Rupee",ui-monospace,monospace;--ease:cubic-bezier(.2,.7,.2,1);--gut:max(16px,3.4vw)}
+*{box-sizing:border-box;min-width:0;margin:0}
+html{background:var(--bg);scroll-behavior:smooth;-webkit-text-size-adjust:100%}
+body{background:linear-gradient(180deg,#1a1052 0,#110a3a 620px,#0d0830 1100px,#0b0626 100%);color:var(--ink);font:400 16px/1.5 var(--sans);-webkit-font-smoothing:antialiased;overflow-x:clip}
+button,input{font:inherit;color:inherit}
+button{background:none;border:0;cursor:pointer;text-align:inherit}
+:focus-visible{outline:3px solid #bcd8ff;outline-offset:3px;border-radius:8px}
+h1,h2,h3{font-weight:300;letter-spacing:-.025em;text-wrap:balance}
+em{font:italic 400 1.07em/1 var(--serif);letter-spacing:0}
+p{text-wrap:pretty}
+[hidden]{display:none!important}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+.wrap{max-width:1360px;margin:auto;padding-inline:var(--gut)}
+
+/* Top bar with live totals */
+#nav{position:relative;z-index:5;display:flex;align-items:center;gap:10px 14px;padding-block:16px}
+a{color:inherit;text-decoration:none}
+.brand{min-height:44px;display:flex;align-items:center;gap:10px;font-weight:600;font-size:21px;letter-spacing:-.015em;margin-right:auto}
+.orb{width:32px;height:32px;flex:none}
+.back{width:9px;height:16px;flex:none;fill:none;stroke:var(--dim);stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+.sum{display:flex;gap:6px 22px;font-size:14px;color:var(--dim)}
+.sum b{font:500 14px var(--mono);color:var(--ink);margin-left:6px;font-variant-numeric:tabular-nums}
+.sum .p b{color:var(--mint)}.sum .h b{color:var(--pink)}
+.mini{display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:44px;padding:0 14px;border-radius:10px;border:1px solid var(--line);background:#aa96ff14;font-size:14px;font-weight:500;color:var(--body);transition:background .2s}
+.mini:hover{background:#aa96ff2b;color:#fff}
+.mini svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+
+/* Act one: two invoices */
+#stage{position:relative;overflow:clip}
+#pond{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
+#stage .wrap{position:relative;display:grid;grid-template-columns:minmax(330px,392px) minmax(0,1fr);grid-template-rows:auto 1fr;gap:22px clamp(28px,3.4vw,56px);padding-block:12px 230px;min-height:calc(100svh - 76px)}
+.intro{padding-top:18px}
+h1{font-size:clamp(40px,4.1vw,61px);line-height:1}
+h1 em{white-space:nowrap}
+.intro p{margin-top:18px;font-size:18px;color:var(--body);max-width:36ch}
+#stage .sim{margin-top:10px;font-size:14px;color:var(--dim);max-width:none}
+#sheets{grid-column:2;grid-row:1/3;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));column-gap:18px;grid-template-rows:repeat(9,auto);align-content:start}
+.sheet{position:relative;grid-row:1/-1;display:grid;grid-template-rows:subgrid;color:var(--pen);background:linear-gradient(225deg,#0000 21px,#fdfcff 21.5px,#f1edff 60%,#e2dbff);border-radius:10px 0 10px 10px;padding:8px;box-shadow:0 46px 50px -24px #05021ccc;transition:box-shadow .5s,transform .6s var(--ease)}
+.sheet:after{content:"";position:absolute;top:0;right:0;width:30.4px;height:30.4px;background:linear-gradient(45deg,#e4dcff,#b3a0f5 50%);border-radius:0 0 0 5px;clip-path:polygon(0 0,100% 100%,0 100%)}
+.sheet>:not(.ice,.stamp){position:relative;z-index:1}
+.head{display:flex;align-items:center;gap:10px;padding:12px 36px 14px 12px}
+.head svg{width:34px;height:34px;flex:none}
+.head h2{font-size:22px;font-weight:500;line-height:1.1}
+.head p{font-size:13px;color:var(--pen2)}
+.f{display:block;width:100%;padding:8px 12px;border-radius:8px;border-top:1px solid #1b145018;position:relative;transition:background .2s,box-shadow .25s;min-height:44px}
+/* --guide is how much of the screen the pinned guide covers (pin() in challenge.js), so scrolling to a field clears it. */
+.f,.pay{scroll-margin:12px 0 calc(var(--guide,0px) + 12px)}
+.f:focus-visible{outline-color:#3d2fd0;outline-offset:-2px;z-index:1}
+.f>span{display:block}
+.k{font-size:13px;line-height:1.35;color:var(--pen2)}
+.v{font-size:17px;line-height:1.3;font-weight:500;overflow-wrap:break-word}
+.v.m{font:400 15.5px/1.4 var(--mono)}
+.f.hot{background:#7f6dff24}
+.f:active{background:#7f6dff3a}
+.f.ok{background:#bdf3dc;box-shadow:inset 0 0 0 2px #1f9b6f}
+.f.bad{background:#ffd3ec;box-shadow:inset 0 0 0 2px #c21a77}
+.ch{font-style:normal;border-radius:4px}
+.ok .ch{background:#1f9b6f;color:#fff;padding:0 .12em}.bad .ch{background:#b8146d;color:#fff;padding:0 .12em}
+.f.nope{animation:nope .35s}
+@keyframes nope{25%{transform:translateX(-4px)}75%{transform:translateX(4px)}}
+.items{list-style:none;padding:9px 12px;border-top:1px solid #1b145018;font-size:14px;line-height:1.4;display:grid;gap:4px;align-content:start}
+.items li{display:flex;justify-content:space-between;gap:10px}
+.items span:last-child{font:400 14px/1.4 var(--mono);white-space:nowrap}
+.total .v{font:500 21px/1.25 var(--mono);letter-spacing:-.03em}
+.foot{padding:10px 4px 4px}
+.pay{display:flex;align-items:center;justify-content:center;gap:8px;width:100%;min-height:48px;padding:6px 10px;border-radius:9px;background:var(--pen);color:#fff;font-weight:500;text-align:center;line-height:1.2;transition:background .2s,transform .2s}
+.pay:hover{background:#33279a}
+.sheet.held .pay{background:#8d0d54}.sheet.held .pay:hover{background:#a80f63}
+.sheet.approved .pay{background:var(--good)}
+/* Crystal that sets over a held invoice, and the stamps */
+.ice{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;border-radius:10px;overflow:hidden;clip-path:polygon(0 0,calc(100% - 30.4px) 0,100% 30.4px,100% 100%,0 100%)}
+.ice polygon{opacity:0;transition:opacity .28s;stroke:#fff;stroke-width:.25;vector-effect:non-scaling-stroke}
+.held .ice polygon{opacity:var(--o);transition-delay:var(--d)}
+.stamp{position:absolute;left:50%;top:51%;z-index:2;pointer-events:none;white-space:nowrap;font:600 clamp(19px,2.3vw,33px)/1 var(--sans);letter-spacing:-.01em;padding:.42em .62em .46em;border-radius:.4em;border:.11em solid;box-shadow:0 0 0 .1em #fff8,0 14px 30px #1b145040;opacity:0;transform:translate(-50%,-50%) rotate(-8deg) scale(1.9)}
+.stamp.no{color:#fff;background:#b8146d;border-color:#ffc0e4}.stamp.yes{color:#fff;background:#0f7a57;border-color:#a9f5d5}
+.held .stamp.no,.approved .stamp.yes{opacity:1;transform:translate(-50%,-50%) rotate(-8deg) scale(1);transition:transform .38s cubic-bezier(.3,1.5,.5,1),opacity .12s}
+.sheet.thud{animation:thud .4s}
+@keyframes thud{20%{transform:translateY(5px)}50%{transform:translateY(-2px)}}
+
+/* The guide: one place for clues, evidence, verdict and approval */
+#guide{align-self:start;position:relative;border-radius:18px;padding:20px 22px 22px;background:linear-gradient(165deg,#3a2a92f2,#1f1560f5 60%,#1a1150f7);border:1px solid #cdbeff38;box-shadow:0 30px 70px #05021ca6,inset 0 1px #ffffff24}
+.clues{display:flex;gap:8px;margin-bottom:16px}
+.clue{flex:1;display:flex;align-items:center;gap:8px;min-height:44px;padding:4px 12px;border-radius:10px;border:1px dashed #cdbeff59;color:var(--dim);font-size:14px;line-height:1.2}
+.clue i{flex:none;width:18px;height:18px;border-radius:50%;border:1.5px solid currentColor;display:grid;place-items:center}
+.clue svg{width:11px;height:11px;fill:none;stroke:#0d0830;stroke-width:3;stroke-linecap:round;stroke-linejoin:round;opacity:0}
+.clue.got{border-style:solid;color:#fff;background:#ffffff12}
+.clue.got i{background:var(--mint);border-color:var(--mint)}.clue.got svg{opacity:1}
+.clue.on{background:#ffffff24;border-color:#fff9}
+.clue:disabled{cursor:default}
+#gh{font-size:28px;line-height:1.1}
+#gb{margin-top:10px;color:var(--body)}
+#gb p+p,#gb p+ul,#gb ul+p{margin-top:10px}
+#gb b{color:#fff;font-weight:500}
+.lens{display:grid;grid-template-columns:1fr 1fr;margin:14px 0;border-radius:14px;overflow:hidden;position:relative;text-align:center;background:#0f0838}
+.lens div{padding:10px 8px 12px;position:relative}
+.lens div:first-child{background:linear-gradient(160deg,#7cf0bd3d,#7cf0bd12)}.lens div:last-child{background:linear-gradient(200deg,#ff5fbe4d,#ff5fbe14)}
+.lens strong{display:block;font-weight:300;font-size:92px;line-height:1;letter-spacing:0}
+.lens .num strong,.lens strong.num{font:400 clamp(30px,2.7vw,40px)/1.5 var(--mono);letter-spacing:-.03em}
+.lens div:first-child strong{color:#a5f8d5}.lens div:last-child strong{color:#ffb3e3}
+.lens span{font-size:14px;color:#fff}
+.why{list-style:none;padding:0;display:grid;gap:8px}
+.why li{display:grid;grid-template-columns:20px 1fr;gap:10px}
+.why svg{width:20px;height:20px;margin-top:2px;fill:none;stroke:var(--mint);stroke-width:2.2;stroke-linecap:round;stroke-linejoin:round}
+.why.x svg{stroke:var(--pink)}
+details{margin:16px 0 -10px;border-top:1px solid var(--line);padding-bottom:8px}
+summary{min-height:44px;display:flex;align-items:center;gap:8px;cursor:pointer;color:#fff;font-weight:500;list-style:none}
+summary::-webkit-details-marker{display:none}
+summary:before{content:"";width:8px;height:8px;border:solid var(--accent);border-width:0 2px 2px 0;transform:rotate(-45deg);transition:transform .2s}
+details[open] summary:before{transform:rotate(45deg)}
+.rec{font:400 13.5px/1.5 var(--mono);background:#0c062e;border-radius:10px;padding:10px 12px;display:grid;grid-template-columns:auto 1fr;gap:3px 14px}
+.rec dt{color:var(--dim)}.rec dd{overflow-wrap:break-word}.rec mark{background:#7cf0bd;color:#0d0830;border-radius:3px;padding:0 3px}
+.card{display:grid;grid-template-columns:auto 1fr;gap:4px 16px;padding:12px 14px;margin:12px 0;border-radius:12px;background:#ffffff12}
+.card dt{color:var(--dim);font-size:14px;line-height:24px}.card dd{color:#fff;font-weight:500}
+.acts{display:flex;flex-wrap:wrap;gap:10px;margin-top:18px}
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:10px;min-height:49px;padding:8px 18px;border-radius:11px;font-weight:500;line-height:1.2;text-align:center;border:1px solid transparent;transition:transform .25s,background .25s,box-shadow .3s}
+.fill{background:#5a61f0;color:#fff;box-shadow:0 8px 26px #5a60ff59}
+.fill:hover{background:#4f56e6;box-shadow:0 10px 34px #6e74ff80}
+.ghost{border-color:#e6e2ff70;background:#ffffff0a}.ghost:hover{background:#ffffff20}
+.go{background:var(--mint);color:#0d2a2a;box-shadow:0 8px 26px #7cf0bd33}.go:hover{background:#9bf6cd}
+.btn[aria-disabled=true]{opacity:.6;cursor:default}
+
+/* Act two: the interrupted payment */
+#replay{position:relative;padding-block:clamp(48px,6vw,88px) 40px;scroll-margin-top:0}
+.top{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,460px);gap:16px 56px;align-items:end;margin-bottom:26px}
+#replay h2,#end h2{font-size:clamp(34px,4.2vw,58px);line-height:1.02}
+.top p{color:var(--body);font-size:18px}
+.water{position:relative;border-radius:22px;overflow:hidden;border:1px solid #cdbeff2e;background:radial-gradient(120% 130% at 50% -10%,#4335b8 0,#271a7c 42%,#150c48 100%);box-shadow:0 40px 110px #05021cb3}
+#scene{display:block;width:100%;height:clamp(290px,32vw,400px)}
+.cap{position:absolute;inset:0 0 auto;padding:20px clamp(16px,3vw,34px);display:grid;grid-template-columns:1fr minmax(0,52%) 1fr;gap:12px;align-items:start;pointer-events:none;font-size:15px;color:#fff}
+.cap p{font-size:clamp(18px,1.9vw,25px);line-height:1.22;font-weight:400;letter-spacing:-.015em;text-align:center;text-wrap:balance}
+.cap span:last-child{text-align:right}
+#dark{position:absolute;inset:0;background:#05021ad9;opacity:0;transition:opacity .25s;pointer-events:none}
+.off #dark{opacity:.62}
+.ctl{display:flex;flex-wrap:wrap;align-items:center;gap:14px 18px;padding:18px 0 22px}
+fieldset{border:0;padding:0;display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-left:auto}
+legend{float:left;padding:0;margin-right:6px;color:var(--body)}
+fieldset label{position:relative;display:inline-flex;align-items:center;min-height:44px;padding:4px 14px;border-radius:10px;border:1px solid var(--line);background:#aa96ff14;font-size:15px;color:var(--body);cursor:pointer;line-height:1.2}
+fieldset input{position:absolute;inset:0;opacity:0;cursor:inherit;width:100%;height:100%;margin:0}
+fieldset label:has(:checked){background:#e9e4ff;color:#1b1450;border-color:#fff;font-weight:500}
+fieldset label:has(:focus-visible){outline:3px solid #bcd8ff;outline-offset:3px}
+fieldset:disabled label{cursor:default}fieldset:disabled label:not(:has(:checked)){opacity:.55}
+.books{display:grid;grid-template-columns:1fr 1fr 1.35fr;gap:16px}
+.book{border-radius:16px;padding:20px 22px;background:#2a1d7073;border:1px solid var(--line)}
+.book h3{font-size:21px;font-weight:400;letter-spacing:-.015em}
+.book>p{color:var(--dim);font-size:15px;margin-top:2px}
+.book dl{display:grid;gap:10px;margin-top:14px}
+.book dt{font-size:14px;color:var(--dim)}
+.book dd{font:400 14px/1.45 var(--mono);overflow-wrap:anywhere}
+.book .big{font:300 46px/1 var(--sans);letter-spacing:-.03em}
+.paid{color:var(--mint)}.wait{color:#ffca86}
+#log{list-style:none;padding:0;margin-top:14px;display:grid;gap:11px;max-height:300px;overflow:auto}
+#log li{display:grid;grid-template-columns:12px 1fr;gap:12px;color:var(--body);font-size:15.5px;line-height:1.45}
+#log li:before{content:"";width:10px;height:10px;margin-top:7px;border-radius:50%;background:var(--accent)}
+#log .good:before{background:var(--mint)}#log .cut:before{background:#ffca86}#log .stop:before{background:var(--pink)}
+#log li:last-child{color:#fff}
+
+/* Result */
+#end{padding-block:clamp(56px,7vw,104px) 36px}
+.tot{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));margin:34px 0 28px;border-block:1px solid var(--line)}
+.tot div{padding:26px 24px 26px 0}.tot div+div{border-left:1px solid var(--line);padding-left:24px}
+.tot dd{font-size:clamp(34px,5vw,68px);font-weight:300;letter-spacing:-.04em;line-height:1.05;font-variant-numeric:tabular-nums}
+.tot dt{color:var(--body);margin-top:6px}
+.tot .h dd{color:var(--pink)}.tot .p dd{color:var(--mint)}
+.tot div{display:flex;flex-direction:column-reverse;justify-content:flex-end}
+#say{font-size:19px;color:var(--body);max-width:62ch}
+.fine{margin-top:56px;padding-top:20px;border-top:1px solid var(--line);color:var(--dim);font-size:14px;max-width:none}
+
+@media(min-width:1061px) and (max-height:810px){h1{font-size:46px}.intro{padding-top:6px}.intro p{margin-top:12px;font-size:16px}#stage .wrap{row-gap:16px}#guide{padding:16px 20px 18px}.clues{margin-bottom:12px}#gh{font-size:25px}.lens{margin:10px 0}.lens strong{font-size:68px}.lens div{padding:6px 8px 9px}.acts{margin-top:14px}.why{gap:6px}.card{margin:10px 0;padding:10px 14px}}
+@media(max-width:1060px){
+  #stage .wrap{grid-template-columns:minmax(0,1fr);grid-template-rows:none;gap:20px;padding-bottom:28px;min-height:0}
+  #sheets{grid-column:1;grid-row:auto}
+  .intro{padding:12px 0 10px;max-width:56%}
+  h1{font-size:clamp(46px,7.6vw,68px)}.intro p{margin-top:14px}
+  #guide{position:sticky;bottom:10px;z-index:4;padding:14px 18px 16px;max-height:64svh;overflow:auto;overscroll-behavior:contain;background:linear-gradient(165deg,#35268a,#1c1358)}
+  .clues{margin-bottom:12px}
+  #gh{font-size:24px}#gb{margin-top:6px}
+  .has-lens #gb{display:grid;grid-template-columns:210px 1fr;gap:0 20px}
+  .has-lens .lens{margin:4px 0;grid-row:1/9;align-self:start}.lens strong{font-size:76px}
+  .has-lens #gb>:not(.lens){grid-column:2}
+  .has-lens #gb p+p{margin-top:6px}
+  .acts{margin-top:12px}
+  #guide .acts{position:sticky;bottom:-16px;z-index:1;margin-inline:-18px;padding:8px 18px 16px;margin-bottom:-16px;background:linear-gradient(#22176600,#221766 10px)}
+  #gx:not(:empty){padding-top:16px}
+  .top{grid-template-columns:1fr}
+  fieldset{margin-left:0}
+  .books{grid-template-columns:1fr 1fr}.book:last-child{grid-column:1/-1}
+}
+@media(max-width:640px){
+  #nav{padding-block:10px;gap:8px}
+  .brand{font-size:0;gap:0}.mini{width:44px;padding:0}.mini span{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+  .sum{flex-wrap:wrap;gap:0 16px;font-size:13px;margin-right:auto}.brand{margin-right:4px}.sum b{font-size:13px;margin-left:5px}
+  .intro{padding:4px 0 0;max-width:none}.intro p{margin-top:10px;font-size:16px;max-width:none}
+  h1{font-size:clamp(38px,11.5vw,52px)}
+  #sheets{column-gap:8px}
+  .sheet{padding:3px}
+  .head{padding:9px 24px 9px 8px;gap:7px}.head svg{width:24px;height:24px}.head h2{font-size:17px}
+  .f,.items{padding:7px 8px}.v{font-size:15px}.v.m{font-size:13px;letter-spacing:-.03em}
+  .items{font-size:13px}.items li{display:block}.items span{display:block}.items span:last-child{font-size:13px}
+  .total .v{font-size:17px}.foot{padding:6px 3px 3px}.pay{font-size:15px;min-height:46px}
+  .lens strong{font-size:64px}.lens strong.num{font-size:24px}
+  .has-lens #gb{grid-template-columns:128px 1fr;gap:0 14px;font-size:15px;line-height:1.42}.lens div{padding:6px 4px 8px}.lens span{font-size:13px}
+  .lens strong.num{font-size:21px;line-height:2}
+  .clue{font-size:13px;padding:4px 9px}
+  .acts .btn{flex:1 1 auto}
+  .cap{grid-template-columns:1fr 1fr;padding:14px}.cap p{grid-column:1/-1;grid-row:1;min-height:2.5em}.cap span{grid-row:2;font-size:14px}
+  #scene{height:330px}
+  .ctl .btn{flex:1 1 100%}fieldset label{flex:1 1 auto}legend{width:100%}
+  .books,.tot{grid-template-columns:1fr}.book:last-child{grid-column:auto}
+  .tot div,.tot div+div{padding:16px 0;border-left:0}.tot div+div{border-top:1px solid var(--line)}
+}
+/* Too short to pin the guide under the invoices: a phone on its side gets it beside them, a very small or zoomed
+   screen gets it after them. */
+@media(min-width:640px) and (max-width:1060px) and (max-height:540px){
+  #stage .wrap{grid-template-columns:minmax(0,1fr) minmax(250px,34%);gap:12px 14px}
+  .intro{grid-column:1/-1}
+  #sheets{grid-row:2}
+  #guide{grid-row:2;top:10px;bottom:auto;padding:12px 14px 14px;max-height:calc(100svh - 20px)}
+  #guide .acts{margin-inline:-14px;padding:8px 14px 14px;bottom:-14px;margin-bottom:-14px}
+  #gh{font-size:21px}.clues{margin-bottom:10px}.clue{padding:4px 8px;font-size:13px}
+  .has-lens #gb{display:block;font-size:15px}.has-lens .lens{margin:8px 0}.lens strong,.lens strong.num{font-size:30px;line-height:1.3}
+}
+@media(max-width:639px) and (max-height:480px){
+  #guide{position:static;max-height:none;overflow:visible}
+  #guide .acts{bottom:0}
+}
+@media(max-width:350px){.has-lens #gb{display:block}.sum{gap:0 10px}}
+.still *,.still *:before,.still *:after{animation:none!important;transition:none!important}.still{scroll-behavior:auto}
+@media(prefers-reduced-motion:reduce){*,*:before,*:after{animation:none!important;transition:none!important}html{scroll-behavior:auto}}
+</style>
+</head>
+<body>
+<!-- Embedded typefaces
+Copyright 2022 The Inter Project Authors (https://github.com/rsms/inter-tight)
+Copyright 2022 The Instrument Serif Project Authors (https://github.com/Instrument/instrument-serif)
+Copyright 2014-2020 The Fira Code Project Authors (https://github.com/tonsky/FiraCode)
+
+This Font Software is licensed under the SIL Open Font License, Version 1.1.
+This license is copied below, and is also available with a FAQ at:
+https://scripts.sil.org/OFL
+
+
+—————————————————————————————-
+SIL OPEN FONT LICENSE Version 1.1 - 26 February 2007
+—————————————————————————————-
+
+PREAMBLE
+The goals of the Open Font License (OFL) are to stimulate worldwide
+development of collaborative font projects, to support the font creation
+efforts of academic and linguistic communities, and to provide a free and
+open framework in which fonts may be shared and improved in partnership
+with others.
+
+The OFL allows the licensed fonts to be used, studied, modified and
+redistributed freely as long as they are not sold by themselves. The
+fonts, including any derivative works, can be bundled, embedded,
+redistributed and/or sold with any software provided that any reserved
+names are not used by derivative works. The fonts and derivatives,
+however, cannot be released under any other type of license. The
+requirement for fonts to remain under this license does not apply
+to any document created using the fonts or their derivatives.
+
+DEFINITIONS
+"Font Software" refers to the set of files released by the Copyright
+Holder(s) under this license and clearly marked as such. This may
+include source files, build scripts and documentation.
+
+"Reserved Font Name" refers to any names specified as such after the
+copyright statement(s).
+
+"Original Version" refers to the collection of Font Software components as
+distributed by the Copyright Holder(s).
+
+"Modified Version" refers to any derivative made by adding to, deleting,
+or substituting — in part or in whole — any of the components of the
+Original Version, by changing formats or by porting the Font Software to a
+new environment.
+
+"Author" refers to any designer, engineer, programmer, technical
+writer or other person who contributed to the Font Software.
+
+PERMISSION & CONDITIONS
+Permission is hereby granted, free of charge, to any person obtaining
+a copy of the Font Software, to use, study, copy, merge, embed, modify,
+redistribute, and sell modified and unmodified copies of the Font
+Software, subject to the following conditions:
+
+1) Neither the Font Software nor any of its individual components,
+in Original or Modified Versions, may be sold by itself.
+
+2) Original or Modified Versions of the Font Software may be bundled,
+redistributed and/or sold with any software, provided that each copy
+contains the above copyright notice and this license. These can be
+included either as stand-alone text files, human-readable headers or
+in the appropriate machine-readable metadata fields within text or
+binary files as long as those fields can be easily viewed by the user.
+
+3) No Modified Version of the Font Software may use the Reserved Font
+Name(s) unless explicit written permission is granted by the corresponding
+Copyright Holder. This restriction only applies to the primary font name as
+presented to the users.
+
+4) The name(s) of the Copyright Holder(s) or the Author(s) of the Font
+Software shall not be used to promote, endorse or advertise any
+Modified Version, except to acknowledge the contribution(s) of the
+Copyright Holder(s) and the Author(s) or with their explicit written
+permission.
+
+5) The Font Software, modified or unmodified, in part or in whole,
+must be distributed entirely under this license, and must not be
+distributed under any other license. The requirement for fonts to
+remain under this license does not apply to any document created
+using the Font Software.
+
+TERMINATION
+This license becomes null and void if any of the above conditions are
+not met.
+
+DISCLAIMER
+THE FONT SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
+EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO ANY WARRANTIES OF
+MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT
+OF COPYRIGHT, PATENT, TRADEMARK, OR OTHER RIGHT. IN NO EVENT SHALL THE
+COPYRIGHT HOLDER BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY,
+INCLUDING ANY GENERAL, SPECIAL, INDIRECT, INCIDENTAL, OR CONSEQUENTIAL
+DAMAGES, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+FROM, OUT OF THE USE OR INABILITY TO USE THE FONT SOFTWARE OR FROM
+OTHER DEALINGS IN THE FONT SOFTWARE.
+-->
+<svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs>
+  <radialGradient id="orbG" cx=".32" cy=".3" r=".75"><stop offset=".08" stop-color="#fff"/><stop offset=".3" stop-color="#cdb8ff"/><stop offset=".65" stop-color="#8a6cff"/><stop offset="1" stop-color="#4b3bd6"/></radialGradient>
+  <radialGradient id="glow"><stop stop-color="#a58cff" stop-opacity=".62"/><stop offset="1" stop-color="#6a48ff" stop-opacity="0"/></radialGradient>
+  <radialGradient id="glowM"><stop stop-color="#7cf0bd" stop-opacity=".5"/><stop offset="1" stop-color="#7cf0bd" stop-opacity="0"/></radialGradient>
+  <symbol id="tick" viewBox="0 0 20 20"><path d="m4 10.5 4 4 8-9"/></symbol>
+  <symbol id="cross" viewBox="0 0 20 20"><path d="m5 5 10 10M15 5 5 15"/></symbol>
+</defs></svg>
+
+<header id="nav" class="wrap">
+  <a class="brand" href="/" aria-label="Back to the SettleBot homepage"><svg class="back" viewBox="0 0 9 16" aria-hidden="true"><path d="M7.500 1.500 1.500 8l6 6.500"/></svg><svg class="orb" viewBox="0 0 40 40" aria-hidden="true"><circle cx="20" cy="20" r="19" fill="url(#orbG)"/><path d="m11.500 20.500 6 6 11-12.500" fill="none" stroke="#fff" stroke-width="3.200" stroke-linecap="round" stroke-linejoin="round"/></svg>SettleBot</a>
+  <div class="sum"><span class="h">Held<b id="tHeld">₹0</b></span><span class="p">Paid<b id="tPaid">₹0</b></span></div>
+  <button class="mini" id="motion" aria-pressed="false"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M5.500 3v10M10.500 3v10"/></svg><span>Pause motion</span></button>
+  <button class="mini" id="reset"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8a5 5 0 1 0 1.600-3.700M3 2.500v2.800h2.800"/></svg><span>Start again</span></button>
+</header>
+
+<main>
+<section id="stage" aria-labelledby="title">
+  <svg id="pond" aria-hidden="true"></svg>
+  <div class="wrap">
+    <div class="intro">
+      <h1 id="title">Catch the <em>wrong payment.</em></h1>
+      <p>The same freight bill arrived twice. One copy sends the money to someone else.</p>
+      <p class="sim">A simulation with made-up companies. No money moves.</p>
+    </div>
+    <div id="sheets" role="group" aria-label="Two invoices to compare. Arrow keys move between fields and between invoices."></div>
+    <aside id="guide" aria-label="What you found">
+      <div class="clues">
+        <button class="clue" id="c-name" disabled><i><svg aria-hidden="true"><use href="#tick"/></svg></i><span></span></button>
+        <button class="clue" id="c-bank" disabled><i><svg aria-hidden="true"><use href="#tick"/></svg></i><span></span></button>
+      </div>
+      <div aria-live="polite" id="gl"><h2 id="gh" tabindex="-1"></h2><div id="gb"></div></div>
+      <div class="acts"><button class="btn fill" id="go"></button><button class="btn ghost" id="alt" hidden></button></div>
+      <div id="gx"></div>
+    </aside>
+  </div>
+</section>
+
+<section id="replay" class="wrap" aria-labelledby="rh">
+  <div class="top">
+    <h2 id="rh" tabindex="-1">Cut the power. <em>Still pay once.</em></h2>
+    <p>The dangerous moment is after the money request goes out and before the answer comes back. Each fish is one payment order.</p>
+  </div>
+  <div class="water" id="water">
+    <svg id="scene" aria-hidden="true"></svg>
+    <div id="dark"></div>
+    <div class="cap"><span>SettleBot</span><p id="cap" role="status"></p><span>Payment provider<br>(simulated)</span></div>
+  </div>
+  <div class="ctl">
+    <button class="btn go" id="rgo"></button>
+    <button class="btn ghost" id="rback" hidden>Replay this payment</button>
+    <fieldset id="cuts"><legend>Cut the power</legend>
+      <label><input type="radio" name="cut" id="cut-after" value="after" checked>After the order is placed</label>
+      <label><input type="radio" name="cut" id="cut-before" value="before">Before it is sent</label>
+      <label><input type="radio" name="cut" id="cut-never" value="never">Not this time</label>
+    </fieldset>
+  </div>
+  <div class="books">
+    <div class="book"><h3>SettleBot’s saved receipt</h3><p>Survives the crash</p><dl>
+      <div><dt>Receipt</dt><dd id="bR"></dd></div><div><dt>Status</dt><dd id="bS"></dd></div><div><dt>Provider’s order</dt><dd id="bO"></dd></div></dl></div>
+    <div class="book"><h3>Provider’s order book</h3><p>Orders for this receipt</p><dl>
+      <div><dt class="sr">Number of orders</dt><dd class="big" id="pN"></dd></div><div><dt>Order</dt><dd id="pO"></dd></div><div><dt>Total taken</dt><dd id="pT"></dd></div></dl></div>
+    <div class="book"><h3>What happened</h3><ol id="log" tabindex="0" aria-label="What happened, step by step"></ol></div>
+  </div>
+</section>
+
+<section id="end" class="wrap" aria-labelledby="eh">
+  <h2 id="eh">Where the money ended up</h2>
+  <dl class="tot">
+    <div class="h"><dt id="eHt"></dt><dd id="eH"></dd></div>
+    <div class="p"><dt id="ePt"></dt><dd id="eP"></dd></div>
+    <div><dt id="eSt"></dt><dd id="eS"></dd></div>
+  </dl>
+  <p id="say"></p>
+  <div class="acts"><button class="btn fill" id="again">Start again</button><a class="btn ghost" href="/demo">Run a sample on the real engine</a><a class="btn ghost" href="/">Back to the homepage</a></div>
+  <p class="fine">A simulation that runs in your browser. The companies, invoices, accounts and orders are made up, and no money moves. The holds, the single approval under ₹1,00,000 and the receipt check follow SettleBot’s own rules, but this page does not call SettleBot, a bank or a payment provider. The <a href="/demo"><u>guest demo</u></a> runs the real engine on sample files.</p>
+</section>
+</main>
+<noscript><p style="padding:20px">This demo needs JavaScript to run.</p></noscript>
+<script src="/assets/challenge.js"></script>
+</body>
+</html>

@@ -1,0 +1,20 @@
+{
+	admin off
+	servers {
+		protocols h1 h2
+	}
+}
+
+# Local preview uses :80. A real domain here turns on automatic HTTPS.
+{$SITE_ADDRESS} {
+	request_body {
+		max_size 32MB
+	}
+
+	@https protocol https
+	header @https Strict-Transport-Security "max-age=31536000"
+	header -Server
+
+	# Caddy keeps the visitor's Host header and sets its own forwarded headers.
+	reverse_proxy app:8080
+}

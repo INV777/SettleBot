@@ -9,7 +9,7 @@ from typing import Any
 from . import approvals, billing
 from .books import posted_in_other_runs
 from .payments import paid_in_other_runs, payment_problems
-from .rechecks import holds_for_item
+from .rechecks import held_vendor, holds_for_item, open_holds
 from .store import Store
 
 # The width of the terminal report's last column. Its text is cut to fit; what happened to a line since it was checked
@@ -137,6 +137,8 @@ def line_outcomes(store: Store, cfg: dict[str, Any], run_id: str,
     Reads only; nothing is decided here."""
     payments = {r["item_key"]: r["status"] for r in store.q("SELECT item_key, status FROM payments WHERE run_id=?",
                                                               (run_id,))}
+    decided = approvals.by_line(store, run_id)
+    held_vendors = {h["vendor_id"] for h in open_holds(store)}
     elsewhere = paid_in_other_runs(store, run_id)
     posted = {r["item_key"] for r in store.q("SELECT item_key FROM journal WHERE run_id=?", (run_id,))}
     posted |= posted_in_other_runs(store, run_id).keys()
@@ -150,12 +152,12 @@ def line_outcomes(store: Store, cfg: dict[str, Any], run_id: str,
         elif it["kind"] == "invoice" and key in elsewhere:
             outcome = "paid_elsewhere" if elsewhere[key]["status"] == "CREATED" else "paying"
         elif it["kind"] == "invoice" and status == "VERIFIED":
-            st, _ = approvals.state(store, cfg, run_id, key, "PAY", amount)
+            st = approvals.verdict(cfg, "PAY", amount, decided.get((key, "PAY"), []))
             if st == "REJECTED" and key not in payments:
                 # A person refused to pay it, so it is never paid, whatever a re-check finds; settle_run counts it as
                 # rejected, not held. (A payment is only ever started once approved.)
                 outcome = "payment_rejected"
-            elif holds_for_item(store, it):
+            elif held_vendor(it) in held_vendors:
                 outcome = "held"
             elif payments.get(key) == "IN_FLIGHT":
                 outcome = "paying"
@@ -167,7 +169,7 @@ def line_outcomes(store: Store, cfg: dict[str, Any], run_id: str,
                 outcome = "released"
             else:
                 outcome = "held"
-                st, _ = approvals.state(store, cfg, run_id, key, "RELEASE_HOLD", amount)
+                st = approvals.verdict(cfg, "RELEASE_HOLD", amount, decided.get((key, "RELEASE_HOLD"), []))
                 # settle_run posts an approved release only when the line it duplicates was verified (release_target,
                 # which also says where on the release request and the terminal's card).
                 postable = approvals.release_target(store, run_id, it) is not None

@@ -127,8 +127,12 @@ def _paid(store: Store) -> dict[str, list[Any]]:
 def _elsewhere(store: Store, run_id: str, raw_json: str) -> dict | None:
     if store.separate_runs:
         return None
+    return _match_payment(_paid(store), run_id, raw_json)
+
+
+def _match_payment(paid: dict[str, list[Any]], run_id: str, raw_json: str) -> dict | None:
     this = _invoice(raw_json)
-    for r in _paid(store).get(this.joined, []):
+    for r in paid.get(this.joined, []):
         if r["run_id"] != run_id and _same_invoice(this, _invoice(r["invoice_json"])):
             return {k: v for k, v in dict(r).items() if k != "invoice_json"}
     return None
@@ -148,6 +152,10 @@ def other_run_payment(store: Store, run_id: str, item_key: str) -> dict | None:
 
 def other_run_payments(store: Store, run_id: str, skip: set[str]) -> dict[str, dict]:
     """The same invoice's payment in another file for each invoice of a run, by item key, leaving out those in skip."""
+    if store.separate_runs:
+        return {}
+    # Check SQLite's data version once per report, not again for each verified invoice.
+    paid = _paid(store)
     rows = store.q("SELECT item_key, raw_json FROM items WHERE run_id=? AND kind='invoice' AND status='VERIFIED'", (run_id,))
-    found = {r["item_key"]: _elsewhere(store, run_id, r["raw_json"]) for r in rows if r["item_key"] not in skip}
+    found = {r["item_key"]: _match_payment(paid, run_id, r["raw_json"]) for r in rows if r["item_key"] not in skip}
     return {key: row for key, row in found.items() if row}

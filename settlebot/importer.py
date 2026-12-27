@@ -14,14 +14,22 @@ from __future__ import annotations
 import csv
 import datetime as dt
 import io
+import json
+import os
 import re
+import subprocess
+import sys
 import zipfile
 from collections.abc import Iterable
 from dataclasses import asdict, dataclass, field
 from functools import partial
 from html.parser import HTMLParser
+from pathlib import Path
 from typing import Any, Literal
 
+READ_SECONDS = 20
+READ_BYTES = 300 << 20
+TOO_MUCH = "This file is too large to read here. Keep only the transactions, or save them as CSV."
 MAX_ROWS = 20_000
 # A small file can be made to unpack into gigabytes, or to claim a cell in the last column of the last row. These stop it
 # early; docs/upload-limits.md says how they were chosen. No bank or accounts export comes near them.
@@ -252,6 +260,9 @@ def read_tables(data: bytes, filename: str = "", max_cells: int = MAX_CELLS) -> 
         import openpyxl
         _check_unpacked_size(data)
         wb = openpyxl.load_workbook(io.BytesIO(data), read_only=True, data_only=True)
+        if len(wb.worksheets) > MAX_SHEETS:
+            wb.close()
+            raise TooBig(f"This file has more than {MAX_SHEETS} sheets or tables. Save just one sheet.")
         for ws in wb.worksheets:
             # The size a sheet claims is only a claim: some programs write A1:A1 for a full sheet, and a claim of the whole
             # grid would make every row 16,384 cells wide. Without it, each row is as wide as its own last cell.
@@ -260,22 +271,28 @@ def read_tables(data: bytes, filename: str = "", max_cells: int = MAX_CELLS) -> 
         wb.close()
     elif data[:8] == b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1":  # legacy .xls
         import xlrd
-        book = xlrd.open_workbook(file_contents=data, ragged_rows=True)
+        book = xlrd.open_workbook(file_contents=data, ragged_rows=True, on_demand=True)
 
         def values(sh: Any) -> Iterable[list[Any]]:
             for i in range(sh.nrows):
                 yield [xlrd.xldate_as_datetime(c.value, book.datemode) if c.ctype == xlrd.XL_CELL_DATE
                        else "" if c.ctype in (xlrd.XL_CELL_EMPTY, xlrd.XL_CELL_BLANK) else c.value for c in sh.row(i)]
 
-        for sh in book.sheets():
+        if book.nsheets > MAX_SHEETS:
+            book.release_resources()
+            raise TooBig(f"This file has more than {MAX_SHEETS} sheets or tables. Save just one sheet.")
+        for n in range(book.nsheets):
+            sh = book.sheet_by_index(n)
             reader.sheet(sh.name, values(sh))
+            book.unload_sheet(n)
     else:
         text = decode_text(data)
         if re.search(r"<table", text[:50_000], re.I):
             p = _TableParser()
             p.feed(text)
             for i, t in enumerate(p.tables):
-                reader.sheet(f"Table {i + 1}", t)
+                if t:
+                    reader.sheet(f"Table {i + 1}", t)
         else:
             reader.sheet(filename or "File", csv.reader(io.StringIO(text), delimiter=_sniff_delimiter(text)))
     return reader.sheets
@@ -867,6 +884,9 @@ def _infer_bank_columns(mapping: dict[str, int], col, width: int, notes: list[st
             if i not in (mapping.get("date"), mapping.get("description"))
             and _share(col(i), lambda v: parse_amount(v)[0] is not None) >= 0.6}
     if len(nums) > MAX_NUMBER_COLUMNS:
+        if mapping.get("debit") is None and mapping.get("amount") is None:
+            notes.append(f"This table has {len(nums)} columns of numbers and no heading that says which one is the "
+                         "money going out, so none was chosen.")
         return  # every pairing of columns would be tried on every row
     if mapping.get("balance") is None and mapping.get("debit") is not None:
         for b, vals in nums.items():
@@ -1119,3 +1139,39 @@ def _money_out(res: ImportResult, r: list[Any], get) -> float | Literal["in"] | 
     if mode == "signed_card":
         return val if val > 0 else "in"
     return abs(val)  # unsigned: every amount is money out
+
+
+# ---- reading a stranger's file on a shared site ------------------------------------------------
+def read_apart(data: bytes, filename: str, choices: dict[str, Any], known_vendors: dict[str, str],
+               max_cells: int = MAX_CELLS) -> ImportResult:
+    """read_tables and analyse in a separate process, so an awkward file cannot hold up everybody else's pages. The
+    process gets no settings or secrets, only what it needs to start."""
+    ask = json.dumps([filename, choices, known_vendors, max_cells]).encode() + b"\n" + data
+    env = {k: os.environ[k] for k in ("PATH", "SYSTEMROOT", "PYTHONDONTWRITEBYTECODE") if k in os.environ}
+    try:
+        done = subprocess.run([sys.executable, "-m", "settlebot.importer"], input=ask, capture_output=True,
+                              check=True, timeout=READ_SECONDS, cwd=Path(__file__).resolve().parents[1], env=env)
+    except subprocess.TimeoutExpired:
+        raise ValueError(TOO_MUCH) from None
+    answer = json.loads(done.stdout)
+    if "refused" in answer:
+        raise ValueError(answer["refused"])
+    return ImportResult(**answer)
+
+
+def _answer(ask: bytes) -> dict[str, Any]:
+    head, _, data = ask.partition(b"\n")
+    filename, choices, known_vendors, max_cells = json.loads(head)
+    try:
+        return asdict(analyse(read_tables(data, filename, max_cells), filename, choices, known_vendors))
+    except ValueError as e:
+        return {"refused": str(e)}
+    except MemoryError:
+        return {"refused": TOO_MUCH}
+
+
+if __name__ == "__main__":
+    if sys.platform != "win32":
+        import resource
+        resource.setrlimit(resource.RLIMIT_AS, (READ_BYTES, READ_BYTES))
+    sys.stdout.write(json.dumps(_answer(sys.stdin.buffer.read())))

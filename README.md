@@ -1,8 +1,8 @@
 <div align="center">
 
-<a href="https://settlebot-demo.onrender.com"><img src="docs/readme/hero.svg" width="100%" alt="SettleBot. Verify the payee. Pay once. Bank reconciliation and invoice review. Open the public demo."></a>
+<a href="#run-locally"><img src="docs/readme/hero.svg" width="100%" alt="SettleBot. Verify the payee. Pay once. Bank reconciliation and invoice review. Start the website."></a>
 
-**[Try the live demo](https://settlebot-demo.onrender.com)** &nbsp;·&nbsp; [Run locally](#run-locally) &nbsp;·&nbsp; [How it works](docs/how-it-works.md) &nbsp;·&nbsp; [Evaluation](evals/RESULTS.md) &nbsp;·&nbsp; [Original 90-second tour](https://github.com/user-attachments/assets/a1d209f6-e6ce-4db6-ba85-edde84dfbb30)
+**[Start the website](#run-locally)** &nbsp;·&nbsp; [Code walkthrough](docs/CODE-WALKTHROUGH.md) &nbsp;·&nbsp; [How it works](docs/how-it-works.md) &nbsp;·&nbsp; [Evaluation](evals/RESULTS.md) &nbsp;·&nbsp; [Original 90-second tour](https://github.com/user-attachments/assets/a1d209f6-e6ce-4db6-ba85-edde84dfbb30)
 
 [![CI](https://github.com/INV777/Settlebot/actions/workflows/ci.yml/badge.svg)](https://github.com/INV777/Settlebot/actions/workflows/ci.yml)
 [![Evaluation](https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2FINV777%2FSettlebot%2Fmain%2Fevals%2Fbadge.json)](evals/RESULTS.md)
@@ -16,7 +16,25 @@ A ₹1,240 charge labelled `RAZ*SWIGGY BLR` becomes **Swiggy Limited** in accoun
 
 ## Try a run
 
-The [public demo](https://settlebot-demo.onrender.com) uses recordings, fictional records and a simulated payment provider. No money moves and no API keys are needed. The first visit may take a minute while Render wakes up.
+[Start the website](#run-locally) and choose **Run a sample here** on the homepage. Select **Bank lines** or **Invoices**, run the check, then open the full results. The homepage charts are labelled examples. The amounts and verdicts in the sample panel come from your own run.
+
+<picture>
+  <source media="(max-width: 600px)" srcset="docs/screenshots/site-mobile.png">
+  <img src="docs/screenshots/site.png" width="100%" alt="SettleBot homepage with the animated crystal koi, Sign in and Try the demo.">
+</picture>
+
+### Catch the wrong payment
+
+Open [the challenge](http://127.0.0.1:8080/demo/challenge) once the website is running. The same freight bill arrives twice, and one copy sends the money to someone else. Find the changed letter and the changed bank account, then cut the power during the payment and see why only one order exists. It is a simulation inside your browser with made-up companies.
+
+<picture>
+  <source media="(max-width: 600px)" srcset="docs/screenshots/challenge-mobile.png">
+  <img src="docs/screenshots/challenge.png" width="100%" alt="Two copies of a freight invoice side by side. Invoice B has a lowercase L in place of an i in Tarangini and a different bank account, and is stamped Do not pay.">
+</picture>
+
+### Crash a worker and recover
+
+To see how recovery works, open **Try the demo**.
 
 1. Choose **Bank statement**, leave **Slow motion** on and select **Start run**.
 2. During a lookup, select **Crash the worker**, then **Resume run**. Finished steps stay saved. An interrupted check gets an outline when it runs again.
@@ -73,18 +91,22 @@ With Python 3.12 active in a virtual environment, run these commands from the re
 
 ```bash
 python -m pip install -r requirements.txt
-python main.py console --demo
+python -m settlebot.portal
 ```
 
-Open [localhost:8000](http://127.0.0.1:8000). For live lookups, configure `CRUSTDATA_API_KEY` in a local `.env` and start the console **without** `--demo`. Claude is optional. Payments use a simulator or Razorpay **test mode**.
+Open [the website](http://127.0.0.1:8080/) to try the private [guest demo](http://127.0.0.1:8080/demo), [invoice challenge](http://127.0.0.1:8080/demo/challenge) or [team workspace](http://127.0.0.1:8080/app). Use fictional data. The portal runs recorded or fixture checks and simulated payments only. A team shares its review history. The guest session expires after one hour.
+
+For a server, follow the [PostgreSQL and HTTPS guide](deploy/DEPLOY.md). The [standalone console](docs/running.md) has a separate data folder. To try that version, run `python main.py console --demo`.
+
+For the standalone console, open [localhost:8000](http://127.0.0.1:8000). For live lookups, configure `CRUSTDATA_API_KEY` in a local `.env` and start the console **without** `--demo`. Claude is optional. Payments use a simulator or Razorpay **test mode**.
 
 [Setup and CLI guide](docs/running.md) · [Deploy a demo to Render](https://render.com/deploy?repo=https://github.com/INV777/Settlebot)
 
 ## What the tests show
 
-<a href="evals/RESULTS.md"><img src="docs/readme/stats.svg" width="100%" alt="67 cases and 120 lines. 119 correct, one unresolved, zero wrong and zero unsafe."></a>
+<a href="evals/RESULTS.md"><img src="docs/readme/stats.svg" width="100%" alt="70 evaluation cases. 123 of 123 lines correct, 0 unresolved, 0 wrong, 0 unsafe."></a>
 
-The [one miss](evals/RESULTS.md) was Parvati Fuels Limited. The correct answer was Verified. SettleBot returned Cannot verify and left the line unposted.
+The [offline evaluation](evals/RESULTS.md) uses fictional inputs and recorded responses. It includes Parvati Fuels, where the source must name the company and place together. The scores describe these cases only. The launch film shows an earlier run.
 
 **Crash recovery.** SQLite stores each step. If a worker dies after sending an order, its replacement checks the provider for the same receipt before creating anything. The same line in a rerun of the same file keeps its receipt, and is not posted to the books again. [See the recovery logic](docs/how-it-works.md#crash-recovery).
 
