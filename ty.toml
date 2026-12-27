@@ -5,12 +5,13 @@
 # rather than add a marker. If one is ever needed, ty fails once the marker no longer hides anything.
 
 [environment]
-python-version = "3.12"   # the same Python as .python-version, CI and the Render demo
+python-version = "3.12"   # the same Python as .python-version, CI and the portal image
 python-platform = "all"   # CI also runs on Windows, so don't assume Linux-only modules or attributes
 extra-paths = ["scripts"] # tests import scripts/eval.py and scripts/export_cassette.py from here
 
 [analysis]
 allowed-unresolved-imports = [
+    "playwright.**", # optional headless browser test in scripts/check_website.py
     "xlwt",          # only scripts/make_import_samples.py uses it, to write one .xls sample
     "fontTools.**",  # only docs/readme/make_assets.py uses it, to draw the README graphics
 ]

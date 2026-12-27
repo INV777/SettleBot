@@ -41,6 +41,14 @@ def normalize_descriptor(desc: str, cfg: dict[str, Any]) -> dict[str, Any]:
     return {"merchant": merchant, "processor": processor, "city": city, "descriptor_norm": clean(desc)}
 
 
+def split_place(merchant: str, cfg: dict[str, Any]) -> tuple[str, str] | None:
+    """('PARVATI FUELS', 'NASHIK') for a merchant that ends in a listed place, else None. A suggestion to look up, never
+    a match: the word may be part of the name, so the runner accepts it only when a source states the place too."""
+    name, _, last = merchant.rpartition(" ")
+    places = {str(p).upper() for p in cfg.get("descriptor", {}).get("place_names", [])}
+    return (name, last) if name and last in places else None
+
+
 def invoice_number(item: LineItem) -> str | None:
     """The invoice number as duplicates are compared (capitals and digits only), or None for bank lines and invoices
     without a number."""

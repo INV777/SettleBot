@@ -1,0 +1,126 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SettleBot user guide</title>
+<meta name="description" content="How to run a sample, read a verdict and work with your team in the SettleBot test build.">
+<meta name="theme-color" content="#0b0d16">
+<link rel="icon" href="/static/mark.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/assets/account.css">
+<link rel="stylesheet" href="/assets/try.css">
+</head>
+<body class="docs">
+<a class="skip" href="#content">Skip to the guide</a>
+<div class="top"><div class="frame">
+  <header>
+    <a class="brand" href="/"><img src="/static/mark.svg" alt="">SettleBot</a>
+    <div class="actions"><span class="sim">Test build</span><a href="/demo">Demo</a><a href="/login">Sign in</a></div>
+  </header>
+</div></div>
+<main class="frame" id="content">
+<article class="guide">
+  <h1>Check a line. <em>See the evidence.</em></h1>
+  <p class="lead">SettleBot matches bank lines to payees and checks invoices before payment. This guide covers the demo, the team workspace and the limits of this test build.</p>
+  <div class="actions"><a class="button primary" href="/demo">Open the demo</a><a class="button" href="/#dash">Run a sample on the home page</a></div>
+  <nav class="actions" aria-label="Guide sections">
+    <a href="#start">Start</a><a href="#choices">Choices</a><a href="#challenge">Challenge</a><a href="#verdicts">Verdicts</a><a href="#example">Example</a><a href="#team">Team roles</a><a href="#limits">Limits</a>
+  </nav>
+
+  <section id="start">
+    <h2>Start with a sample</h2>
+    <ol>
+      <li>Go to the <a href="/#dash">home page dashboard</a> and choose <strong>Bank lines</strong> or <strong>Invoices</strong>.</li>
+      <li>Select <strong>Run sample check</strong>. The server starts a new run and the page shows each returned result.</li>
+      <li>Read the verdict and explanation for each line.</li>
+      <li>Open the full results to inspect saved sources, review held lines and follow the run history.</li>
+    </ol>
+    <p>The charts and example records in the lower part of that dashboard are illustrative. Results from your run appear in their own panel above them.</p>
+  </section>
+
+  <section id="choices">
+    <h2>Choose what to run</h2>
+    <h3>Bank lines</h3>
+    <p>This sample uses recorded responses. It includes a card charge, a repeated cloud charge and a payment platform entry with no clear merchant. Use it to see payee matching and duplicate detection.</p>
+    <h3>Freight invoices</h3>
+    <p>This sample uses offline fixture data. It includes a clean bill, changed bank details, a repeat invoice, an unknown vendor and two lookalike senders. Use it to see vendor checks and approvals.</p>
+    <h3>Your own test file</h3>
+    <p>The demo reads CSV, Excel and text exports. It shows how it understood the columns before you start, and you can correct them. PDF files are unsupported. Use fictional data in this build.</p>
+    <p>A recorded run can only answer for payees in its saved responses. The preview tells you how many lines fall outside that set.</p>
+    <h3>Crash recovery</h3>
+    <p>In the demo you can stop a worker during a run and resume it. SettleBot reads the saved steps and looks up existing payment receipts before it continues.</p>
+  </section>
+
+  <section id="challenge">
+    <h2>Catch the wrong payment</h2>
+    <p>Two invoices look the same. One has a single letter changed and a different bank account. Find both differences, see the unsafe payment blocked, approve the genuine invoice, then cut the power mid-payment and watch the saved receipt stop a second order.</p>
+    <p>It takes about 30 seconds. The whole challenge is a simulation inside your browser. It never contacts the SettleBot engine, a bank or a payment provider.</p>
+    <div class="actions"><a class="button" href="/demo/challenge">Start the challenge</a></div>
+  </section>
+
+  <section id="verdicts">
+    <h2>Read a verdict</h2>
+    <table class="table">
+      <thead><tr><th scope="col">Verdict</th><th scope="col">What it means</th></tr></thead>
+      <tbody>
+        <tr><td><strong class="good">Verified</strong></td><td>The saved evidence supports the payee and account. An invoice may still need approval before payment.</td></tr>
+        <tr><td><strong class="unsure">Duplicate</strong></td><td>The line matches an earlier entry. It stays on hold until a reviewer decides.</td></tr>
+        <tr><td><strong class="hold">Do not pay</strong></td><td>A vendor check failed. Causes include a lookalike name, a lookalike domain or changed bank details.</td></tr>
+        <tr><td><strong>Cannot verify</strong></td><td>The evidence is missing or inconsistent. The result lists what would help identify the payee.</td></tr>
+      </tbody>
+    </table>
+  </section>
+
+  <section id="example">
+    <h2>Example of a lookalike vendor</h2>
+    <p>This fictional invoice arrives with a familiar company name. One letter has changed.</p>
+    <div class="sample">
+      <dl><dt>Received</dt><dd>VRL Logist<mark>l</mark>cs</dd><dt>On file</dt><dd>VRL Logist<mark>i</mark>cs</dd></dl>
+      <p>The received name has lowercase L where the name on file has lowercase I. SettleBot holds the invoice and shows both spellings to the reviewer.</p>
+    </div>
+    <p>To see this check in a real run, choose <strong>Invoices</strong> on the home page. Results with a lookalike comparison highlight the changed characters.</p>
+    <div class="actions"><a class="button primary" href="/demo">Try it in the demo</a></div>
+  </section>
+
+  <section id="team">
+    <h2>Work as a team</h2>
+    <p>The guest demo needs no account. A team workspace keeps its own runs, vendors and decisions. Owners share an invite link to add people.</p>
+    <table class="table">
+      <thead><tr><th scope="col">Role</th><th scope="col">Access</th></tr></thead>
+      <tbody>
+        <tr><td><strong>Owner</strong></td><td>Starts runs and decides on held lines. Manages vendors and team members, reads the activity log, and can stop or resume a worker.</td></tr>
+        <tr><td><strong>Reviewer</strong></td><td>Starts runs, approves or rejects waiting items, and reads the activity log.</td></tr>
+        <tr><td><strong>Analyst</strong></td><td>Starts runs and reads their results.</td></tr>
+        <tr><td><strong>Viewer</strong></td><td>Reads runs and results.</td></tr>
+      </tbody>
+    </table>
+    <p>The server checks the role on every request. When an item needs two approvals, the second must come from a different account.</p>
+    <p>Everyone on the team can export a CSV. Only reviewers and the owner can start a simulated payment.</p>
+    <h3>Links and passwords</h3>
+    <p>An invite link works once and lasts 24 hours. The owner can see links nobody has used and withdraw them. A removed member can return with a new invitation.</p>
+    <p>Change your own password under <strong>Account</strong>. If you forget it, the owner can create a password link for an analyst or viewer on the Team page. It works once, lasts an hour and appears in the activity log. A locked-out owner or reviewer needs the person who runs the server, so nobody can use a link to approve as someone else. SettleBot sends no email.</p>
+    <div class="actions"><a class="button" href="/login">Sign in to a workspace</a></div>
+  </section>
+
+  <section id="limits">
+    <h2>Test build limits</h2>
+    <ul>
+      <li>Runs use fictional or recorded data. Live lookups are turned off.</li>
+      <li>Payments are simulated and no money moves.</li>
+      <li>There is no billing. Prices and charges shown in results are test figures.</li>
+      <li>The guest demo accepts files up to 2 MB and batches up to 300 lines. A file that takes more than 20 seconds to read is refused.</li>
+      <li>Workbooks can have up to 40 sheets and 200 columns.</li>
+      <li>The guest demo runs up to three workers at once, and all guests share four. If it is busy, wait a few seconds and try again.</li>
+      <li>Your browser has its own one-hour guest session for samples and uploads. The server clears expired guest folders during its cleanup cycle.</li>
+      <li>Team checks are stored separately. They stay available to members after sign-out.</li>
+    </ul>
+    <p>Treat every result here as a demonstration. Do not use this build to approve a real payment.</p>
+  </section>
+</article>
+</main>
+<footer><div class="frame">
+  <span>SettleBot test build with simulated payments</span>
+  <div class="actions"><a href="/">Home</a><a href="/demo">Demo</a><a href="/login">Sign in</a></div>
+</div></footer>
+</body>
+</html>

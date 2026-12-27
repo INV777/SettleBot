@@ -1,0 +1,138 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex">
+  <meta name="referrer" content="same-origin">
+  <meta name="theme-color" content="#0b0d16">
+  <title>SettleBot workspace</title>
+  <link rel="icon" href="/static/mark.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/assets/account.css">
+  <link rel="stylesheet" href="/assets/extra.css">
+  <script src="/assets/account.js" defer></script>
+</head>
+<body>
+  <noscript><p class="empty">Turn on JavaScript to use your SettleBot workspace.</p></noscript>
+
+  <!-- Shown until the session is known -->
+  <div id="boot" class="boot" hidden>
+    <img src="/static/mark.svg" alt="" width="40" height="40">
+    <p id="boot-message" role="status">Opening SettleBot</p>
+    <button id="boot-retry" type="button" hidden>Try again</button>
+  </div>
+
+  <!-- Sign in, create a workspace, join with an invitation, or choose a new password -->
+  <div id="auth" class="auth" hidden>
+    <section class="scene" aria-label="About SettleBot">
+      <a class="brand" href="/"><img src="/static/mark.svg" alt="">SettleBot</a>
+      <h2>Check every line. <em>Then settle with confidence.</em></h2>
+      <p class="sign">Simulated settlement. No money moves.</p>
+    </section>
+
+    <main class="authform">
+      <a class="brand" href="/"><img src="/static/mark.svg" alt="">SettleBot</a>
+      <h1 id="auth-title" tabindex="-1">Welcome back</h1>
+      <p id="auth-intro" class="muted"></p>
+      <p id="auth-notice" class="notice" role="alert"></p>
+
+      <form id="auth-form" method="post">
+        <label id="organization-field">Organisation name
+          <input name="organization" type="text" maxlength="100" autocomplete="organization">
+        </label>
+        <label id="email-field">Email
+          <input name="email" type="email" maxlength="254" autocomplete="username" autocapitalize="none" spellcheck="false" required>
+        </label>
+        <div class="field">
+          <label for="password">Password</label>
+          <input id="password" name="password" type="password" maxlength="256" autocomplete="current-password" required>
+          <small id="password-hint">Use at least 12 characters.</small>
+        </div>
+        <button id="auth-submit" class="primary" type="submit">Sign in</button>
+      </form>
+
+      <button id="join-signout" class="primary join-signout" type="button" hidden>Sign out and continue</button>
+      <p class="switch"><span id="switch-text"></span> <a id="switch-link" href="/login#signin">Sign in</a></p>
+      <small id="forgot" class="forgot" hidden>Forgot your password? Ask a workspace owner for a password link. Owners can ask the person who runs this server.</small>
+
+      <div class="fine">
+        <small>This portal uses fictional or recorded data. Settlement is simulated.</small>
+        <p class="actions fine-links">
+          <a href="/">Website</a>
+          <a href="/docs">Guide</a>
+          <a href="/demo">Guest demo</a>
+        </p>
+      </div>
+    </main>
+  </div>
+
+  <!-- Signed-in workspace -->
+  <div id="workspace" hidden>
+    <button id="skip" class="skip" type="button">Skip to content</button>
+    <div class="top">
+      <header class="frame">
+        <a class="brand" href="/"><img src="/static/mark.svg" alt="">SettleBot</a>
+        <div class="actions">
+          <span class="sim">Simulated settlement</span>
+          <a href="/">Website</a>
+          <a href="/docs">Guide</a>
+        </div>
+      </header>
+    </div>
+
+    <div class="frame layout">
+      <aside>
+        <div class="tenant">
+          <span id="monogram" class="monogram" aria-hidden="true"></span>
+          <div><strong id="org-name"></strong><small>Team workspace</small></div>
+        </div>
+
+        <nav id="tabs" aria-label="Workspace">
+          <a href="#overview" data-tab="overview">
+            <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 11 12 4l8 7v9h-5v-6H9v6H4z"/></svg>Overview</a>
+          <a href="#approvals" data-tab="approvals">
+            <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="m8.5 12.2 2.4 2.4 4.8-5"/></svg>Approvals</a>
+          <a href="#reports" data-tab="reports">
+            <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3.5h8l4 4v13H6zM14 3.5v4h4M9 12h6M9 16h6"/></svg>Reports</a>
+          <a href="#vendors" data-tab="vendors">
+            <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20V9l8-5 8 5v11zM9 20v-6h6v6"/></svg>Vendors</a>
+          <a href="#team" data-tab="team">
+            <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c.4-4 2.8-6 6.500-6s6.100 2 6.500 6M16 5a3.500 3.500 0 0 1 0 6.500M18 14.500c2 .8 3.200 2.700 3.500 5.500"/></svg>Team</a>
+          <a href="#activity" data-tab="activity">
+            <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M12 7v5l3.500 2"/></svg>Activity</a>
+          <a href="#account" data-tab="account">
+            <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 11h12v9H6zM8.5 11V8a3.500 3.500 0 0 1 7 0v3"/></svg>Account</a>
+          <a href="/app/checks">
+            <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 17 17 7M9 7h8v8"/></svg>Team checks</a>
+        </nav>
+
+        <div class="identity">
+          <div><span id="user-email"></span><small id="user-role"></small></div>
+          <button id="signout" class="link" type="button">Sign out</button>
+        </div>
+      </aside>
+
+      <main class="work">
+        <div class="between">
+          <div>
+            <h1 id="title" tabindex="-1">Overview</h1>
+            <p id="intro" class="intro"></p>
+          </div>
+          <button id="refresh" type="button">Refresh</button>
+        </div>
+        <p id="status" class="notice" role="status"></p>
+        <div id="view"></div>
+      </main>
+    </div>
+  </div>
+
+  <dialog id="confirm" aria-labelledby="confirm-title" aria-describedby="confirm-text">
+    <h2 id="confirm-title"></h2>
+    <p id="confirm-text" class="muted"></p>
+    <div class="actions">
+      <button id="confirm-no" type="button" autofocus>Cancel</button>
+      <button id="confirm-yes" class="danger" type="button">Remove</button>
+    </div>
+  </dialog>
+</body>
+</html>

@@ -30,7 +30,7 @@ from pydantic import BaseModel, Field
 from .. import approvals, billing, rechecks
 from ..checks.web import router as checks_router
 from ..config import env, load_config, load_dotenv
-from ..importer import MAX_CELLS, analyse, read_tables
+from ..importer import MAX_CELLS, analyse, read_apart, read_tables
 from ..ledger import CALL_LABELS
 from ..normalize import normalize_descriptor
 from ..people import People
@@ -65,6 +65,8 @@ SAMPLES: dict[str, dict[str, Any]] = {
         "mode": "fixtures",
     },
 }
+DEMO_MAX_IMPORTS = 20
+READERS = {'guest': threading.BoundedSemaphore(1), 'team': threading.BoundedSemaphore(2)}
 DEMO_MAX_LINES = 300
 DEMO_MAX_BYTES = 200_000          # a JSON batch posted directly
 DEMO_MAX_FILE_BYTES = 2_000_000   # an uploaded export
@@ -125,7 +127,7 @@ def _can_pay_live() -> bool:
 
 
 def create_app(data_dir: str | Path | None = None, config_path: str | Path | None = None,
-               demo: bool | None = None, seed: bool | None = None) -> FastAPI:
+               demo: bool | None = None, seed: bool | None = None, *, workspace: bool = False) -> FastAPI:
     load_dotenv()
     demo = (os.environ.get("SETTLEBOT_DEMO") == "1") if demo is None else demo
     seed = (os.environ.get("SETTLEBOT_DEMO_SEED", "1") == "1") if seed is None else seed
@@ -133,15 +135,19 @@ def create_app(data_dir: str | Path | None = None, config_path: str | Path | Non
     paths.make()
     config_path = Path(config_path or ROOT / "config.yaml")
     cfg = load_config(config_path)
-    workers = Workers(paths, config_path, keyless=demo)
-    Store(paths.db, separate_runs=demo)  # create the schema once, before any request
+    if workspace and not demo:
+        raise ValueError("Team workspaces require simulated payments.")
+    if config_path == ROOT / "config.yaml" and cfg.get("vendor_master"):
+        cfg["vendor_master"] = str(ROOT / cfg["vendor_master"])
+    workers = Workers(paths, config_path, keyless=demo, workspace=workspace)
+    Store(paths.db, separate_runs=demo and not workspace).close()  # create the schema once, before any request
     local = threading.local()  # SQLite connections can't cross threads; FastAPI serves from a pool
 
     class _StorePerThread:
         def __getattr__(self, name):
             s = getattr(local, "store", None)
             if s is None:
-                s = local.store = Store(paths.db, separate_runs=demo)
+                s = local.store = Store(paths.db, separate_runs=demo and not workspace)
             return getattr(s, name)
 
     store = cast(Store, _StorePerThread())  # it hands every attribute on to this thread's Store
@@ -185,6 +191,21 @@ def create_app(data_dir: str | Path | None = None, config_path: str | Path | Non
                 p.with_suffix(".bin").unlink(missing_ok=True)
                 p.unlink(missing_ok=True)
 
+    def drop_oldest_imports(owner: str | None) -> None:
+        """Make room for one more file from this visitor or team. Only previews nobody started are here, and the ones
+        left behind an hour ago are gone already, so the oldest is the one least likely to be wanted."""
+        waiting = []
+        for p in paths.imports.glob("*.json"):
+            try:
+                meta = json.loads(p.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                continue
+            if meta.get("owner") == owner:
+                waiting.append((float(meta.get("created_ts", 0)), p))
+        for _, p in sorted(waiting, key=lambda w: w[0])[:max(0, len(waiting) - DEMO_MAX_IMPORTS + 1)]:
+            p.with_suffix(".bin").unlink(missing_ok=True)
+            p.unlink(missing_ok=True)
+
     @asynccontextmanager
     async def lifespan(app: FastAPI):
         if demo and seed and not workers.all_meta():
@@ -206,6 +227,8 @@ def create_app(data_dir: str | Path | None = None, config_path: str | Path | Non
 
     def decided_by(request: Request, typed: str) -> str:
         """The name a decision is recorded under: whoever is signed in, else the name typed on the page."""
+        if workspace:
+            return request.state.member.email
         person = getattr(request.state, "person", None)
         return person.name if person else typed.strip()
 
@@ -237,14 +260,16 @@ def create_app(data_dir: str | Path | None = None, config_path: str | Path | Non
             raise HTTPException(404, "That upload has expired or was already used. Upload the file again.")
         return meta
 
-    one_file = threading.Lock()
+    one_file = READERS["team" if workspace else "guest"] if demo else threading.Lock()
 
     def read_import(meta: dict[str, Any], choices: dict[str, Any]):
         if not one_file.acquire(timeout=FILE_WAIT_SECONDS):
             raise HTTPException(503, "SettleBot is still reading another file. Try again in a minute.")
         try:
             data = (paths.imports / f"{meta['import_id']}.bin").read_bytes()
-            sheets = read_tables(data, meta["filename"], DEMO_MAX_CELLS if demo else MAX_CELLS)
+            if demo:
+                return read_apart(data, meta["filename"], choices, known_vendors, DEMO_MAX_CELLS)
+            sheets = read_tables(data, meta["filename"], MAX_CELLS)
             return analyse(sheets, meta["filename"], choices, known_vendors)
         except ValueError as e:
             raise HTTPException(400, str(e)) from e
@@ -329,6 +354,8 @@ def create_app(data_dir: str | Path | None = None, config_path: str | Path | Non
         if data[:5] == b"%PDF-":
             raise HTTPException(400, "PDFs can't be read yet. Download the statement from your bank's website as "
                                      "Excel or CSV instead.")
+        if demo:
+            await run_in_threadpool(drop_oldest_imports, owner)
         import_id = secrets.token_hex(8)
         name = re.sub(r"[^\w.\- ()]", "_", Path(filename).name)[:80] or "upload"
         meta = {"import_id": import_id, "filename": name, "bytes": len(data), "owner": owner if demo else None,
@@ -405,14 +432,19 @@ def create_app(data_dir: str | Path | None = None, config_path: str | Path | Non
             label = body.label or "Uploaded batch"
             if demo and (len(lines) > DEMO_MAX_LINES or len(raw.encode()) > DEMO_MAX_BYTES):
                 raise HTTPException(413, f"The demo takes up to {DEMO_MAX_LINES} lines per batch.")
-        private = demo and not body.sample
+        # A portal workspace has its own database and authenticated team members.
+        # Only the original visitor-specific uploads use the per-run expiry rule.
+        private = demo and not workspace and not body.sample
         if private:
             need_owner(owner)
         run_id = time.strftime("%Y%m%d-%H%M%S") + "-" + secrets.token_hex(2)
         sha = hashlib.sha256(raw.encode("utf-8")).hexdigest()[:16]
         input_path = paths.uploads / (f"{run_id}.json" if private else f"{sha}.json")
         if not input_path.exists():
-            input_path.write_text(raw, encoding="utf-8")
+            # Named by its content and reused by later runs of the same lines, so it must never exist half-written.
+            tmp = input_path.with_name(f"{run_id}.tmp")
+            tmp.write_text(raw, encoding="utf-8")
+            tmp.replace(input_path)
         try:
             items, _ = load_items(input_path)
         except (ValueError, KeyError, TypeError) as e:

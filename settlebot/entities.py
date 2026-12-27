@@ -101,6 +101,22 @@ def reads_as_sentence(name: str) -> bool:
     return False
 
 
+_PLACE_BOUNDARY = re.compile(r"(?<=[.!?;])\s+|\n+")
+_DENIALS = {"NOT", "NO", "NOR", "NEVER", "ISN", "UNLIKE", "UNRELATED", "WITHOUT", "EXCEPT", "FORMERLY"}
+
+
+def states_place(passage: str, legal_name: str, place: str) -> bool:
+    """True when one sentence of the passage names the company and, outside its name, the place. A sentence that denies
+    something ("not to be confused with ... of Nashik") doesn't count, whatever it denies: the line is then held."""
+    text = re.sub(r"[^\S\n]+", " ", passage)
+    name = re.compile(re.escape(" ".join(legal_name.split())), re.IGNORECASE)
+    for sentence in _PLACE_BOUNDARY.split(name.sub("\0", text)):
+        words = set(tokens(sentence))
+        if "\0" in sentence and place.upper() in words and not words & _DENIALS:
+            return True
+    return False
+
+
 def canonical(name: str) -> str:
     """Comparison key so 'Swiggy Ltd.' and 'SWIGGY LIMITED' count as one payee."""
     s = name.upper()

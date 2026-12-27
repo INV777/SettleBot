@@ -1,6 +1,6 @@
 # Lint settings for `python -m ruff check .` (run in CI; the version is pinned in requirements-dev.txt).
 # Ruff's own default rules, plus two the code already marks with `# noqa`, minus a few that fight the house style.
-target-version = "py312"   # the same Python as .python-version, CI and the Render demo
+target-version = "py312"   # the same Python as .python-version, CI and the portal image
 line-length = 120          # the width the code is already written to (only import sorting uses it; E501 is off)
 
 [lint]

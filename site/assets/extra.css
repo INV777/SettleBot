@@ -1,0 +1,45 @@
+/* Small additions to account.css. Load this file second. */
+.boot{min-height:100svh;display:grid;place-content:center;justify-items:center;gap:16px;padding:24px;text-align:center;color:var(--muted)}
+h1[tabindex]:focus{outline:none}
+
+.skip{position:fixed;top:10px;left:10px;z-index:10;transform:translateY(-200%)}
+.skip:focus{transform:none}
+
+.field{display:grid;gap:7px;align-content:start;min-width:0}
+.authform .join-signout{margin-top:28px}
+.fine-links{margin-top:12px;font-size:14px}
+
+/* The message stays in view on long lists, and remains available to screen readers when empty. */
+#status{position:sticky;top:12px;z-index:2;margin:20px 0 0;padding:11px 16px;background:#191e2f;border:1px solid #3a435e;border-radius:9px}
+#status:empty{display:block;margin:0;padding:0;border:0}
+#view{margin-top:26px}
+#view>:first-child{margin-top:0}
+.muted.block+.box{margin-top:14px}
+
+.box>.rollup{margin-top:0}
+.strip span{background:currentColor;flex-basis:0}
+.retry{margin-top:16px}
+
+.padded h2+.muted{margin-top:6px}
+.vendor-form .fields{align-items:start;margin:22px 0}
+.invite-form{margin-top:20px}
+#invite-link{border-top:1px solid var(--stroke);padding-top:18px}
+.copyrow{display:flex;gap:10px}
+.copyrow input{flex:1;font-size:14px}
+.copyrow button{flex:none}
+.table .actions{justify-content:flex-end;gap:4px 16px}
+#password-link{margin-bottom:14px}
+.password-form{display:grid;gap:18px;max-width:430px;margin-top:20px}
+.forgot{margin-top:14px}
+
+dialog{margin:auto;width:min(430px,calc(100% - 34px));padding:26px;color:#f3f5fd;background:var(--panel);border:1px solid #3a435e;border-radius:15px;overflow-wrap:anywhere}
+dialog::backdrop{background:#05060cc7}
+dialog .muted{margin:10px 0 24px}
+dialog .actions{justify-content:flex-end}
+
+@media(max-width:690px){
+  .copyrow{flex-direction:column}
+  .table td button:not(.link){width:100%}
+  .table .actions{justify-content:flex-start}
+  .table .badge{margin-top:4px}
+}

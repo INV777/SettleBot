@@ -3,6 +3,11 @@
 
 const $ = (sel, el = document) => el.querySelector(sel);
 const main = $("#main");
+// The CLI serves the console at /. The website adds two isolated API prefixes.
+const team = location.pathname === "/app/checks";
+const guest = /^\/demo\/?$/.test(location.pathname);
+const apiRoot = team ? "/app" : guest ? "/demo" : "";
+let member = null;
 const state = { pollSeq: 0, info: null, timer: null, runId: null, lastJson: "", expanded: new Set(), stamps: new Map(), busy: false,
   imp: null, impChoices: {}, impPending: null, impSeq: 0 };
 
@@ -41,6 +46,7 @@ function fmtWhen(d) {
 
 /* A random id kept in this browser. In the public demo, runs from your own file are shown only to it. */
 const OWNER = (() => {
+  if (apiRoot) return null; // The portal owns session identity in an HttpOnly cookie.
   const fresh = () => Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, "0")).join("");
   try {
     let t = localStorage.getItem("settlebot.owner");
@@ -50,13 +56,15 @@ const OWNER = (() => {
 })();
 
 async function api(path, opts = {}) {
-  const headers = { "content-type": "application/json", "x-settlebot-owner": OWNER, ...(opts.headers || {}) };
-  const r = await fetch(path, { ...opts, headers });
+  const guard = apiRoot ? { "X-SettleBot": "1" } : { "x-settlebot-owner": OWNER };
+  const headers = { "content-type": "application/json", ...guard, ...(opts.headers || {}) };
+  const r = await fetch(apiRoot + path, { ...opts, headers });
+  if (team && r.status === 401) location.replace("/login");
   let body = null;
   try { body = await r.json(); } catch { /* empty body */ }
   if (!r.ok) {
     const d = body && body.detail;
-    if (r.status === 401 && path !== "/api/session") showSignIn();  // signin.js
+    if (!apiRoot && r.status === 401 && path !== "/api/session") showSignIn();  // signin.js
     throw Object.assign(new Error(typeof d === "string" ? d : Array.isArray(d) ? d.map((x) => x.msg).join("; ")
       : `The server answered ${r.status}.`), { status: r.status });
   }
@@ -65,7 +73,7 @@ async function api(path, opts = {}) {
 
 /* A file goes through fetch, not a plain link, so a private run's owner header goes with it. */
 async function download(path, name) {
-  const r = await fetch(path, { headers: { "x-settlebot-owner": OWNER } });
+  const r = await fetch(apiRoot + path, { headers: apiRoot ? {} : { "x-settlebot-owner": OWNER } });
   if (!r.ok) throw new Error((await r.json().catch(() => ({}))).detail || `The server answered ${r.status}.`);
   const url = URL.createObjectURL(await r.blob());
   const a = Object.assign(document.createElement("a"), { href: url, download: name });
@@ -91,11 +99,15 @@ function toast(msg, isError = false) {
 /* ---- approver name (kept in this browser only) ---- */
 const approverInput = $("#approver");
 const identity = $("#identity");
-try { approverInput.value = localStorage.getItem("settlebot.approver") || ""; } catch { /* storage blocked */ }
+if (!apiRoot) {
+  try { approverInput.value = localStorage.getItem("settlebot.approver") || ""; } catch { /* storage blocked */ }
+}
 approverInput.addEventListener("input", () => {
+  if (apiRoot) return;
   try { localStorage.setItem("settlebot.approver", approverInput.value.trim()); } catch { /* storage blocked */ }
 });
 function approverName() {
+  if (member) return member.email;
   const name = approverInput.value.trim();
   if (!name) {
     approverInput.focus();
@@ -189,9 +201,10 @@ async function showHome() {
         <div id="upload" hidden>
           <label for="file" class="field">Choose a file up to ${info.upload_max_mb} MB</label>
           <input type="file" id="file" accept=".xlsx,.xlsm,.xls,.csv,.tsv,.txt,.json">
-          ${info.demo ? `<p class="privacy">Use fictional bank details only. ${state.storageBlocked ? "Storage is blocked. Reloading this tab will lose access to the run." : "Only this browser can open the run."} Uploaded runs expire after an hour.</p>` : ""}
+          ${team ? `<p class="privacy">Use fictional data only. Completed runs are saved to your team workspace.</p>` :
+            info.demo ? `<p class="privacy">Use fictional bank details only. ${state.storageBlocked ? "Storage is blocked. Reloading this tab will lose access to the run." : "Only this browser can open the run."} ${guest ? "Runs expire with this one-hour demo session." : "Uploaded runs expire after an hour."}</p>` : ""}
           ${info.sample_files?.length ? `<div class="samples">Try a sample
-          ${info.sample_files.map((f) => `<a href="/api/sample-files/${encodeURIComponent(f.name)}" download title="${esc(f.title)}">${esc(f.name.startsWith("invoice") ? "Bills" : "Statement")} (.${esc(f.name.split(".").pop())})</a>`).join("")}</div>` : ""}
+          ${info.sample_files.map((f) => `<a href="${apiRoot}/api/sample-files/${encodeURIComponent(f.name)}" download title="${esc(f.title)}">${esc(f.name.startsWith("invoice") ? "Bills" : "Statement")} (.${esc(f.name.split(".").pop())})</a>`).join("")}</div>` : ""}
         </div>
         <div class="settings">
           <label class="field" for="mode"><span>Data source</span>
@@ -224,11 +237,15 @@ async function showHome() {
           </select>
         </div>
       </div>
-      ${info.demo ? `<p class="hint shared">Sample runs are shared with other visitors.</p>` : ""}
+      ${info.demo ? `<p class="hint shared">${team ? "Shared within your team. All payments are simulated." : guest ? "Only this browser can see your runs. Your demo session lasts one hour." : "Sample runs are shared with other visitors."}</p>` : ""}
       <div id="runs" class="panel"><p class="empty">Loading runs…</p></div>
       <button id="more" hidden>Show more runs</button>
     </section>`;
   const form = $("#start");
+  if (member?.role === "viewer") {
+    form.closest("section").hidden = true;
+    $("#runs-title").textContent = "Run history";
+  }
   const mode = $("#mode");
   const update = (pickMode) => {
     const batch = $('input[name="batch"]:checked').value;
@@ -266,8 +283,10 @@ async function showHome() {
     toast(`Data source changed to ${MODE_NAMES[mode.value]}.`);
     $("#import button.primary")?.focus();
   });
-  update(true);
-  form.addEventListener("submit", startRun);
+  if (member?.role !== "viewer") {
+    update(true);
+    form.addEventListener("submit", startRun);
+  }
   for (const input of [$("#search"), $("#filter")]) {
     input.addEventListener("input", () => { state.limit = 6; renderHistory(); });
   }
@@ -510,7 +529,8 @@ function renderImport(error) {
     ${skipped.length ? `<details class="skipped"><summary>Rows left out (${skippedTotal})${skippedTotal > skipped.length ? `, first ${skipped.length} shown` : ""}</summary>
       <ul>${skipped.map((r) => `<li><span class="line-no">Row ${r.row}</span> ${esc(r.reason)}${r.text ? `: <span class="muted">${esc(r.text)}</span>` : ""}</li>`).join("")}</ul></details>` : ""}
     <p class="import-replay" id="replay-note" hidden></p>
-    ${state.info.demo ? `<p class="small muted import-demo">In this demo nothing is looked up live, because live lookups cost money.
+    ${team ? `<p class="small muted import-demo">Checks use recorded or fictional responses. Your team can see completed runs.</p>` :
+      state.info.demo ? `<p class="small muted import-demo">In this demo nothing is looked up live, because live lookups cost money.
       Lines that aren’t in the recorded responses will come back as “cannot verify”: that is SettleBot refusing to guess.
       Runs from your file can be opened only in this browser and are deleted after ${(state.info.private_hours || 1) === 1 ? "an hour" : `${state.info.private_hours} hours`}.</p>` : ""}
     <p><button class="primary" type="submit" form="start" ${imp.problems.length || !imp.line_count ? "disabled" : ""}>${imp.problems.length || !imp.line_count ? "Start run" : `Start run with ${plural(imp.line_count, "line", "lines")}`}</button></p>`;
@@ -1072,7 +1092,8 @@ function renderRun(data) {
 
   main.innerHTML = `
     <div class="crumb"><a class="back" href="#/">${icon("back")}All runs</a>
-      <span>Run ${esc(m.run_id)}${m.started_by ? `, started by ${esc(m.started_by)}` : ""}</span></div>
+      <span>Run ${esc(m.run_id)}${m.started_by ? `, started by ${esc(m.started_by)}` : ""}</span>
+      ${apiRoot && finished && lines.length ? `<a class="report" href="${apiRoot}/api/runs/${encodeURIComponent(m.run_id)}/export" download>Export CSV</a>` : ""}</div>
     <div class="run-head">
       <h1>${esc(title)}</h1>
       ${data.pending.length || approvedUnpaid.length ? `<button type="button" id="review">Waiting for you (${data.pending.length + approvedUnpaid.length}) ${icon("down")}</button>` : ""}
@@ -1080,7 +1101,7 @@ function renderRun(data) {
     <p class="mode"><strong>${esc(MODE_NAMES[m.mode])}</strong> · ${esc(modeAbout)}${m.slow ? " Slow motion is on." : ""}</p>
     ${m.source ? `<p class="mode">Read from ${esc(m.source.file)}${m.source.sheet && m.source.sheet !== m.source.file ? `, sheet “${esc(m.source.sheet)}”` : ""}${m.source.header_row ? `, column names on row ${m.source.header_row}` : ""}.
       ${m.source.money_in_left_out ? `${plural(m.source.money_in_left_out, "incoming payment was", "incoming payments were")} left out. ` : ""}The uploaded file itself was not kept.</p>` : ""}
-    ${m.private ? `<p class="mode">Only this browser can open this run. It will be deleted at ${esc(new Date(m.deleted_after_ts * 1000).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" }))}.</p>` : ""}
+    ${guest ? `<p class="mode">Only this browser can open this one-hour demo.</p>` : m.private ? `<p class="mode">Only this browser can open this run. It will be deleted at ${esc(new Date(m.deleted_after_ts * 1000).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" }))}.</p>` : ""}
     <section class="run-panel panel" aria-label="Run results">
     ${t ? tallyHtml(data) : ""}
     ${problemHtml(data)}${workerHtml(data)}
@@ -1117,7 +1138,8 @@ function renderRun(data) {
           <h2 id="review-title" tabindex="-1">Waiting for you</h2>
           ${data.pending.length ? '<div id="signer"></div>' : ""}
         </div>
-        ${state.info.demo && data.pending.length ? `<p class="hint">Use a fictional name. ${m.private ? "This run is private to your browser." : "Other visitors can see decisions on this sample."}</p>` : ""}
+      ${team ? `<p class="hint">${["owner","reviewer"].includes(member.role) ? "Your signed-in identity is recorded with each decision." : "A reviewer or owner can make decisions."}</p>` :
+        state.info.demo && data.pending.length ? `<p class="hint">Use a fictional name. ${guest || m.private ? "This run is private to your browser." : "Other visitors can see decisions on this sample."}</p>` : ""}
       ${data.pending.length ? `<ul class="queue">${data.pending.map((p) => {
         const l = lineFor(p.line);
         const yes = p.have.filter((h) => h.decision === "APPROVE").map((h) => h.approver);
@@ -1157,6 +1179,12 @@ function renderRun(data) {
       <div id="calls"><p class="muted small">Open this section to load every call this run made.</p></div>
     </details>`;
 
+  if (member && member.role !== "owner") {
+    main.querySelectorAll("[data-act=kill],[data-act=resume]").forEach(b => b.remove());
+  }
+  if (member && !["owner","reviewer"].includes(member.role)) {
+    main.querySelectorAll("[data-act=decide],[data-act=settle],[data-reason],#signer").forEach(b => b.remove());
+  }
   if ($("#signer")) {
     $("#signer").append(identity);
     identity.hidden = false;
@@ -1338,7 +1366,7 @@ main.addEventListener("click", async (e) => {
       const approve = btn.dataset.approve === "1";
       const reasonEl = main.querySelector(`[data-reason="${btn.dataset.line}-${btn.dataset.action}"]`);
       const r = await api(`/api/runs/${runId}/decisions`, { method: "POST", body: JSON.stringify({
-        line: Number(btn.dataset.line), action: btn.dataset.action, approve, approver: name,
+        line: Number(btn.dataset.line), action: btn.dataset.action, approve, approver: team ? "" : name,
         reason: reasonEl ? reasonEl.value : null }) });
       const paying = btn.dataset.action === "PAY";
       toast(!approve ? (paying ? "Payment rejected." : "Release rejected. The duplicate stays on hold.")
@@ -1361,7 +1389,14 @@ main.addEventListener("click", async (e) => {
 /* ---- start: once signin.js, which loads after this file, is there too ---- */
 document.addEventListener("DOMContentLoaded", async () => {
   try {
-    if (!(await loadSession())) return;  // signin.js shows the sign-in page
+    if (team) {
+      member = (await (await fetch("/auth/me")).json()).user;
+      if (!member) return location.replace("/login");
+      approverInput.maxLength = 254;
+      approverInput.value = member.email;
+      approverInput.readOnly = true;
+    }
+    if (!apiRoot && !(await loadSession())) return;
     state.info = await api("/api/info");
   } catch (x) {
     if (x.status === 401) return;
@@ -1369,6 +1404,21 @@ document.addEventListener("DOMContentLoaded", async () => {
     return;
   }
   $("#demo-note").hidden = !state.info.demo;
+  if (apiRoot) {
+    document.body.classList.add("portal");
+    $(".wordmark").href = "/";
+    const link = $("a.source");
+    link.href = "/app";
+    link.textContent = team ? "Workspace" : "Sign in";
+    link.removeAttribute("aria-label");
+    $(".foot").innerHTML = '<span>SettleBot</span><a href="/">Home</a><a href="/docs">User guide</a>'
+      + (team ? "" : '<a href="/demo/challenge">Catch the wrong payment</a>');
+    $("#demo-label").textContent = team ? "Team checks" : "Private demo";
+    $(".demo-info").setAttribute("aria-label", team ? "Workspace details" : "Demo details");
+    $("#demo-details").innerHTML = team
+      ? `<strong>${esc(member.name)}</strong><p>${esc(member.email)} · ${esc(member.role)}</p><p>Team members share this workspace. Use only test data. Lookups use recordings or fixtures and payments are simulated.</p>`
+      : "<strong>Private demo</strong><p>Only this browser can access these sample runs. They expire after one hour. Use fictional data. No money moves.</p>";
+  }
   if (state.info.demo) approverInput.placeholder = "Fictional name";
   route();
 });

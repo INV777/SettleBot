@@ -90,6 +90,20 @@ descriptor:
     "POS ": POS
   city_tokens: [BLR, BANGALORE, BENGALURU, MUM, MUMBAI, BOM, DEL, DELHI, NDL, HYD, HYDERABAD,
                 CHN, CHENNAI, MAA, PUNE, PNQ, KOL, KOLKATA, CCU, GGN, GURGAON, GURUGRAM, NOIDA, IN, IND]
+  # Other places a bank may add after the merchant. These are never simply dropped. When the full description finds
+  # nothing, a bank line ending in one is looked up again without it, and the payee is accepted only if the stored
+  # source names exactly that company and states the same place in the same sentence (runner._without_place).
+  place_names: [AGARTALA, AGRA, AHMEDABAD, AJMER, ALIGARH, ALLAHABAD, AMRAVATI, AMRITSAR, ASANSOL, AURANGABAD, BAREILLY,
+                BARODA, BELAGAVI, BELGAUM, BHAVNAGAR, BHILAI, BHIWANDI, BHOPAL, BHUBANESWAR, BIKANER, CALICUT,
+                CHANDIGARH, COCHIN, COIMBATORE, CUTTACK, DEHRADUN, DHANBAD, DHARWAD, DURGAPUR, ERNAKULAM, ERODE,
+                FARIDABAD, GANDHIDHAM, GHAZIABAD, GORAKHPUR, GUNTUR, GUWAHATI, GWALIOR, HISAR, HOSUR, HOWRAH, HUBBALLI,
+                HUBLI, IMPHAL, INDORE, JABALPUR, JAIPUR, JALANDHAR, JAMMU, JAMNAGAR, JAMSHEDPUR, JHANSI, JODHPUR,
+                KANPUR, KARNAL, KOCHI, KOLHAPUR, KOLLAM, KOTA, KOZHIKODE, LUCKNOW, LUDHIANA, MADURAI, MANGALORE,
+                MANGALURU, MEERUT, MORADABAD, MUNDRA, MYSORE, MYSURU, NAGPUR, NASHIK, NELLORE, PANAJI, PANIPAT, PATNA,
+                PONDICHERRY, PRAYAGRAJ, PUDUCHERRY, RAIPUR, RAJKOT, RANCHI, ROHTAK, SAHARANPUR, SALEM, SHILLONG,
+                SHIMLA, SILIGURI, SOLAPUR, SRINAGAR, SURAT, THANE, THIRUVANANTHAPURAM, THRISSUR, TIRUCHIRAPPALLI,
+                TIRUNELVELI, TIRUPPUR, TRICHY, TRIVANDRUM, UDAIPUR, UJJAIN, VADODARA, VAPI, VARANASI, VIJAYAWADA,
+                VISAKHAPATNAM, VIZAG, WARANGAL]
 
 chart_of_accounts:
   - {code: "6110", name: "Staff meals", keywords: [swiggy, zomato, food, meals, restaurant, cafe]}
