@@ -10,7 +10,7 @@ from typing import Any
 
 from . import books
 from .accounts import map_account
-from .bank_names import account_and_ifsc, build_account_names, compare_holder
+from .bank_names import AccountNameSource, account_and_ifsc, build_account_names, compare_holder
 from .entities import canonical, corroborates
 from .grounding import name_in_passage, passage_in_body
 from .ledger import Guard, Ledger, LimitReached, is_limit_note
@@ -81,11 +81,13 @@ class Runner:
 
         self.ledger = Ledger(store, run_id, cfg)
         run = store.get_run(run_id)
+        if run is None:  # create_run above keeps or writes it
+            raise RunError(f"run {run_id} is missing from {store.path}")
         self.t_start = time.monotonic()
         self.guard = Guard(self.ledger, float(cfg["limits"]["max_cost_inr"]),
                            float(cfg["limits"]["max_time_seconds"]),
-                           float(run["elapsed_seconds"]), self.t_start)  # ty: ignore[not-subscriptable]
-        self.elapsed_before = float(run["elapsed_seconds"])  # ty: ignore[not-subscriptable]
+                           float(run["elapsed_seconds"]), self.t_start)
+        self.elapsed_before = float(run["elapsed_seconds"])
         ctx = SourceContext(store, self.ledger, cfg, run_id, self.options)
         names = self.options.get("sources") or cfg.get("sources", {}).get("order", [])
         self.sources = build_sources(names, ctx)
@@ -320,7 +322,7 @@ class Runner:
             if holds:
                 d = hold_invoice(d, holds)
         if self.account_names and item.kind == "invoice" and d.status == Status.VERIFIED:
-            d, effects = self._account_holder(key, d, attempt)
+            d, effects = self._account_holder(self.account_names, key, d, attempt)
         if item.kind == "invoice" and d.status == Status.VERIFIED:  # last, so it never replaces a stronger hold
             if not invoice_number_forms(item):
                 d = Decision(status=Status.CANNOT_VERIFY, payee=d.payee, citations=d.citations, extra=d.extra,
@@ -338,7 +340,7 @@ class Runner:
                         "AND item_key=?", (d.status.value, d.to_json(), self.run_id, key)))
         return d.to_dict(), effects
 
-    def _account_holder(self, key: str, d: Decision, attempt: int) -> tuple[Decision, list]:
+    def _account_holder(self, names: AccountNameSource, key: str, d: Decision, attempt: int) -> tuple[Decision, list]:
         """Before the first payment to a vendor's bank details, the bank must name the vendor as the holder."""
         vendor = self.vendor_master[d.extra["vendor_id"]]
         account, ifsc = account_and_ifsc(vendor.get("bank_account"))
@@ -357,7 +359,7 @@ class Runner:
             return d, []
         try:
             self.guard.check(time.monotonic())
-            got = self.account_names.holder(account, ifsc, item_key=key, step="bank_check", attempt=attempt)  # ty: ignore[missing-union-attribute]
+            got = names.holder(account, ifsc, item_key=key, step="bank_check", attempt=attempt)
         except LimitReached as e:
             self.limit_hit = True
             return hold(Status.CANNOT_VERIFY, "Stopped before asking the bank who holds the account, because a run "

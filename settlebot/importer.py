@@ -18,8 +18,9 @@ import re
 import zipfile
 from collections.abc import Iterable
 from dataclasses import asdict, dataclass, field
+from functools import partial
 from html.parser import HTMLParser
-from typing import Any
+from typing import Any, Literal
 
 MAX_ROWS = 20_000
 # A small file can be made to unpack into gigabytes, or to claim a cell in the last column of the last row. These stop it
@@ -464,13 +465,14 @@ def _balance_fits(bal: list[float | None], out: list[float | None], inn: list[fl
     """True when the balance moves by exactly money in minus money out, in either row order."""
     fwd = back = n = 0
     for i in range(1, len(bal)):
-        if bal[i] is None or bal[i - 1] is None:
+        b0, b1 = bal[i - 1], bal[i]
+        if b1 is None or b0 is None:
             continue
         n += 1
         o, c = out[i] or 0.0, inn[i] or 0.0
         o0, c0 = out[i - 1] or 0.0, inn[i - 1] or 0.0
-        fwd += abs(bal[i - 1] - o + c - bal[i]) < 0.011  # ty: ignore[unsupported-operator]
-        back += abs(bal[i] - o0 + c0 - bal[i - 1]) < 0.011  # ty: ignore[unsupported-operator]
+        fwd += abs(b0 - o + c - b1) < 0.011
+        back += abs(b1 - o0 + c0 - b0) < 0.011
     return n >= 2 and max(fwd, back) >= 0.8 * n
 
 
@@ -618,8 +620,8 @@ def analyse(sheets: list[Sheet], filename: str, choices: dict[str, Any] | None =
                 best = max(text_cols, key=lambda i: sum(len(_text(v)) for v in col(i)))
                 mapping["description"] = best
                 notes.append(f"No description heading found; column {_col_letter(best)} has the longest text.")
-    for f in FIELDS[kind]:
-        mapping.setdefault(f, None)  # ty: ignore[no-matching-overload]
+    # every field of the kind, None for one no column holds
+    mapping = {**mapping, **{f: None for f in FIELDS[kind] if f not in mapping}}
 
     # how money out is shown (bank lines)
     amount_mode = None
@@ -640,7 +642,7 @@ def analyse(sheets: list[Sheet], filename: str, choices: dict[str, Any] | None =
 
     res = ImportResult(filename=filename, sheets=[{"name": s.name, "rows": len(s.rows)} for s in sheets],
                        sheet=sheet.name, kind=kind, header_row=(h + 1) if h is not None else None, columns=columns,
-                       mapping=mapping, amount_mode=amount_mode, day_first=day_first, day_first_certain=certain,  # ty: ignore[invalid-argument-type]
+                       mapping=mapping, amount_mode=amount_mode, day_first=day_first, day_first_certain=certain,
                        notes=notes, unmarked_out=unmarked_out)
     if question:
         res.problems.append(question)
@@ -789,10 +791,16 @@ def _vendor_words(names: list[str]) -> list[list[str]]:
     return [w for n in dict.fromkeys(names) if not SUMMARY_ROW.search(n) and (w := re.findall(r"[a-z]+", n.lower()))]
 
 
+def _cell(m: dict[str, int | None], r: list[Any], f: str) -> Any:
+    """Row r's cell in the column of field f: "" when no column holds f, or the row stops before it."""
+    i = m.get(f)
+    return r[i] if i is not None and i < len(r) else ""
+
+
 def _bill_rows(res: ImportResult, body: list[list[Any]]) -> list[list[Any]]:
     """The rows that will be read as bills: dated, numbered and not a total."""
     m = res.mapping
-    cell = lambda r, f: r[m[f]] if m.get(f) is not None and m[f] < len(r) else ""  # noqa: E731  # ty: ignore[unsupported-operator]
+    cell = partial(_cell, m)
     vendors = _vendor_words([_text(cell(r, "vendor_name")) or _text(cell(r, "vendor_id")) for r in body])
     return [r for r in body if parse_date(cell(r, "date"), res.day_first) and _text(cell(r, "invoice_no"))
             and not _is_total_of_bills(r, cell, True, vendors)]
@@ -841,9 +849,9 @@ def _check_bill_amount(res: ImportResult, headers: list[Any], rows: list[list[An
     for whole in group:
         rest = [i for i in group if i != whole]
         if len(rest) == 1 and taxes and all(
-                nums[whole][k] is not None and nums[rest[0]][k] is not None
-                and abs(nums[rest[0]][k] + sum(nums[t][k] or 0 for t in taxes) - nums[whole][k]) < 0.011  # ty: ignore[unsupported-operator]
-                for k in range(len(rows))):
+                total is not None and part is not None
+                and abs(part + sum(nums[t][k] or 0 for t in taxes) - total) < 0.011
+                for k, (total, part) in enumerate(zip(nums[whole], nums[rest[0]], strict=True))):
             m["amount"] = whole
             res.notes.append(f"The amount to pay is '{_text(headers[whole])}': on every row it is '{_text(headers[rest[0]])}' "
                              "plus the tax.")
@@ -897,7 +905,7 @@ def _convert(res: ImportResult, body: list[list[Any]], body_start: int, known_ve
     """`rate_col` is the tax rate column of a GSTR-2B's B2B sheet, which repeats an invoice, with its whole value, on a row
     for each rate. Those rows are one bill. Anywhere else a repeat stays a line of its own, to be held as a duplicate."""
     m, kind = res.mapping, res.kind
-    get = lambda r, f: (r[m[f]] if m.get(f) is not None and m[f] < len(r) else "")  # noqa: E731  # ty: ignore[unsupported-operator]
+    get = partial(_cell, m)
     need = ["date", "description"] if kind == "bank_line" else ["invoice_no", "amount"]
     if kind == "bank_line" and m.get("debit") is None and m.get("amount") is None:
         res.problems.append("Choose the column with the money going out (withdrawals or amount).")
@@ -946,13 +954,13 @@ def _convert(res: ImportResult, body: list[list[Any]], body_start: int, known_ve
             if out == "in":
                 res.money_in += 1
                 continue
-            if out is None or out <= 0:  # ty: ignore[unsupported-operator]
+            if out is None or out <= 0:
                 res.skipped.append({"row": row_no, "reason": "No amount going out", "text": text[:90]})
                 continue
             if not desc:
                 res.skipped.append({"row": row_no, "reason": "No description", "text": text[:90]})
                 continue
-            line = {"date": date, "description": desc, "amount_inr": round(out, 2), "source": src}  # ty: ignore[no-matching-overload]
+            line = {"date": date, "description": desc, "amount_inr": round(out, 2), "source": src}
             if _text(get(r, "reference")):
                 line["reference"] = _text(get(r, "reference"))
         else:
@@ -1036,7 +1044,7 @@ def _check_bill_side(res: ImportResult, rows: list[list[Any]], choice: Any) -> N
     notes, returns or payments. Bills are Cr in a supplier's account and Dr in a purchase register, so the file doesn't
     say which, and a person does (amount_mode). They used to be paid alike."""
     m = res.mapping
-    cell = lambda r, f: r[m[f]] if m.get(f) is not None and m[f] < len(r) else ""  # noqa: E731  # ty: ignore[unsupported-operator]
+    cell = partial(_cell, m)
     if len({_row_side(r, cell) for r in rows}) < 2:
         return
     res.amount_mode = choice if choice in BILL_SIDES else "bills_ask"
@@ -1089,7 +1097,7 @@ def _payment(res: ImportResult, r: list[Any], get) -> float | None:
     return None
 
 
-def _money_out(res: ImportResult, r: list[Any], get) -> float | str | None:
+def _money_out(res: ImportResult, r: list[Any], get) -> float | Literal["in"] | None:
     """A positive amount going out, "in" for money coming in, or None."""
     mode = res.amount_mode
     if mode == "debit_column":

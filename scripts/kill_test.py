@@ -27,6 +27,11 @@ EXPECTED_INVOICES = {1: "VERIFIED", 2: "HELD_FRAUD", 3: "HELD_DUPLICATE", 4: "CA
 INVOICES = ROOT / "tests" / "fixtures" / "invoices_sample.json"
 
 
+def _stderr_tail(p: subprocess.Popen) -> str:
+    """The end of what a worker that failed wrote to stderr (each is started with stderr=PIPE)."""
+    return p.stderr.read().decode()[-500:] if p.stderr else ""
+
+
 def pay_round(i: int, slow: float, max_restarts: int) -> dict:
     """Verify invoices, approve line 1, then kill `run --pay` at random until it finishes."""
     import sqlite3
@@ -52,7 +57,7 @@ def pay_round(i: int, slow: float, max_restarts: int) -> dict:
             kills += 1
             continue
         if p.returncode != 0:
-            raise SystemExit(f"pay round {i}: exited {p.returncode}: {p.stderr.read().decode()[-500:]}")  # ty: ignore[missing-union-attribute]
+            raise SystemExit(f"pay round {i}: exited {p.returncode}: {_stderr_tail(p)}")
         break
     else:
         subprocess.run(cmd, cwd=ROOT, check=True, stdout=subprocess.DEVNULL, stdin=subprocess.DEVNULL)
@@ -71,7 +76,7 @@ def pay_round(i: int, slow: float, max_restarts: int) -> dict:
     problems += audit.check(s.conn)
     if charged != [1]:  # the paid invoice, charged once, whichever restart finished the run
         problems.append(f"charged lines {charged} (want [1])")
-    adopted = s.one("SELECT COUNT(*) AS n FROM ledger WHERE run_id=? AND op='adopt_existing_order'", (run_id,))["n"]  # ty: ignore[not-subscriptable]
+    adopted = s.row("SELECT COUNT(*) AS n FROM ledger WHERE run_id=? AND op='adopt_existing_order'", (run_id,))["n"]
     return {"round": i, "kills": kills, "steps_retried_after_kill": adopted, "ok": not problems, "problems": problems,
             "adopted": adopted}
 
@@ -93,7 +98,7 @@ def one_round(i: int, input_path: Path, slow: float, max_restarts: int) -> dict:
             kills += 1
             continue
         if p.returncode != 0:
-            raise SystemExit(f"round {i}: run exited {p.returncode}: {p.stderr.read().decode()[-500:]}")  # ty: ignore[missing-union-attribute]
+            raise SystemExit(f"round {i}: run exited {p.returncode}: {_stderr_tail(p)}")
         break
     else:
         # Let it finish without a kill so the round can be checked.
@@ -103,10 +108,10 @@ def one_round(i: int, input_path: Path, slow: float, max_restarts: int) -> dict:
     run_id = f"kill-{i}"
     statuses = {r["line_no"]: r["status"] for r in s.items(run_id)}
     journal = s.q("SELECT item_key, COUNT(*) AS n FROM journal WHERE run_id=? GROUP BY item_key", (run_id,))
-    dup_steps = s.one("SELECT COUNT(*) AS n FROM (SELECT item_key, step, COUNT(*) c FROM steps "
-                      "WHERE run_id=? GROUP BY item_key, step HAVING c > 1)", (run_id,))["n"]  # ty: ignore[not-subscriptable]
-    dup_ledger = s.one("SELECT COUNT(*) AS n FROM (SELECT item_key, step, attempt, op, cache_hit, detail, COUNT(*) c "
-                       "FROM ledger WHERE run_id=? AND ok=1 GROUP BY 1,2,3,4,5,6 HAVING c > 1)", (run_id,))["n"]  # ty: ignore[not-subscriptable]
+    dup_steps = s.row("SELECT COUNT(*) AS n FROM (SELECT item_key, step, COUNT(*) c FROM steps "
+                      "WHERE run_id=? GROUP BY item_key, step HAVING c > 1)", (run_id,))["n"]
+    dup_ledger = s.row("SELECT COUNT(*) AS n FROM (SELECT item_key, step, attempt, op, cache_hit, detail, COUNT(*) c "
+                       "FROM ledger WHERE run_id=? AND ok=1 GROUP BY 1,2,3,4,5,6 HAVING c > 1)", (run_id,))["n"]
     problems = []
     if statuses != EXPECTED:
         problems.append(f"statuses {statuses}")
@@ -120,7 +125,7 @@ def one_round(i: int, input_path: Path, slow: float, max_restarts: int) -> dict:
     problems += audit.check(s.conn)
     if charged != [1, 2]:  # the two verified lines, charged once each; held lines never
         problems.append(f"charged lines {charged} (want [1, 2])")
-    retried = s.one("SELECT COALESCE(SUM(attempts - 1), 0) AS n FROM steps WHERE run_id=?", (run_id,))["n"]  # ty: ignore[not-subscriptable]
+    retried = s.row("SELECT COALESCE(SUM(attempts - 1), 0) AS n FROM steps WHERE run_id=?", (run_id,))["n"]
     return {"round": i, "kills": kills, "steps_retried_after_kill": retried, "ok": not problems,
             "problems": problems}
 

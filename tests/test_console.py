@@ -22,14 +22,18 @@ from settlebot.web.workers import Paths, Workers  # noqa: E402
 ROOT = Path(__file__).resolve().parents[1]
 
 
+class ConsoleClient(TestClient):
+    data_dir: Path   # where the console keeps its state file and uploads
+
+
 @pytest.fixture
 def client(tmp_path, monkeypatch):
     for k in ("CRUSTDATA_API_KEY", "ANTHROPIC_API_KEY", "RAZORPAY_KEY_ID", "RAZORPAY_KEY_SECRET", "SETTLEBOT_DEMO"):
         monkeypatch.delenv(k, raising=False)
     monkeypatch.chdir(tmp_path)  # no .env here
     app = create_app(data_dir=tmp_path / "data", config_path=ROOT / "config.yaml", demo=False)
-    with TestClient(app) as c:
-        c.data_dir = tmp_path / "data"  # ty: ignore[missing-attribute]
+    with ConsoleClient(app) as c:
+        c.data_dir = tmp_path / "data"
         yield c
 
 
@@ -397,7 +401,7 @@ def test_paying_the_invoice_sample_again_in_a_second_run(client, tmp_path):
     remote = sqlite3.connect(tmp_path / "data" / "fake_provider.db")
     assert remote.execute("SELECT COUNT(*) FROM orders").fetchone()[0] == 1
     store = Store(tmp_path / "data" / "console.db")
-    assert store.one("SELECT COUNT(*) AS n FROM payments")["n"] == 1  # ty: ignore[not-subscriptable]
+    assert store.row("SELECT COUNT(*) AS n FROM payments")["n"] == 1
     assert client.get(f"/api/runs/{first}").json()["lines"][0]["outcome"] == "paid"  # the first run is unchanged
     js = (ROOT / "settlebot" / "web" / "static" / "app.js").read_text(encoding="utf-8")
     assert "const o = l.paid_in;" in js and "function paidInText(o)" in js and "ue.paid_in_other_runs" in js

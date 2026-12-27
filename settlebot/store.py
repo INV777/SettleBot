@@ -238,6 +238,14 @@ class Store:
     def one(self, sql: str, params: tuple | dict[str, Any] = ()) -> sqlite3.Row | None:
         return self.conn.execute(sql, params).fetchone()
 
+    def row(self, sql: str, params: tuple | dict[str, Any] = ()) -> sqlite3.Row:
+        """The row a query always returns: a COUNT or SUM with no GROUP BY, or a row the caller knows is there. Where
+        `one` would return None, this says which query found nothing, instead of a TypeError on the next line."""
+        found = self.one(sql, params)
+        if found is None:
+            raise LookupError(f"no row for: {sql}")
+        return found
+
     # ---- runs ---------------------------------------------------------------
     def get_run(self, run_id: str) -> sqlite3.Row | None:
         return self.one("SELECT * FROM runs WHERE run_id=?", (run_id,))
@@ -340,8 +348,7 @@ class Store:
             )
 
     def total_cost(self, run_id: str) -> float:
-        row = self.one("SELECT COALESCE(SUM(cost_inr),0) AS c FROM ledger WHERE run_id=?", (run_id,))
-        return float(row["c"])  # ty: ignore[not-subscriptable]
+        return float(self.row("SELECT COALESCE(SUM(cost_inr),0) AS c FROM ledger WHERE run_id=?", (run_id,))["c"])
 
     def export_ledger_jsonl(self, run_id: str, path: str | Path) -> None:
         """Write the run's ledger to a file, whole each time. While lines are being checked (status RUNNING) it is written

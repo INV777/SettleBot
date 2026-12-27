@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import re
+from typing import overload
 
 from phonenumbers import Leniency, PhoneNumberMatcher
 
@@ -52,8 +53,12 @@ def _mask_phones(text: str) -> str:
     return text
 
 
+@overload
+def mask_account(number: str) -> str: ...
+@overload
+def mask_account(number: str | None) -> str | None: ...
 def mask_account(number: str | None) -> str | None:
-    """Show only the last 4 digits, the way a bank statement does."""
+    """Show only the last 4 digits, the way a bank statement does. Text in, text out: only None stays None."""
     if not number:
         return number
     digits = re.sub(r"\D", "", str(number))

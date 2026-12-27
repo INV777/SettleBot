@@ -161,7 +161,7 @@ python -m ruff check .
 python -m ty check
 ```
 
-`ruff check --fix` applies the safe fixes. Code that was already there when ty was added carries `# ty: ignore[...]` markers where ty can't follow the code's own guard; new code gets no markers, and ty fails on a marker that no longer hides anything.
+`ruff check --fix` applies the safe fixes. ty checks every line: there are no `# ty: ignore[...]` markers. Where ty can't follow a guard the code already has, write it so ty can (a local it can narrow, or `Store.row` for a query that always returns a row) rather than add a marker.
 
 `--fake` runs use fixture sources and are for tests only. They never make a real decision.
 

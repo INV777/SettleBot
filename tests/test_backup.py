@@ -234,7 +234,7 @@ def test_only_this_user_can_read_the_state_file_and_its_copies(live, tmp_path):
 def test_a_state_file_from_before_versions_opens_and_gets_one(live):
     live.conn.execute("PRAGMA user_version=0")
     again = Store(live.path)
-    assert again.one("PRAGMA user_version")[0] == backup.VERSION and len(again.q("SELECT 1 FROM runs")) == 3  # ty: ignore[not-subscriptable]
+    assert again.row("PRAGMA user_version")[0] == backup.VERSION and len(again.q("SELECT 1 FROM runs")) == 3
 
 
 def test_a_state_file_too_old_to_use_says_so_at_once(tmp_path):

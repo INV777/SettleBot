@@ -270,15 +270,15 @@ def test_second_run_with_same_responses_keeps_its_own_cache(tmp_path, cfg):
     store = Store(tmp_path / "state.db")
     for run_id in ("first", "second"):
         Runner(store, cfg, run_id, EXAMPLE, {"sources": ["fake"], "out_dir": str(tmp_path / "out")}).run()
-    a = store.one("SELECT COUNT(*) AS n FROM evidence WHERE run_id='first'")["n"]  # ty: ignore[not-subscriptable]
-    b = store.one("SELECT COUNT(*) AS n FROM evidence WHERE run_id='second'")["n"]  # ty: ignore[not-subscriptable]
+    a = store.row("SELECT COUNT(*) AS n FROM evidence WHERE run_id='first'")["n"]
+    b = store.row("SELECT COUNT(*) AS n FROM evidence WHERE run_id='second'")["n"]
     assert a > 0 and a == b
     # A restart of the second run finds every response in its own cache: no new source calls.
-    before = store.one("SELECT COUNT(*) AS n FROM ledger WHERE run_id='second' AND cache_hit=0")["n"]  # ty: ignore[not-subscriptable]
+    before = store.row("SELECT COUNT(*) AS n FROM ledger WHERE run_id='second' AND cache_hit=0")["n"]
     with store.tx() as c:
         c.execute("DELETE FROM steps WHERE run_id='second' AND step IN ('resolve', 'decide', 'bank_check', 'post')")
     Runner(store, cfg, "second", EXAMPLE, {"sources": ["fake"], "out_dir": str(tmp_path / "out")}).run()
-    after = store.one("SELECT COUNT(*) AS n FROM ledger WHERE run_id='second' AND cache_hit=0")["n"]  # ty: ignore[not-subscriptable]
+    after = store.row("SELECT COUNT(*) AS n FROM ledger WHERE run_id='second' AND cache_hit=0")["n"]
     assert after == before
 
 
@@ -394,6 +394,47 @@ def test_the_ledger_file_is_not_rewritten_for_every_line(tmp_path, cfg, monkeypa
     runner = Runner(store, cfg, "r", tmp_path / "b.json", {"sources": ["fake"], "no_llm": True, "out_dir": str(tmp_path / "o")})
     monkeypatch.setattr(P, "replace", lambda self, to: (written.append(to), real(self, to))[1])
     runner.run()
-    rows = store.one("SELECT COUNT(*) AS n FROM ledger WHERE run_id='r'")["n"]  # ty: ignore[not-subscriptable]
+    rows = store.row("SELECT COUNT(*) AS n FROM ledger WHERE run_id='r'")["n"]
     assert 2 <= len(written) < 60
     assert len(runner.ledger_path().read_text(encoding="utf-8").splitlines()) == rows > 0
+
+
+def test_store_row_returns_the_row_an_aggregate_always_gives(tmp_path):
+    """Store.row is for queries that always return a row. With nothing in the table it still gives the zero."""
+    store = Store(tmp_path / "s.db")
+    assert store.row("SELECT COUNT(*) AS n FROM ledger WHERE run_id=?", ("none",))["n"] == 0
+    assert store.total_cost("none") == 0.0
+
+
+def test_store_row_names_the_query_that_found_nothing(tmp_path):
+    """Where one() returns None, row() says which query came back empty, instead of a TypeError on the next line."""
+    store = Store(tmp_path / "s.db")
+    assert store.one("SELECT * FROM runs WHERE run_id=?", ("none",)) is None
+    with pytest.raises(LookupError, match="no row for: SELECT \\* FROM runs WHERE run_id=\\?"):
+        store.row("SELECT * FROM runs WHERE run_id=?", ("none",))
+
+
+@pytest.mark.parametrize("other", [None, "a StringIO"])
+def test_a_command_runs_when_its_streams_cannot_be_reconfigured(monkeypatch, other):
+    """main() asks the console's streams to replace characters they can't show. A stream put in their place (a
+    StringIO, or none at all under pythonw) has no reconfigure, and the command must still run."""
+    import io
+    import sys
+
+    import main as cli
+
+    class Console(io.StringIO):
+        """A console stream: it can be told how to handle characters it can't show."""
+        def __init__(self):
+            super().__init__()
+            self.asked: list[dict] = []
+
+        def reconfigure(self, **how):
+            self.asked.append(how)
+    out = Console()
+    monkeypatch.setattr(sys, "stdout", out)
+    monkeypatch.setattr(sys, "stderr", io.StringIO() if other else None)
+    with pytest.raises(SystemExit) as e:
+        cli.main(["--help"])
+    assert e.value.code == 0 and "usage:" in out.getvalue()
+    assert out.asked == [{"errors": "replace"}]

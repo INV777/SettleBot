@@ -3,11 +3,13 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
 from settlebot import llm
 from settlebot.config import load_config
+from settlebot.ledger import Ledger
 from settlebot.report import build_report
 from settlebot.runner import Runner
 from settlebot.sources import crustdata as cd
@@ -206,3 +208,47 @@ def test_pii_is_masked_before_prompting():
     assert "ABCDE1234F" not in s and "9876543210" not in s and "123456789012" not in s
     assert "x@y.com" not in s
     assert mask_account("50100123456789") == "XXXXXXXXXX6789"
+    # Text in, text out (the console's previews rely on it); only None stays None.
+    assert (mask_account(""), mask_account(None), mask_account("no digits")) == ("", None, "no digits")
+
+
+# ---- reading Claude's answer (scripted: no network, no key) ------------------------------------------------------
+def _api_answer(content: list[dict], stop: str = "tool_use"):
+    """An answer built from the API's JSON the way the Anthropic SDK builds it (leniently, with typed blocks)."""
+    from anthropic.types import Message
+    return Message.construct(id="msg_1", type="message", role="assistant", model="claude-haiku-5-5", content=content,
+                             stop_reason=stop, stop_sequence=None, usage={"input_tokens": 120, "output_tokens": 30})
+
+
+@pytest.fixture
+def scripted_claude(tmp_path, monkeypatch):
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "test")
+    cfg = load_config(ROOT / "config.yaml")
+    store = Store(tmp_path / "s.db")
+    claude = llm.Claude(cfg, SimpleNamespace(store=store, ledger=Ledger(store, "r", cfg), run_id="r"))
+    sent: list[dict] = []
+
+    def answer_with(message):
+        monkeypatch.setattr(claude.client.messages, "create", lambda **k: (sent.append(k), message)[1])
+    return claude, store, sent, answer_with
+
+
+def test_claude_s_answer_is_read_from_its_tool_call(scripted_claude):
+    """The tool call is found among the answer's blocks (text may come first), its tokens are recorded, and it is kept
+    as evidence, so asking again in the same run calls the API no more."""
+    claude, store, sent, answer_with = scripted_claude
+    answer_with(_api_answer([{"type": "text", "text": "Choosing the account."},
+                             {"type": "tool_use", "id": "toolu_1", "name": "choose_account",
+                              "input": {"account_code": "6110", "reason": "staff meals"}}]))
+    for _ in range(2):
+        got = claude.call_tool(llm.ACCOUNT_TOOL, "Payee: Swiggy Limited", item_key="k", step="decide", attempt=1)
+        assert got == {"account_code": "6110", "reason": "staff meals"}
+    assert len(sent) == 1 and sent[0]["tool_choice"] == {"type": "tool", "name": "choose_account"}
+    calls = store.q("SELECT op, ok, cache_hit, units FROM ledger WHERE run_id='r' ORDER BY rowid")
+    assert [tuple(c) for c in calls] == [("choose_account", 1, 0, 150), ("choose_account", 1, 1, 0)]
+
+
+def test_an_answer_with_no_tool_call_proposes_nothing(scripted_claude):
+    claude, _, _, answer_with = scripted_claude
+    answer_with(_api_answer([{"type": "text", "text": "I can't tell from this."}], stop="end_turn"))
+    assert claude.call_tool(llm.EXTRACT_TOOL, "Merchant words: GRABPAY", item_key="k", step="decide", attempt=1) == {}

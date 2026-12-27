@@ -10,7 +10,7 @@ from __future__ import annotations
 import json
 import re
 import time
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from .accounts import account_by_code
 from .config import env
@@ -22,7 +22,10 @@ from .pii_guard import TAG, mask
 from .runner import RulesDecider, ambiguous, cannot_verify_no_payee, grounded_by_name
 from .store import now_iso
 
-EXTRACT_TOOL = {
+if TYPE_CHECKING:  # the SDK itself is imported only when Claude is used
+    from anthropic.types import ToolParam
+
+EXTRACT_TOOL: ToolParam = {
     "name": "record_payee",
     "description": "Record the legal entity named in the search results, or that none is named.",
     "input_schema": {
@@ -39,7 +42,7 @@ EXTRACT_TOOL = {
     },
 }
 
-ACCOUNT_TOOL = {
+ACCOUNT_TOOL: ToolParam = {
     "name": "choose_account",
     "description": "Choose the ledger account for a verified payee from the chart of accounts.",
     "input_schema": {
@@ -87,7 +90,7 @@ class Claude:
         self.client = anthropic.Anthropic(api_key=key, max_retries=0,
                                           timeout=float(cfg.get("sources", {}).get("timeout_seconds", 20)))
 
-    def call_tool(self, tool: dict, prompt: str, *, item_key: str, step: str, attempt: int) -> dict:
+    def call_tool(self, tool: ToolParam, prompt: str, *, item_key: str, step: str, attempt: int) -> dict:
         """One forced tool call, cached per run so a restart never pays twice for the same prompt."""
         store, ledger, run_id = self.runner.store, self.runner.ledger, self.runner.run_id
         qkey = sha256(f"{self.model}|{tool['name']}|{prompt}")[:32]
@@ -102,7 +105,7 @@ class Claude:
             try:
                 msg = self.client.messages.create(
                     model=self.model, max_tokens=self.max_tokens, system=SYSTEM,
-                    tools=[tool], tool_choice={"type": "tool", "name": tool["name"]},  # ty: ignore[invalid-argument-type]
+                    tools=[tool], tool_choice={"type": "tool", "name": tool["name"]},
                     messages=[{"role": "user", "content": prompt}])
             except (self._anthropic.RateLimitError, self._anthropic.APIConnectionError,
                     self._anthropic.InternalServerError, self._anthropic.APITimeoutError) as e:
@@ -122,7 +125,7 @@ class Claude:
                           cost_inr=ledger.llm_inr(u.input_tokens, u.output_tokens), latency_ms=ms,
                           item_key=item_key, step=step, attempt=attempt,
                           detail=f"in={u.input_tokens} out={u.output_tokens} model={self.model}")
-            block = next((b for b in msg.content if getattr(b, "type", "") == "tool_use"), None)
+            block = next((b for b in msg.content if b.type == "tool_use"), None)  # every SDK block has a type
             out = {"input": dict(block.input) if block else {}, "model": self.model}
             body = json.dumps(out, ensure_ascii=False, sort_keys=True)
             store.save_evidence({"evidence_id": sha256(f"{run_id}|claude|{qkey}|{body}")[:24], "run_id": run_id,
