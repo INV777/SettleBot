@@ -212,7 +212,9 @@ function drawAuth() {
 
   let intro = copy.intro;
   if (missingLink) {
-    intro = `Open the full ${joining ? "invitation" : "password"} link again, or ask a workspace owner for a new one.`;
+    intro = joining
+      ? "Open the full invitation again, or ask a workspace owner for a new one."
+      : "Open the full password link again. Owners and reviewers can get a new link from the server operator. Analysts and viewers can ask their workspace owner.";
   } else if (signedIn) {
     intro = `You are signed in as ${session.user.email}. Sign out to accept this invitation with another email address.`;
   }

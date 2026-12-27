@@ -159,21 +159,17 @@ The `sb` helper and `domain` value last until you close the shell. Define them a
 
 ### 3. Create the first workspace
 
-Sign-up starts closed. Open it briefly.
+Keep `ALLOW_SIGNUP=0`. From a private terminal on the server, replace the example email and workspace name and run the following command.
 
 ```bash
-sed -i 's/^ALLOW_SIGNUP=.*/ALLOW_SIGNUP=1/' /etc/settlebot/settlebot.env
-sb up --detach --wait app
+sb exec app python -m settlebot.portal.admin create-workspace owner@example.com "Fictional Traders"
 ```
 
-Create your workspace in the browser, then close sign-up.
+This creates the workspace and its owner immediately. The command prints a one-use password link that expires after one hour. No email is sent. Confirm the recipient independently and give the full link only to the owner. Anyone holding it can claim that account. Keep it out of logs and shared screenshots.
 
-```bash
-sed -i 's/^ALLOW_SIGNUP=.*/ALLOW_SIGNUP=0/' /etc/settlebot/settlebot.env
-sb up --detach --wait app
-```
+The owner opens the link, sets a password and invites teammates from **Team**. If the link expires or is lost, issue a new one using the [account recovery command](#account-recovery). An existing active account keeps its workspace and password if you repeat the creation command.
 
-Anyone who can reach the site can create a separate workspace while sign-up is open.
+Open the sign-in page in a private browser window to confirm that public workspace creation is still closed. The guest demo remains available.
 
 ## Account recovery
 
