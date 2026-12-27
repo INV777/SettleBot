@@ -12,13 +12,19 @@ from pathlib import Path
 import pytest
 
 fastapi = pytest.importorskip("fastapi")
+from fastapi import FastAPI  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
 
 from settlebot.web.app import DEMO_PRIVATE_TTL_SECONDS, create_app  # noqa: E402
-from settlebot.web.workers import API_KEY_NAMES  # noqa: E402
+from settlebot.web.workers import API_KEY_NAMES, Paths  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
 SAMPLES = ROOT / "tests" / "fixtures" / "imports"
+
+
+class ConsoleClient(TestClient):
+    paths: Paths     # the local console's folders (fixture `local`)
+    app_: FastAPI    # the demo app itself (fixture `demo`)
 ALICE = {"X-SettleBot-Owner": "alice-" + "a" * 30}
 BOB = {"X-SettleBot-Owner": "bob-" + "b" * 30}
 
@@ -48,8 +54,8 @@ def wait_idle(c, run_id, headers=None, timeout=90):
 def local(tmp_path, monkeypatch):
     no_keys(monkeypatch, tmp_path)
     app = create_app(data_dir=tmp_path / "data", config_path=ROOT / "config.yaml", demo=False)
-    with TestClient(app) as c:
-        c.paths = app.state.paths  # ty: ignore[missing-attribute]
+    with ConsoleClient(app) as c:
+        c.paths = app.state.paths
         yield c
 
 
@@ -168,8 +174,8 @@ def test_sample_files_can_be_downloaded(local):
 def demo(tmp_path, monkeypatch):
     no_keys(monkeypatch, tmp_path)
     app = create_app(data_dir=tmp_path / "data", config_path=ROOT / "config.yaml", demo=True, seed=False)
-    with TestClient(app) as c:
-        c.app_ = app  # ty: ignore[missing-attribute]
+    with ConsoleClient(app) as c:
+        c.app_ = app
         yield c
 
 

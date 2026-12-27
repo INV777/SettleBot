@@ -52,8 +52,8 @@ def test_problem_statement_example_with_recorded_crustdata(tmp_path, replay):
 
     # The duplicate line made no calls; costs are in the ledger in INR.
     assert rep["total_cost_inr"] > 0
-    assert store.one("SELECT COUNT(*) AS n FROM ledger WHERE item_key IN "
-                     "(SELECT item_key FROM items WHERE line_no=3)")["n"] == 0  # ty: ignore[not-subscriptable]
+    assert store.row("SELECT COUNT(*) AS n FROM ledger WHERE item_key IN "
+                     "(SELECT item_key FROM items WHERE line_no=3)")["n"] == 0
 
 
 def test_restart_reuses_cached_responses(tmp_path, replay):
@@ -66,7 +66,7 @@ def test_restart_reuses_cached_responses(tmp_path, replay):
     store.conn.execute("DELETE FROM journal")
     Runner(store, cfg, "r1", EXAMPLE, {"out_dir": str(tmp_path / "out")}).run()
     assert len(replay) == n_calls  # every repeated lookup came from the evidence cache
-    assert store.one("SELECT COUNT(*) AS n FROM journal")["n"] == 2  # ty: ignore[not-subscriptable]
+    assert store.row("SELECT COUNT(*) AS n FROM journal")["n"] == 2
 
 
 def test_recorded_explanations_name_sources_in_plain_words(tmp_path, replay):

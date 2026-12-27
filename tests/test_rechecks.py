@@ -11,6 +11,7 @@ import yaml
 import main as cli
 from settlebot import approvals, rechecks
 from settlebot.config import load_config
+from settlebot.ledger import Ledger
 from settlebot.payments import FakeProvider
 from settlebot.report import build_report
 from settlebot.runner import Runner, settle_run
@@ -74,12 +75,13 @@ def store(tmp_path):
 # ---- providers ----------------------------------------------------------------------------------
 def test_rechecks_are_off_by_default_and_only_fake_exists(tmp_path, store):
     cfg = load_config(ROOT / "config.yaml")
-    ctx = SourceContext(store, None, cfg, "c")  # ty: ignore[invalid-argument-type]
+    ctx = SourceContext(store, Ledger(store, "c", cfg), cfg, "c")
     assert rechecks.build_status_source(cfg, ctx) is None
     with pytest.raises(rechecks.RecheckError, match="off"):
         rechecks.run_recheck(store, cfg)
     cfg["rechecks"]["provider"] = "fake"
-    assert rechecks.build_status_source(cfg, ctx).provider == "fake"  # ty: ignore[missing-union-attribute]
+    source = rechecks.build_status_source(cfg, ctx)
+    assert source is not None and source.provider == "fake"
     cfg["rechecks"]["provider"] = "crustdata_watch"
     with pytest.raises(ValueError, match="not wired"):
         rechecks.build_status_source(cfg, ctx)

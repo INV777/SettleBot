@@ -9,6 +9,7 @@ import pytest
 from settlebot import approvals
 from settlebot.bank_names import build_account_names, compare_holder
 from settlebot.config import load_config
+from settlebot.ledger import Ledger
 from settlebot.payments import FakeProvider
 from settlebot.report import build_report
 from settlebot.runner import Runner, settle_run
@@ -47,10 +48,12 @@ def test_mismatch_says_why():
 # ---- providers ----------------------------------------------------------------------------------
 def test_check_is_off_by_default_and_only_fake_exists(tmp_path):
     cfg = load_config(ROOT / "config.yaml")
-    ctx = SourceContext(Store(tmp_path / "s.db"), None, cfg, "r")  # ty: ignore[invalid-argument-type]
+    store = Store(tmp_path / "s.db")
+    ctx = SourceContext(store, Ledger(store, "r", cfg), cfg, "r")
     assert build_account_names(cfg, ctx) is None
     cfg["bank_name_check"]["provider"] = "fake"
-    assert build_account_names(cfg, ctx).provider == "fake"  # ty: ignore[missing-union-attribute]
+    source = build_account_names(cfg, ctx)
+    assert source is not None and source.provider == "fake"
     cfg["bank_name_check"]["provider"] = "razorpay_fav"
     with pytest.raises(ValueError, match="human decision"):
         build_account_names(cfg, ctx)

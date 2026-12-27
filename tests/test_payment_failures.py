@@ -193,6 +193,33 @@ def test_only_a_bad_request_counts_as_a_refusal(monkeypatch, reply, refused, say
     assert e.value.refused is refused
 
 
+@pytest.mark.parametrize("key_id, secret, says", [
+    (None, None, "are not set"),
+    ("rzp_test_x", None, "are not set"),
+    (None, "not-a-real-secret", "are not set"),
+    ("rzp_live_x", "not-a-real-secret", "refusing to run with a live Razorpay key"),
+])
+def test_razorpay_needs_both_test_keys(monkeypatch, key_id, secret, says):
+    """No order is ever sent without a key id and secret, or with a live key."""
+    for name, value in (("RAZORPAY_KEY_ID", key_id), ("RAZORPAY_KEY_SECRET", secret)):
+        if value is None:
+            monkeypatch.delenv(name, raising=False)
+        else:
+            monkeypatch.setenv(name, value)
+    monkeypatch.setattr(payments.requests, "request", lambda *a, **k: pytest.fail("a request was sent"))
+    with pytest.raises(PaymentError, match=says):
+        RazorpayOrders({})
+
+
+def test_razorpay_signs_each_request_with_the_test_keys(monkeypatch):
+    monkeypatch.setenv("RAZORPAY_KEY_ID", "rzp_test_x")
+    monkeypatch.setenv("RAZORPAY_KEY_SECRET", "not-a-real-secret")
+    sent = []
+    monkeypatch.setattr(payments.requests, "request", lambda *a, **k: (sent.append(k["auth"]), _Reply(200, {"items": []}))[1])
+    RazorpayOrders({}).find_by_receipt("sb_1")
+    assert sent == [("rzp_test_x", "not-a-real-secret")]
+
+
 @pytest.mark.parametrize("answer", ["{}", "[]", '{"items": null}', '{"items": [1]}', '{"entity": "order"}'])
 def test_an_order_list_that_cannot_be_read_never_means_no_order(monkeypatch, answer):
     """Read as "none", it placed a second order after an answer that was lost."""

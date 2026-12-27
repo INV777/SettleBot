@@ -1,9 +1,8 @@
 # Type-check settings for `python -m ty check` (run in CI; the version is pinned in requirements-dev.txt).
 #
-# Every remaining finding at the time ty was added is marked in place with `# ty: ignore[<rule>]`, so new code is
-# checked in full from now on. Most of those mark a spot where ty can't follow a guard the code already has (an
-# aggregate query always returns a row; a field is checked in __init__). Remove a marker once its line is fixed:
-# ty fails on a marker that no longer hides anything.
+# The code is checked in full, with no `# ty: ignore[<rule>]` markers left. Where ty can't follow a guard the code
+# already has, say it in code ty reads (a local it can narrow, `Store.row` for a query that always returns a row)
+# rather than add a marker. If one is ever needed, ty fails once the marker no longer hides anything.
 
 [environment]
 python-version = "3.12"   # the same Python as .python-version, CI and the Render demo

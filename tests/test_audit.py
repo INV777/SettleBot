@@ -53,7 +53,7 @@ def test_a_normal_run_leaves_a_whole_trail_that_tells_the_story(paid, capsys):
     told = [line.split("Z  ", 1)[1] for line in out.splitlines() if "Z  " in line]
     assert "line 2 checked: HELD_FRAUD" in told and "line 2 checked: VERIFIED" not in told
     assert told[-3:-1] == ["asha approved paying line 1: matches the order", "line 1 payment started, INR 48,000.00, fake, "
-                           + Store(db).one("SELECT receipt FROM payments")["receipt"]]  # ty: ignore[not-subscriptable]
+                           + Store(db).row("SELECT receipt FROM payments")["receipt"]]
     assert told[-1].startswith("line 1 paid, INR 48,000.00, fake, order_fake_")
     assert "The audit trail is whole" in out
 
@@ -160,7 +160,7 @@ def test_a_state_file_from_before_the_trail_is_taken_as_it_is(tmp_path):
     assert [(r["n"], r["change"]) for r in store.q("SELECT n, change FROM audit")] == [(1, "found"), (2, "found"), (3, "found")]
     assert audit.check(store.conn) == []
     approvals.record(store, "r", "k1", "PAY", "asha", True)
-    assert audit.check(store.conn) == [] and Store(tmp_path / "old.db").one("SELECT COUNT(*) FROM audit")[0] == 4  # ty: ignore[not-subscriptable]
+    assert audit.check(store.conn) == [] and Store(tmp_path / "old.db").row("SELECT COUNT(*) FROM audit")[0] == 4
 
 
 def test_a_write_that_is_rolled_back_leaves_no_record(tmp_path):
@@ -195,7 +195,7 @@ def test_two_processes_share_one_chain(tmp_path):
     a, b = Store(tmp_path / "s.db"), Store(tmp_path / "s.db")
     for n in range(20):
         approvals.record((a, b)[n % 2], "r", f"k{n}", "PAY", "asha", True)
-    assert audit.check(a.conn) == [] and a.one("SELECT COUNT(*) FROM audit")[0] == 20  # ty: ignore[not-subscriptable]
+    assert audit.check(a.conn) == [] and a.row("SELECT COUNT(*) FROM audit")[0] == 20
 
 
 def test_an_edit_that_was_right_can_be_accepted_and_stays_on_record(paid, capsys):
@@ -206,7 +206,7 @@ def test_an_edit_that_was_right_can_be_accepted_and_stays_on_record(paid, capsys
     assert run("pay") == 3 and run("audit", "--accept", " ") == 4 and len(problems(db)) == 3
     assert run("audit", "--accept", "repaired after a disk error", "--approver", "Asha") == 0
     assert capsys.readouterr().out.count("accepted by Asha") == 3 and problems(db) == []
-    note = json.loads(Store(db).one("SELECT row FROM audit WHERE what='note'")["row"])  # ty: ignore[not-subscriptable]
+    note = json.loads(Store(db).row("SELECT row FROM audit WHERE what='note'")["row"])
     assert (note["by"], note["why"], len(note["edits"])) == ("Asha", "repaired after a disk error", 3)
     edit(db, "UPDATE audit SET row='{}' WHERE what='note'")
     assert run("audit", "--accept", "nothing to see") == 1 and "can't be accepted" not in capsys.readouterr().out
