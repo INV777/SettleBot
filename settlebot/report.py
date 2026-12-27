@@ -392,11 +392,22 @@ def run_header(report: dict[str, Any], outcomes: dict[int, tuple[str, str | None
     return [first, "; ".join(x for x in (where, f"{posted} posted to the books", spent) if x)]
 
 
+def waiting_text(outcomes: dict[int, tuple[str, str | None]], decide_with: str) -> str | None:
+    """After `run` and `report`: the decisions in the run that wait for a person, as the console's "Waiting for you"
+    counts them (a payment or a release that still needs an approval), and how to make them, or None. `decide_with` is
+    the approve command for this run's state file, or where to decide instead. Both commands said nothing about them,
+    so a run that needed a person ended on its report with no word of what was waiting or of `approve`."""
+    decide = sum(1 for _, wait in outcomes.values() if wait == "decide")
+    if not decide:
+        return None
+    return f"Waiting for you: {_count(decide, 'decision', 'decisions')}. To decide: {decide_with}"
+
+
 def ready_to_settle_text(outcomes: dict[int, tuple[str, str | None]], resume: int = 0) -> str | None:
-    """After `approve`: what a payment run would now pay, post or finish, or None. Pay and post are the console's
-    "Waiting for you" counts; `resume` is payments_to_resume's count, the payments a crash cut off that the console
-    offers to finish with "Resume paying". `approve` said "Run again with --pay to settle." every time, even when
-    nothing was approved or ready."""
+    """After `approve`, `run` without --pay and `report`: what a payment run would now pay, post or finish, or None.
+    Pay and post are the console's "Waiting for you" counts; `resume` is payments_to_resume's count, the payments a
+    crash cut off that the console offers to finish with "Resume paying". `approve` said "Run again with --pay to
+    settle." every time, even when nothing was approved or ready."""
     pay = sum(1 for _, wait in outcomes.values() if wait == "pay")
     post = sum(1 for _, wait in outcomes.values() if wait == "post")
     what = []

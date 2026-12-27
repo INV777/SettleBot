@@ -529,9 +529,10 @@ def test_the_terminal_report_says_what_happened_to_each_line_since_checking(tmp_
     assert [r["status"] for r in report["lines"]] == ["VERIFIED"] * 5
 
 
-def test_a_payment_run_says_what_settling_did_in_words(tmp_path, capsys):
+def test_a_payment_run_says_what_settling_did_in_words(tmp_path, capsys, monkeypatch):
     """`run --pay` printed what settling did as a Python dict ("settlement: {'paid': 1, 'released': 0, ...}"). It
     now says it in words, and the paid invoice's line ends with its whole order id, not "[paid "."""
+    monkeypatch.chdir(ROOT)                          # config.yaml is then the default config, left out of the command
     common = ["--db", str(tmp_path / "s.db"), "--out", str(tmp_path / "o"), "--config", str(ROOT / "config.yaml")]
     assert cli.main(["run", str(INVOICES), "--run-id", "w1", "--fake", *common]) == 0
     assert cli.main(["approve", "--run-id", "w1", "--line", "1", "--action", "PAY", "--yes", "--approver", "asha",
@@ -541,8 +542,11 @@ def test_a_payment_run_says_what_settling_did_in_words(tmp_path, capsys):
     assert cli.main(["run", str(INVOICES), "--run-id", "w1", "--fake", *pay, *common]) == 0
     out = capsys.readouterr().out
     # Line 1 is paid; line 3, a duplicate of it, waits for a person to release it or not.
+    # The command names the run's state file (without --db, approve opened state.db: "no run with id 'w1'") and the
+    # folder its report goes to.
     assert ("After settling: 1 invoice paid so far, 1 waiting for approval.\n"
-            "To decide: python main.py approve --run-id w1\n") in out and "{'paid'" not in out
+            f"To decide: python main.py approve --run-id w1 --db {cli._shell_word(str(tmp_path / 's.db'))} "
+            f"--out {cli._shell_word(str(tmp_path / 'o'))}\n") in out and "{'paid'" not in out
     # Paying again sends nothing new, and the words don't suggest a second payment.
     assert cli.main(["run", str(INVOICES), "--run-id", "w1", "--fake", *pay, *common]) == 0
     assert "After settling: 1 invoice paid so far, 1 waiting for approval.\n" in capsys.readouterr().out
