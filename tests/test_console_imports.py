@@ -25,6 +25,8 @@ SAMPLES = ROOT / "tests" / "fixtures" / "imports"
 class ConsoleClient(TestClient):
     paths: Paths     # the local console's folders (fixture `local`)
     app_: FastAPI    # the demo app itself (fixture `demo`)
+
+
 ALICE = {"X-SettleBot-Owner": "alice-" + "a" * 30}
 BOB = {"X-SettleBot-Owner": "bob-" + "b" * 30}
 

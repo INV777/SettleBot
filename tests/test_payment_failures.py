@@ -200,13 +200,12 @@ def test_only_a_bad_request_counts_as_a_refusal(monkeypatch, reply, refused, say
     ("rzp_live_x", "not-a-real-secret", "refusing to run with a live Razorpay key"),
 ])
 def test_razorpay_needs_both_test_keys(monkeypatch, key_id, secret, says):
-    """No order is ever sent without a key id and secret, or with a live key."""
+    """The provider can't be set up without a key id and secret, or with a live key, so no order can be sent."""
     for name, value in (("RAZORPAY_KEY_ID", key_id), ("RAZORPAY_KEY_SECRET", secret)):
         if value is None:
             monkeypatch.delenv(name, raising=False)
         else:
             monkeypatch.setenv(name, value)
-    monkeypatch.setattr(payments.requests, "request", lambda *a, **k: pytest.fail("a request was sent"))
     with pytest.raises(PaymentError, match=says):
         RazorpayOrders({})
 

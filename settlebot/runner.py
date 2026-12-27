@@ -80,7 +80,9 @@ class Runner:
             store.upsert_item(run_id, it.item_key(self.key_sha), it.line_no, it.kind, it.raw)
 
         self.ledger = Ledger(store, run_id, cfg)
-        run = store.row("SELECT * FROM runs WHERE run_id=?", (run_id,))  # create_run above keeps or writes it
+        run = store.get_run(run_id)
+        if run is None:  # create_run above keeps or writes it
+            raise RunError(f"run {run_id} is missing from {store.path}")
         self.t_start = time.monotonic()
         self.guard = Guard(self.ledger, float(cfg["limits"]["max_cost_inr"]),
                            float(cfg["limits"]["max_time_seconds"]),

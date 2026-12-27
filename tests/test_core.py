@@ -414,16 +414,27 @@ def test_store_row_names_the_query_that_found_nothing(tmp_path):
         store.row("SELECT * FROM runs WHERE run_id=?", ("none",))
 
 
-def test_a_command_runs_when_its_streams_cannot_be_reconfigured(monkeypatch):
+@pytest.mark.parametrize("other", [None, "a StringIO"])
+def test_a_command_runs_when_its_streams_cannot_be_reconfigured(monkeypatch, other):
     """main() asks the console's streams to replace characters they can't show. A stream put in their place (a
-    StringIO here, or none at all under pythonw) has no reconfigure, and the command must still run."""
+    StringIO, or none at all under pythonw) has no reconfigure, and the command must still run."""
     import io
     import sys
 
     import main as cli
-    out = io.StringIO()
+
+    class Console(io.StringIO):
+        """A console stream: it can be told how to handle characters it can't show."""
+        def __init__(self):
+            super().__init__()
+            self.asked: list[dict] = []
+
+        def reconfigure(self, **how):
+            self.asked.append(how)
+    out = Console()
     monkeypatch.setattr(sys, "stdout", out)
-    monkeypatch.setattr(sys, "stderr", None)
+    monkeypatch.setattr(sys, "stderr", io.StringIO() if other else None)
     with pytest.raises(SystemExit) as e:
         cli.main(["--help"])
     assert e.value.code == 0 and "usage:" in out.getvalue()
+    assert out.asked == [{"errors": "replace"}]

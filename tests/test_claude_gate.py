@@ -214,11 +214,10 @@ def test_pii_is_masked_before_prompting():
 
 # ---- reading Claude's answer (scripted: no network, no key) ------------------------------------------------------
 def _api_answer(content: list[dict], stop: str = "tool_use"):
-    """An answer as the Anthropic SDK reads it from the API."""
+    """An answer built from the API's JSON the way the Anthropic SDK builds it (leniently, with typed blocks)."""
     from anthropic.types import Message
-    return Message.model_validate({"id": "msg_1", "type": "message", "role": "assistant", "model": "claude-haiku-5-5",
-                                   "content": content, "stop_reason": stop, "stop_sequence": None,
-                                   "usage": {"input_tokens": 120, "output_tokens": 30}})
+    return Message.construct(id="msg_1", type="message", role="assistant", model="claude-haiku-5-5", content=content,
+                             stop_reason=stop, stop_sequence=None, usage={"input_tokens": 120, "output_tokens": 30})
 
 
 @pytest.fixture
