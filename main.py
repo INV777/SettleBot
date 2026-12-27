@@ -51,8 +51,10 @@ def _common(p: argparse.ArgumentParser) -> None:
 
 def main(argv: list[str] | None = None) -> int:
     for stream in (sys.stdout, sys.stderr):  # Windows consoles: never crash on a curly quote
+        reconfigure = getattr(stream, "reconfigure", None)  # a stream put in place of the console may not have it
         try:
-            stream.reconfigure(errors="replace")  # ty: ignore[missing-union-attribute]
+            if reconfigure:
+                reconfigure(errors="replace")
         except (AttributeError, ValueError):
             pass
     argv = list(sys.argv[1:] if argv is None else argv)

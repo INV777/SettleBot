@@ -400,9 +400,10 @@ def create_app(data_dir: str | Path | None = None, config_path: str | Path | Non
                       "header_row": res.header_row, "kind": res.kind, "money_in_left_out": res.money_in,
                       "rows_skipped": len(res.skipped)}
         else:
-            raw = json.dumps(body.lines, ensure_ascii=False, indent=1)
+            lines = body.lines or []  # never empty here: exactly one of sample, lines and import_id was sent
+            raw = json.dumps(lines, ensure_ascii=False, indent=1)
             label = body.label or "Uploaded batch"
-            if demo and (len(body.lines) > DEMO_MAX_LINES or len(raw.encode()) > DEMO_MAX_BYTES):  # ty: ignore[invalid-argument-type]
+            if demo and (len(lines) > DEMO_MAX_LINES or len(raw.encode()) > DEMO_MAX_BYTES):
                 raise HTTPException(413, f"The demo takes up to {DEMO_MAX_LINES} lines per batch.")
         private = demo and not body.sample
         if private:
@@ -504,20 +505,20 @@ def create_app(data_dir: str | Path | None = None, config_path: str | Path | Non
                    | ({"posts_to": p["posts_to"]} if p["action"] == "RELEASE_HOLD" else {"tds": p.get("tds")})
                    for p in approvals.pending_actions(store, cfg, run_id)]
         ue = unit_economics(report, cfg)
-        retried = store.one("SELECT COALESCE(SUM(attempts - 1), 0) AS n FROM steps WHERE run_id=?", (run_id,))["n"]  # ty: ignore[not-subscriptable]
-        adopted = store.one("SELECT COUNT(*) AS n FROM ledger WHERE run_id=? AND op='adopt_existing_order'",
-                            (run_id,))["n"]  # ty: ignore[not-subscriptable]
+        retried = store.row("SELECT COALESCE(SUM(attempts - 1), 0) AS n FROM steps WHERE run_id=?", (run_id,))["n"]
+        adopted = store.row("SELECT COUNT(*) AS n FROM ledger WHERE run_id=? AND op='adopt_existing_order'",
+                            (run_id,))["n"]
         return {
             "meta": _public_meta(meta), "status": run["status"], "worker": worker,
             "lines": lines, "outcomes": counts, "pending": pending, "unit_economics": ue, "recovery": recovery,
             "totals": {k: report[k] for k in ("elapsed_seconds", "total_cost_inr", "ledger_calls", "cache_hits",
                                               "replay")}
             | {"steps_redone_after_crash": retried, "orders_adopted_after_crash": adopted,
-               "posted": store.one("SELECT COUNT(*) AS n FROM journal WHERE run_id=?", (run_id,))["n"],  # ty: ignore[not-subscriptable]
+               "posted": store.row("SELECT COUNT(*) AS n FROM journal WHERE run_id=?", (run_id,))["n"],
                # Measured, not assumed: lines with more than one journal entry, or more than one order at the provider
                # (counted there after paying). A payment not counted yet is said to be, never taken as fine.
-               "posted_twice": store.one("SELECT COUNT(*) AS n FROM (SELECT item_key FROM journal WHERE run_id=? "
-                                         "GROUP BY item_key HAVING COUNT(*) > 1)", (run_id,))["n"],  # ty: ignore[not-subscriptable]
+               "posted_twice": store.row("SELECT COUNT(*) AS n FROM (SELECT item_key FROM journal WHERE run_id=? "
+                                         "GROUP BY item_key HAVING COUNT(*) > 1)", (run_id,))["n"],
                "paid_twice": sum(((row["payment"] or {}).get("orders") or 0) > 1 for row in report["lines"]),
                # ... only those this run's provider can count.
                "payments_not_counted": sum(bool(row["payment"]) and row["payment"]["status"] == "CREATED"
@@ -717,7 +718,7 @@ def _count_outcomes(lines: dict[int, tuple[str, str | None]],
 
 def _mask_long_numbers(text: str | None) -> str | None:
     """Card and account numbers in a preview show only their last 4 digits."""
-    return re.sub(r"\d{9,}", lambda m: mask_account(m.group()), text) if text else text  # ty: ignore[no-matching-overload]
+    return re.sub(r"\d{9,}", lambda m: mask_account(m.group()), text) if text else text
 
 
 def _masked_bank(b: dict[str, Any] | None) -> dict[str, Any] | None:

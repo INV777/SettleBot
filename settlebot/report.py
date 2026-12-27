@@ -98,8 +98,8 @@ def build_report(store: Store, run_id: str) -> dict[str, Any]:
             "charge": charged.get(it["item_key"]),
         })
     cost = store.total_cost(run_id)
-    calls = store.one("SELECT COUNT(*) AS n, SUM(cache_hit) AS c FROM ledger WHERE run_id=?", (run_id,))
-    replayed = store.one("SELECT COUNT(*) AS n, COALESCE(SUM(units), 0) AS credits FROM ledger WHERE run_id=? "
+    calls = store.row("SELECT COUNT(*) AS n, SUM(cache_hit) AS c FROM ledger WHERE run_id=?", (run_id,))
+    replayed = store.row("SELECT COUNT(*) AS n, COALESCE(SUM(units), 0) AS credits FROM ledger WHERE run_id=? "
                          "AND provider LIKE '%-replay' AND ok=1 AND cache_hit=0", (run_id,))
     return {
         "run_id": run_id,
@@ -107,10 +107,10 @@ def build_report(store: Store, run_id: str) -> dict[str, Any]:
         "elapsed_seconds": round(float(run["elapsed_seconds"]), 2),
         "total_cost_inr": round(cost, 4),
         "cost_per_line_inr": round(cost / len(rows), 4) if rows else 0.0,
-        "ledger_calls": calls["n"], "cache_hits": calls["c"] or 0,  # ty: ignore[not-subscriptable]
+        "ledger_calls": calls["n"], "cache_hits": calls["c"] or 0,
         # Replayed calls cost nothing; keep their credits so the live cost can still be estimated.
-        "replay": ({"calls": replayed["n"], "credits": round(float(replayed["credits"]), 4)}  # ty: ignore[not-subscriptable]
-                   if replayed["n"] else None),  # ty: ignore[not-subscriptable]
+        "replay": ({"calls": replayed["n"], "credits": round(float(replayed["credits"]), 4)}
+                   if replayed["n"] else None),
         "billing": billing.summary(store, run_id, charged),
         "lines": rows,
     }

@@ -62,17 +62,18 @@ class RazorpayOrders(Provider):
     base = "https://api.razorpay.com/v1"
 
     def __init__(self, cfg: dict[str, Any]):
-        self.key_id, self.secret = env("RAZORPAY_KEY_ID"), env("RAZORPAY_KEY_SECRET")
-        if not (self.key_id and self.secret):
+        key_id, secret = env("RAZORPAY_KEY_ID"), env("RAZORPAY_KEY_SECRET")
+        if not (key_id and secret):
             raise PaymentError("RAZORPAY_KEY_ID / RAZORPAY_KEY_SECRET are not set")
-        if not self.key_id.startswith("rzp_test_"):
+        if not key_id.startswith("rzp_test_"):
             raise PaymentError("refusing to run with a live Razorpay key: use a rzp_test_ key")
+        self.key_id, self.secret = key_id, secret
         self.currency = cfg.get("payments", {}).get("currency", "INR")
         self.timeout = float(cfg.get("sources", {}).get("timeout_seconds", 20))
 
     def _req(self, method: str, path: str, **kw) -> Any:
         try:
-            r = requests.request(method, self.base + path, auth=(self.key_id, self.secret), timeout=self.timeout, **kw)  # ty: ignore[invalid-argument-type]
+            r = requests.request(method, self.base + path, auth=(self.key_id, self.secret), timeout=self.timeout, **kw)
         except requests.RequestException as e:
             raise PaymentError(f"no answer from Razorpay ({type(e).__name__})") from e
         try:
