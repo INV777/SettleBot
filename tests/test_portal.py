@@ -261,7 +261,8 @@ def test_operator_creates_owner_without_opening_signup(tmp_path, database, monke
     monkeypatch.setenv("SETTLEBOT_DATABASE_URL", database or "")
     monkeypatch.setenv("ALLOW_SIGNUP", "0")
     monkeypatch.delenv("PUBLIC_ORIGIN", raising=False)
-    with TestClient(create_site(), headers={"X-SettleBot": "1"}) as browser:
+    site = create_site()
+    with TestClient(site, headers={"X-SettleBot": "1"}) as browser:
         monkeypatch.setenv("PUBLIC_ORIGIN", "http://127.0.0.1:8788/")
         command = ["create-workspace", "Owner@Example.com", " Fictional Traders "]
         for invalid in (["create-workspace", "bad", "Company"], [*command[:2], "  "]):
@@ -270,7 +271,7 @@ def test_operator_creates_owner_without_opening_signup(tmp_path, database, monke
         link = capsys.readouterr().out.strip()
         assert link.startswith("http://127.0.0.1:8788/reset#")
         assert admin.main(command) == 1 and capsys.readouterr().out == ""
-        directory = browser.app.state.directory
+        directory = site.state.directory
         with directory.engine.connect() as db:
             assert db.scalar(sa.select(sa.func.count()).select_from(accounts.orgs)) == 1
             assert db.scalar(sa.select(sa.func.count()).select_from(accounts.sessions)) == 0
