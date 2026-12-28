@@ -7,8 +7,10 @@ import json
 import re
 from pathlib import Path
 
+import pytest
+
 import main as cli
-from settlebot.report import REPORT_WIDTH, print_report, reasons_in_full
+from settlebot.report import REPORT_WIDTH, _line_numbers, print_report, reasons_in_full
 
 ROOT = Path(__file__).resolve().parents[1]
 INVOICES = ROOT / "tests" / "fixtures" / "invoices_sample.json"   # 1 verified; 3 a duplicate of 1; 2, 5, 6 blocked; 4 unknown
@@ -138,3 +140,48 @@ def test_reasons_are_wrapped_under_their_line_number_and_nothing_is_lost():
     point = next(i for i, x in enumerate(big) if x.startswith(" " * 6 + "- "))
     assert all(x.startswith(" " * 8) for x in big[point + 1:])           # a point's own lines hang under its text
     assert "".join("".join(big).split()) == "".join(("1234" + "word " * 60 + url + "- " + "one more point " * 10).split())
+
+
+def test_lines_left_by_a_limit_share_one_entry(tmp_path, capsys):
+    """A run stopped at a limit gives every line it left the same reason; it is printed once, not once a line."""
+    config = tmp_path / "config.yaml"
+    config.write_text((ROOT / "config.yaml").read_text(encoding="utf-8").replace(
+        "max_cost_inr: 50.0", "max_cost_inr: 0.0", 1), encoding="utf-8")
+    assert "max_cost_inr: 0.0" in config.read_text(encoding="utf-8")
+    common = ["--db", str(tmp_path / "s.db"), "--out", str(tmp_path / "o"), "--config", str(config)]
+    assert cli.main(["run", str(BANK_LINES), "--run-id", "l1", "--fake", *common]) == 0
+    out = capsys.readouterr().out
+    report = json.loads((tmp_path / "o" / "l1" / "report.json").read_text(encoding="utf-8"))
+    assert [r["status"] for r in report["lines"]] == ["CANNOT_VERIFY", "CANNOT_VERIFY", "HELD_DUPLICATE",
+                                                      "CANNOT_VERIFY"]
+    entries = _entries(_block(out))
+    assert list(entries) == [1]
+    assert entries[1] == _console_words(report["lines"][0]) + " Same for lines 2 and 4."
+    assert all(_console_words(r) == _console_words(report["lines"][0]) for r in report["lines"] if r["line"] != 3)
+
+
+def test_the_same_reason_is_given_once_in_the_order_the_lines_come():
+    no_bank = ("The bill has no bank details. Held for a person.", ["This bill has no bank account or IFSC."])
+    report = {"lines": [_row(n, "CANNOT_VERIFY", *no_bank) for n in (3, 4, 5, 7, 9, 10, 12, 13, 14, 15)]
+              + [_row(2, "HELD_FRAUD", "Bank details differ from the vendor master.", []),
+                 _row(20, "CANNOT_VERIFY", no_bank[0], [*no_bank[1], "The GSTIN is not valid."])]}  # one point more
+    assert reasons_in_full(report)[1:] == [
+        "  3  The bill has no bank details. Held for a person.",
+        "     - This bill has no bank account or IFSC.",
+        "     Same for lines 4, 5, 7, 9, 10 and 12 to 15.",
+        "  2  Bank details differ from the vendor master.",
+        " 20  The bill has no bank details. Held for a person.",
+        "     - This bill has no bank account or IFSC.",
+        "     - The GSTIN is not valid.",
+    ]
+    two = {"lines": [_row(1, "HELD_FRAUD", "Blocked.", []), _row(8, "HELD_FRAUD", "Blocked.", [])]}
+    assert reasons_in_full(two)[1:] == ["  1  Blocked.", "     Same for line 8."]
+
+
+@pytest.mark.parametrize("numbers, words", [
+    ([9], "9"), ([9, 10], "9 and 10"), ([9, 11], "9 and 11"), ([9, 10, 11], "9 to 11"),
+    ([2, 4, 5, 6, 9], "2, 4 to 6 and 9"), ([9, 12, 13, 14, 52], "9, 12 to 14 and 52"),
+    ([1, 2, 4, 5], "1, 2, 4 and 5"),
+])
+def test_line_numbers_in_words(numbers, words):
+    assert _line_numbers(numbers) == words

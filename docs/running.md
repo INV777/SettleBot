@@ -97,7 +97,7 @@ Run inv-1: finished checking 6 lines in under 0.1 s.
 
 A reused call was answered from a response the run already had, so it cost nothing. A run that stopped at a cost or time limit says so instead, however often the command is repeated (the lines it cut off are not checked again), and so does one that is still running or was cut off by a crash (the same `run` command resumes it).
 
-The table's last column is cut at 60 characters, so below the table each line marked `blocked` or `cannot verify` gets its whole reason, as the console shows it when you open the line: the explanation, then each point of what's missing.
+The table's last column is cut at 60 characters, so below the table each line marked `blocked` or `cannot verify` gets its whole reason, as the console shows it when you open the line: the explanation, then each point of what's missing. Lines with word-for-word the same reason, such as every line left by a run stopped at a limit, share one entry that ends `Same for lines 2 and 4.`
 
 ```
 Why each line above was blocked or could not be verified:

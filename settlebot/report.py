@@ -366,21 +366,40 @@ def reasons_in_full(report: dict[str, Any], width: int = REPORT_WIDTH) -> list[s
     vendor's "The name matches vendor V001 …; check whether this is the same vendor under a new ID before paying." never
     reached the terminal, and neither did a line's explanation, such as "Not looked up: the recorded responses have no
     answer for …". The table itself is unchanged. Each reason is wrapped to the width of the table's rules, under its
-    line number; each point of what's missing starts with "- "."""
-    out = []
+    line number; each point of what's missing starts with "- ".
+
+    Lines whose reasons are word for word the same share one entry, under the first one's number, which ends "Same for
+    lines 9, 12 to 40 and 52.": every line left after a run stopped at a limit gives the same reason, and so does each
+    known vendor's bill in a GSTR-2B (it has no bank details), so one file could otherwise repeat it hundreds of times."""
+    same: dict[tuple[str, tuple[str, ...]], list[int]] = {}   # in the order the lines come, which the table's is
     for r in report["lines"]:
-        if r["status"] not in ("HELD_FRAUD", "CANNOT_VERIFY"):
-            continue
-        lead = f"{r['line']:>3}  "
+        if r["status"] in ("HELD_FRAUD", "CANNOT_VERIFY") and (r["explanation"] or r["missing"]):
+            same.setdefault((r["explanation"] or "", tuple(r["missing"])), []).append(r["line"])
+    out = []
+    for (explanation, missing), lines in same.items():
+        first, *rest = lines
+        lead = f"{first:>3}  "
         pad = " " * len(lead)
-        paragraphs = ([(r["explanation"], pad)] if r["explanation"] else []) + [
-            (f"- {m}", pad + "  ") for m in r["missing"]]
-        if not paragraphs:  # nothing recorded beyond the status, which the table shows
-            continue
+        paragraphs = ([(explanation, pad)] if explanation else []) + [(f"- {m}", pad + "  ") for m in missing]
+        if rest:
+            paragraphs.append((f"Same for line{'s' if len(rest) > 1 else ''} {_line_numbers(rest)}.", pad))
         for n, (text, hang) in enumerate(paragraphs):
             out += textwrap.wrap(text, width, initial_indent=lead if n == 0 else pad, subsequent_indent=hang,
                                  break_on_hyphens=False)
     return ["Why each line above was blocked or could not be verified:", *out] if out else []
+
+
+def _line_numbers(numbers: list[int]) -> str:
+    """Line numbers in words, in the order given, with three or more in a row as a range: "9", "9 and 10",
+    "9, 12 to 40 and 52"."""
+    runs: list[list[int]] = []
+    for n in numbers:
+        if runs and n == runs[-1][-1] + 1:
+            runs[-1].append(n)
+        else:
+            runs.append([n])
+    parts = [p for run in runs for p in ([f"{run[0]} to {run[-1]}"] if len(run) > 2 else [str(n) for n in run])]
+    return parts[0] if len(parts) == 1 else f"{', '.join(parts[:-1])} and {parts[-1]}"
 
 
 def duration_text(seconds: float) -> str:
