@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import textwrap
 from decimal import ROUND_HALF_UP, Decimal
 from pathlib import Path
 from typing import Any
@@ -13,8 +14,11 @@ from .rechecks import held_vendor, holds_for_item, open_holds
 from .store import Store
 
 # The width of the terminal report's last column. Its text is cut to fit; what happened to a line since it was checked
-# (_since_checking) follows it, whole.
+# (_since_checking) follows it, whole, and a blocked or cannot-verify line's whole reason is below the table
+# (reasons_in_full).
 WHAT_WIDTH = 60
+# The width of the rules above and below the terminal report's table, which the reasons below it are wrapped to.
+REPORT_WIDTH = 110
 
 # line_outcomes' outcomes in words (one, many), in the order the console's list of runs and run page show them: the
 # same list as OUTCOME_WORDS in web/static/app.js, which a test keeps in step with this one.
@@ -351,6 +355,34 @@ def _cut(text: str, width: int) -> str:
     return text if len(text) <= width else text[:width - 3].rstrip() + "..."
 
 
+def reasons_in_full(report: dict[str, Any], width: int = REPORT_WIDTH) -> list[str]:
+    """The lines printed below the terminal report's table: why each line marked "blocked" or "cannot verify" was
+    held, whole and in the console's words, which open a line with its explanation and then list "What's missing".
+    Empty when no line was blocked or left unverified.
+
+    The table's last column has 60 characters, so a blocked line read "blocked: The invoice was sent from
+    'vrlgr0up.in', which i..." and a cannot-verify line "cannot verify: No source names a payee for descriptor 'PA...":
+    the cut fell before the reason. A cannot-verify line showed only the first point of what's missing, so an unknown
+    vendor's "The name matches vendor V001 …; check whether this is the same vendor under a new ID before paying." never
+    reached the terminal, and neither did a line's explanation, such as "Not looked up: the recorded responses have no
+    answer for …". The table itself is unchanged. Each reason is wrapped to the width of the table's rules, under its
+    line number; each point of what's missing starts with "- "."""
+    out = []
+    for r in report["lines"]:
+        if r["status"] not in ("HELD_FRAUD", "CANNOT_VERIFY"):
+            continue
+        lead = f"{r['line']:>3}  "
+        pad = " " * len(lead)
+        paragraphs = ([(r["explanation"], pad)] if r["explanation"] else []) + [
+            (f"- {m}", pad + "  ") for m in r["missing"]]
+        if not paragraphs:  # nothing recorded beyond the status, which the table shows
+            continue
+        for n, (text, hang) in enumerate(paragraphs):
+            out += textwrap.wrap(text, width, initial_indent=lead if n == 0 else pad, subsequent_indent=hang,
+                                 break_on_hyphens=False)
+    return ["Why each line above was blocked or could not be verified:", *out] if out else []
+
+
 def duration_text(seconds: float) -> str:
     """As the console's durationText: a recorded or fixture run checks a batch in hundredths of a second, which one
     decimal place printed as "0.0s". Rounded half up, as JavaScript's toFixed rounds (1.25 s is "1.3 s" in both)."""
@@ -433,7 +465,7 @@ def print_report(report: dict[str, Any], outcomes: dict[int, tuple[str, str | No
     print()
     for line in run_header(report, outcomes):
         print(line)
-    print("-" * 110)
+    print("-" * REPORT_WIDTH)
     for r in report["lines"]:
         what = r["payee"] or "-"
         if r["account"]:
@@ -453,4 +485,9 @@ def print_report(report: dict[str, Any], outcomes: dict[int, tuple[str, str | No
             what += f"  {since}"
         print(f"{r['line']:>3}  {r['date']!s:<11} {str(r['description'])[:24]:<24} "
               f"{float(r['amount_inr']):>12,.2f}  {r['status']:<15} {what}")
-    print("-" * 110)
+    print("-" * REPORT_WIDTH)
+    reasons = reasons_in_full(report)
+    for line in reasons:
+        print(line)
+    if reasons:
+        print("-" * REPORT_WIDTH)
