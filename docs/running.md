@@ -97,6 +97,16 @@ Run inv-1: finished checking 6 lines in under 0.1 s.
 
 A reused call was answered from a response the run already had, so it cost nothing. A run that stopped at a cost or time limit says so instead, however often the command is repeated (the lines it cut off are not checked again), and so does one that is still running or was cut off by a crash (the same `run` command resumes it).
 
+The table's last column is cut at 60 characters, so below the table each line marked `blocked` or `cannot verify` gets its whole reason, as the console shows it when you open the line: the explanation, then each point of what's missing. Lines with word-for-word the same reason, such as every line left by a run stopped at a limit, share one entry that ends `Same for lines 2 and 4.`
+
+```
+Why each line above was blocked or could not be verified:
+  4  Unknown vendor. Held for a person.
+     - Vendor 'V009' is not in the vendor master.
+     - The name matches vendor V001 'VRL Logistics Limited'; check whether this is the same vendor under a new
+       ID before paying.
+```
+
 Before its report, `approve` says what it recorded and what it left pending (`2 decisions recorded by asha.`, `No decision recorded; 2 left pending.`), or that nothing was waiting. It shows no card you have already answered: an action above the two-approver threshold that you approved says `1 waiting for another approver`, and `approve --line` refuses a second decision on it, since only one per person counts. When something approved is ready, it says what (`Ready to settle: 1 invoice to pay, 1 release to post.`, or `1 payment to finish (started, not confirmed yet)` after a crash) and that repeating the run command with `--pay` settles it.
 
 `run` and `report` say the same before their report: what waits for a decision, as the console's "Waiting for you" counts it, with the command that makes it (`Waiting for you: 2 decisions. To decide: python main.py approve --run-id inv-1`), then `Ready to settle` when something approved is ready. The command adds `--db`, `--config` and `--out` when the run used other ones, and `run --pay`'s `To decide` line gives the same command. With sign-in on, `approve` refuses at the terminal, so the line says that instead: a run started in the web console is decided there. `report` leaves out `Ready to settle` while a worker has the run.
