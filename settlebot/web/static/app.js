@@ -1414,7 +1414,7 @@ document.addEventListener("DOMContentLoaded", async () => {
     $(".foot").innerHTML = '<span>SettleBot</span><a href="/">Home</a><a href="/docs">User guide</a>'
       + (team ? "" : '<a href="/demo/challenge">Catch the wrong payment</a>');
     $("#demo-label").textContent = team ? "Team checks" : "Private demo";
-    $(".demo-info").setAttribute("aria-label", team ? "Workspace details" : "Demo details");
+    $(".demo-info").setAttribute("aria-label", $("#demo-label").textContent + " details");
     $("#demo-details").innerHTML = team
       ? `<strong>${esc(member.name)}</strong><p>${esc(member.email)} · ${esc(member.role)}</p><p>Team members share this workspace. Use only test data. Lookups use recordings or fixtures and payments are simulated.</p>`
       : "<strong>Private demo</strong><p>Only this browser can access these sample runs. They expire after one hour. Use fictional data. No money moves.</p>";
