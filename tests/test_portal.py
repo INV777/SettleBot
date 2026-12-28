@@ -252,6 +252,43 @@ def test_signup_can_be_closed(portal, tmp_path):
         assert me(visitor) is None
 
 
+
+def test_operator_creates_owner_without_opening_signup(tmp_path, database, monkeypatch, capsys):
+    from settlebot.portal import admin
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("SETTLEBOT_HOME", str(tmp_path / "closed"))
+    monkeypatch.setenv("SETTLEBOT_DATABASE_URL", database or "")
+    monkeypatch.setenv("ALLOW_SIGNUP", "0")
+    monkeypatch.delenv("PUBLIC_ORIGIN", raising=False)
+    site = create_site()
+    with TestClient(site, headers={"X-SettleBot": "1"}) as browser:
+        monkeypatch.setenv("PUBLIC_ORIGIN", "http://127.0.0.1:8788/")
+        command = ["create-workspace", "Owner@Example.com", " Fictional Traders "]
+        for invalid in (["create-workspace", "bad", "Company"], [*command[:2], "  "]):
+            assert admin.main(invalid) == 1 and capsys.readouterr().out == ""
+        assert admin.main(command) == 0
+        link = capsys.readouterr().out.strip()
+        assert link.startswith("http://127.0.0.1:8788/reset#")
+        assert admin.main(command) == 1 and capsys.readouterr().out == ""
+        directory = site.state.directory
+        with directory.engine.connect() as db:
+            assert db.scalar(sa.select(sa.func.count()).select_from(accounts.orgs)) == 1
+            assert db.scalar(sa.select(sa.func.count()).select_from(accounts.sessions)) == 0
+        denied = register(browser, "other@example.com", organization="Public", operator_setup=True)
+        refused(denied, 403)
+        payload = {"code": link.split("#")[1], "password": PASSWORD}
+        assert browser.post("/auth/reset", json=payload).status_code == 200
+        person = me(browser)
+        assert (person["email"], person["role"], person["name"]) == ("owner@example.com", "owner", "Fictional Traders")
+        assert browser.get("/auth/me").json()["signup"] is False
+        refused(browser.post("/auth/reset", json=payload), 400)
+        assert ("Server operator", "Created workspace") in {
+            (e["actor"], e["action"]) for e in browser.get("/activity").json()}
+        assert browser.post("/auth/logout").status_code == 200
+        assert login(browser, "owner@example.com").status_code == 200
+
+
 # ---- accounts and sessions --------------------------------------------------
 
 def test_account_and_session_lifecycle(portal, monkeypatch):

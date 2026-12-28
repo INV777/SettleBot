@@ -1,6 +1,7 @@
 """Operator commands for one SettleBot data folder. Run them on the server. No web page can reach them.
 
   python -m settlebot.portal.admin check                  look over every database and team folder, changing nothing
+  python -m settlebot.portal.admin create-workspace EMAIL NAME  make an owner link with sign-up closed
   python -m settlebot.portal.admin password-link EMAIL    one-hour link for someone locked out, such as an owner or reviewer
   python -m settlebot.portal.admin sign-out-everyone      end every session and unused link, as after a restore
 
@@ -14,16 +15,19 @@ import contextlib
 import json
 import os
 import re
+import secrets
 import sqlite3
 import sys
 from pathlib import Path
 
 import sqlalchemy as sa
+from fastapi import HTTPException
+from pydantic import SecretStr, ValidationError
 from sqlalchemy.exc import SQLAlchemyError
 
 from ..vendors import load_vendor_master
 from ..web.workers import Paths, Workers
-from .accounts import Accounts, orgs, people, schema
+from .accounts import Accounts, Register, orgs, people, schema
 from .server import directory_url
 from .spaces import SAFE_ID
 
@@ -140,6 +144,9 @@ def main(argv: list[str] | None = None) -> int:
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("check", help="look over the data folder and the directory")
+    create = commands.add_parser("create-workspace", help="create a workspace and print a one-hour owner link")
+    create.add_argument("email")
+    create.add_argument("organization")
     link = commands.add_parser("password-link", help="make a one-hour password link")
     link.add_argument("email")
     commands.add_parser("sign-out-everyone", help="end every session, invitation and password link")
@@ -158,7 +165,19 @@ def main(argv: list[str] | None = None) -> int:
         if args.command == "sign-out-everyone":
             print(f"Every session and unused link was ended, in {accounts.revoke_everything()} workspace(s).")
             return 0
-        path = accounts.recovery_link(args.email)
+        if args.command == "create-workspace":
+            try:
+                owner = Register(email=args.email, organization=args.organization,
+                                 password=SecretStr(secrets.token_urlsafe(32)))
+                path = accounts.register(owner, allow_create=True, operator_setup=True)
+            except ValidationError:
+                print("Check the owner email and workspace name (up to 100 characters).", file=sys.stderr)
+                return 1
+            except HTTPException as exc:
+                print(exc.detail, file=sys.stderr)
+                return 1
+        else:
+            path = accounts.recovery_link(args.email)
     finally:
         accounts.engine.dispose()
     if path is None:

@@ -193,7 +193,7 @@ class Accounts:
         db.execute(sessions.insert().values(digest=digest(token), member=member, expires=now()+SESSION_SECONDS))
         return token
 
-    def register(self, body: Register, allow_create: bool):
+    def register(self, body: Register, allow_create: bool, *, operator_setup: bool = False):
         email = body.email.lower()
         if not body.invitation:
             if not allow_create:
@@ -221,6 +221,11 @@ class Accounts:
                 if member is None:
                     member = secrets.token_hex(16)
                     db.execute(people.insert().values(id=member, org=org, email=email, password=encoded, role=role))
+                if operator_setup:
+                    # The server command hands over a one-use link. There is no browser to sign in here.
+                    audit(db, org, OPERATOR, "Created workspace", email)
+                    audit(db, org, OPERATOR, "Created password link", email)
+                    return self._link(db, member)
                 audit(db, org, email, "Joined workspace" if body.invitation else "Created workspace", role)
                 return self._issue(db, member)
         except IntegrityError as exc:
