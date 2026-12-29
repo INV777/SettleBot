@@ -1,4 +1,4 @@
-from settlebot.lookalike import compare_domains, compare_names, email_domain
+from settlebot.lookalike import compare_domains, compare_names, email_domain, sender_domains
 
 
 def test_domain_lookalikes_are_named():
@@ -52,3 +52,44 @@ def test_a_subdomain_does_not_hide_a_lookalike_domain():
         assert compare_domains(short, sender) is None, sender              # short parts match by chance
     assert compare_domains(known, "mail.vrllogistics.com.evil.in") is not None
     assert compare_domains("", "mail.example.com") is None
+
+
+def test_a_lookalike_domain_says_which_characters_changed():
+    """The reason said "look-alike characters (e.g. 0 for o, rn for m, or Cyrillic letters)" whatever had changed, while
+    a lookalike name's says what ("'i' changed to 'l'"). A letter from another alphabet looks the same, so it is named."""
+    assert compare_domains("vrlgroup.in", "vrlgr0up.in") == "'o' changed to '0'"
+    assert compare_domains("amazon.com", "arnazon.com") == "'m' changed to 'rn'"
+    assert compare_domains("amazon.com", "\u0430mazon.com") == "'a' changed to Cyrillic '\u0430'"
+    assert compare_domains("vrlgroup.in", "vr1gr0up.in") == "'l' changed to '1' and 'o' changed to '0'"
+    assert compare_domains("cloudco.in", "doudco.in") == "'cl' changed to 'd'"
+    assert compare_domains("mn.in", "rnn.in") == "'m' changed to 'rn'"           # not 'm' to 'r', then 'n' added
+    assert compare_domains("vrlgroup.in", "mail.vrlgr0up.in") == "'o' changed to '0'"
+    # Lined up by the look-alike rules, so neighbouring changes and two-letter look-alikes are named one by one.
+    assert compare_domains("bharti.in", "8lharti.in") == "'b' changed to '8' and 'h' changed to 'lh'"
+    assert compare_domains("vrlgroup.in", "vr1\u050droup.in") == "'l' changed to '1' and 'g' changed to Cyrillic '\u050d'"
+    assert compare_domains("\u0430\u0431\u0432.\u0440\u0444", "\u0430\u0431\u0431.\u0440\u0444") == \
+        "'\u0432' changed to '\u0431'"                                            # both Cyrillic: no alphabet named
+    assert compare_domains("vrlgroup.in", "vrl\u0915roup.in") == "'g' changed to Devanagari '\u0915'"
+
+
+def test_every_address_in_a_sender_field_is_read_in_any_alphabet():
+    """email_domain reads the first address in Latin letters only: 'billing@vrlgrоup.in' (a Cyrillic о) gave no domain,
+    a second address or a real one quoted in the display name hid the one that imitates, and a punycode domain was
+    compared as its code. sender_domains reads every address in any alphabet, punycode also as its letters."""
+    cyrillic, puny = "vrlgr\u043eup.in", "xn--vrlgrup-ejg.in"
+    assert email_domain(f"billing@{cyrillic}") == f"billing@{cyrillic}"          # the whole field, never matched
+    assert sender_domains(f"billing@{cyrillic}") == [(cyrillic, cyrillic)]
+    assert sender_domains(f"VRL Billing <billing@{cyrillic}>") == [(cyrillic, cyrillic)]
+    assert sender_domains(f"billing@{puny}") == sender_domains(puny) == [(puny, puny), (cyrillic, puny)]
+    assert sender_domains(f'"billing@vrlgroup.in" <billing@{cyrillic}>') == [("vrlgroup.in",) * 2, (cyrillic,) * 2]
+    assert sender_domains("billing@vrlgroup.in, ap@vrlgr0up.in") == [("vrlgroup.in",) * 2, ("vrlgr0up.in",) * 2]
+    assert sender_domains("Billing <billing@\u0924\u0930\u0902\u0917\u093f\u0928\u0940.\u092d\u093e\u0930\u0924>") == \
+        [("\u0924\u0930\u0902\u0917\u093f\u0928\u0940.\u092d\u093e\u0930\u0924",) * 2]   # vowel signs are marks
+    assert sender_domains("billing@vrlgroup\u3002in") == [("vrlgroup.in",) * 2]  # an ideographic full stop is a dot
+    assert sender_domains("billing@xn--vrlgrup-ejg.xn--p1ai")[-1] == ("vrlgr\u043eup.\u0440\u0444", "xn--vrlgrup-ejg.xn--p1ai")
+    assert sender_domains("billing@xn--a.in") == [("xn--a.in", "xn--a.in")]      # not valid punycode: as written
+    for nothing in (None, "", "no address", "a@.in", "xn--", "@@@", "billing@vrlgroup.in2", "billing@vrlgroup.in_x"):
+        assert [d for d, _ in sender_domains(nothing)] in ([], ["vrlgroup.in"]), nothing
+    for value in ("Accounts <ap@vrllogistics.com>", "ap@billing.vrllogistics.co.in", "AP@VRLGR0UP.IN", "vrlgroup.in",
+                  "ap@vrl-logistics.com>"):
+        assert sender_domains(value) == [(email_domain(value),) * 2], value      # Latin letters, one address: the same
