@@ -36,7 +36,7 @@ Choose **Bank statement** to replay four recorded transactions or **Freight invo
 
 In **Recent runs**, search by batch, run ID or outcome. The status filter can isolate runs that need review, are in progress or have stopped. Open a run and select an outcome count to filter the ledger. Select it again or use **Show all lines** to clear the filter. The counts reflect the current state, including payments made in another run.
 
-For a suspected lookalike, open the description to compare the name or sender domain on the invoice with the one on file. The changed characters are highlighted. SettleBot uses the stored decision so an edit to the vendor master cannot change an earlier comparison.
+For a suspected lookalike, open the description to compare the name or sender domain on the invoice with the one on file. The changed characters are highlighted, and the reason names them (`'o' changed to '0'`, or `'o' changed to Cyrillic 'о'` for a letter from another alphabet, which looks the same). SettleBot uses the stored decision so an edit to the vendor master cannot change an earlier comparison.
 
 **Waiting for you** links to the pending decisions. Enter a name in **Approving as** and review the line before approving or rejecting it. The final action reflects the approved items. **Post released lines** only records ledger entries. **Pay approved invoices** places orders, and **Pay invoices and post releases** handles a mix.
 
