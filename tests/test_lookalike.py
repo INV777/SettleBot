@@ -1,4 +1,4 @@
-from settlebot.lookalike import compare_domains, compare_names, email_domain
+from settlebot.lookalike import compare_domains, compare_names, email_domain, sender_domains
 
 
 def test_domain_lookalikes_are_named():
@@ -52,3 +52,30 @@ def test_a_subdomain_does_not_hide_a_lookalike_domain():
         assert compare_domains(short, sender) is None, sender              # short parts match by chance
     assert compare_domains(known, "mail.vrllogistics.com.evil.in") is not None
     assert compare_domains("", "mail.example.com") is None
+
+
+def test_a_lookalike_domain_says_which_characters_changed():
+    """The reason said "look-alike characters (e.g. 0 for o, rn for m, or Cyrillic letters)" whatever had changed, while
+    a lookalike name's says what ("'i' changed to 'l'"). A Cyrillic letter looks the same, so it is named."""
+    assert compare_domains("vrlgroup.in", "vrlgr0up.in") == "'o' changed to '0'"
+    assert compare_domains("amazon.com", "arnazon.com") == "'m' changed to 'rn'"
+    assert compare_domains("amazon.com", "\u0430mazon.com") == "'a' changed to Cyrillic '\u0430'"
+    assert compare_domains("vrlgroup.in", "vr1gr0up.in") == "'l' changed to '1' and 'o' changed to '0'"
+    assert compare_domains("cloudco.in", "doudco.in") == "'cl' changed to 'd'"
+    assert compare_domains("mn.in", "rnn.in") == "'m' changed to 'rn'"           # not 'm' to 'r', then 'n' added
+    assert compare_domains("vrlgroup.in", "mail.vrlgr0up.in") == "'o' changed to '0'"
+
+
+def test_a_sender_address_in_another_alphabet_or_punycode_is_compared():
+    """email_domain takes Latin letters only, so 'billing@vrlgrоup.in' (a Cyrillic о) gave no domain to compare, and
+    a punycode domain was compared as its code. sender_domains gives email_domain's form first, then the others."""
+    cyrillic, puny = "vrlgr\u043eup.in", "xn--vrlgrup-ejg.in"
+    assert sender_domains(f"billing@{cyrillic}") == [(f"billing@{cyrillic}",) * 2, (cyrillic, cyrillic)]
+    assert sender_domains(f"VRL Billing <billing@{cyrillic}>") == [(cyrillic, cyrillic)]
+    assert sender_domains(f"billing@{puny}") == [(puny, puny), (cyrillic, puny)]
+    assert sender_domains(puny) == [(puny, puny), (cyrillic, puny)]                # a bare domain, as sender_domain
+    assert sender_domains("billing@xn--a.in") == [("xn--a.in", "xn--a.in")]        # not valid punycode: as written
+    assert sender_domains(None) == sender_domains("") == sender_domains("no address") == []
+    for value in ("Accounts <ap@vrllogistics.com>", "ap@billing.vrllogistics.co.in", "AP@VRLGR0UP.IN", "vrlgroup.in",
+                  "a@b_c.com", "ap@vrl-logistics.com>", "two@one.in, three@two.in"):
+        assert sender_domains(value) == [(email_domain(value),) * 2], value   # Latin letters only: as before

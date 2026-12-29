@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import re
 import unicodedata
+from difflib import SequenceMatcher
 
 from .entities import canonical
 
@@ -55,7 +56,7 @@ def _dl_edit(a: str, b: str) -> tuple[int, str]:
                 kind = "two letters swapped"
             elif len(diff) == 1:
                 x, y = a[diff[0]], b[diff[0]]
-                kind = "one vowel changed" if x in _VOWELS and y in _VOWELS else f"'{x}' changed to '{y}'"
+                kind = "one vowel changed" if x in _VOWELS and y in _VOWELS else f"{_quoted(x)} changed to {_quoted(y)}"
         elif m == n - 1:
             kind = "one letter dropped"
         elif m == n + 1:
@@ -91,13 +92,76 @@ def _compare_domains(known: str, candidate: str) -> str | None:
     if c_label.replace("-", "") == k_label.replace("-", "") and c_label != k_label:
         return "hyphen added or removed"
     if skeleton(c_label) == skeleton(k_label) and c_label != k_label:
-        return "look-alike characters (e.g. 0 for o, rn for m, or Cyrillic letters)"
+        return changed_characters(k_label, c_label) or "look-alike characters"
     dist, kind = _dl_edit(k_label, c_label)
     if dist == 1:
         return kind or "one character different"
     if len(k_label) >= 5 and k_label in c_label and c_label != k_label:
         return f"the real name with extra words ('{c_label}')"
     return None
+
+
+def changed_characters(known: str, candidate: str) -> str:
+    """Which characters turn `known` into `candidate`, for a hold reason: "'o' changed to '0'", "'m' changed to 'rn'",
+    "'a' changed to Cyrillic 'а'" (a letter from another alphabet is named, since it looks the same). Each change is
+    named when they are all replacements; otherwise the span from the first change to the last is. "" if equal."""
+    ops = [(known[i1:i2], candidate[j1:j2]) for op, i1, i2, j1, j2 in
+           SequenceMatcher(None, known, candidate, autojunk=False).get_opcodes() if op != "equal"]
+    if not ops:
+        return ""
+    if not all(a and b for a, b in ops):
+        start = 0
+        while start < min(len(known), len(candidate)) and known[start] == candidate[start]:
+            start += 1
+        end = 0
+        while end < min(len(known), len(candidate)) - start and known[-end - 1] == candidate[-end - 1]:
+            end += 1
+        ops = [(known[start:len(known) - end], candidate[start:len(candidate) - end])]
+    parts = [f"{_quoted(a)} changed to {_quoted(b)}" if a and b else f"{_quoted(b)} added" if b else
+             f"{_quoted(a)} left out" for a, b in ops]
+    if len(parts) > 3:
+        parts = parts[:3] + [f"{len(parts) - 3} more"]
+    return parts[0] if len(parts) == 1 else ", ".join(parts[:-1]) + " and " + parts[-1]
+
+
+def _quoted(chars: str) -> str:
+    """'0', or Cyrillic 'а' for a letter that isn't Latin (it looks like one)."""
+    scripts = sorted({unicodedata.name(c, "").split(" ")[0].capitalize() for c in chars if not c.isascii()}
+                     - {"", "Latin"})
+    return " ".join([*scripts, f"'{chars}'"])
+
+
+# A sender's domain in letters and digits of any alphabet: email_domain's pattern takes only Latin ones, so it finds
+# nothing in 'billing@vrlgrоup.in' (a Cyrillic о). The ending is letters, or punycode (xn--p1ai).
+_ANY_SCRIPT_DOMAIN = re.compile(r"@((?:[^\W_]|[.\-])+\.(?:xn--[a-z0-9\-]+|[^\W\d_]{2,}))", re.IGNORECASE)
+
+
+def sender_domains(value: str | None) -> list[tuple[str, str]]:
+    """Every form of a sender address's domain to compare with the vendor's domains on file, as (domain, as written),
+    email_domain's form first so that it is checked exactly as before. The other forms can only find more: the
+    domain in any alphabet ('vrlgrоup.in', with a Cyrillic о), and a punycode domain ('xn--vrlgrup-ejg.in', the
+    coded form a mail header carries) as the letters it stands for ('vrlgrоup.in')."""
+    if not value:
+        return []
+    found = _ANY_SCRIPT_DOMAIN.search(value)
+    forms: list[tuple[str, str]] = []
+    for domain in (email_domain(value), found.group(1).lower() if found else None):
+        if domain:
+            forms += [(domain, domain), (from_punycode(domain), domain)]
+    return list(dict.fromkeys(forms))
+
+
+def from_punycode(domain: str) -> str:
+    """'xn--vrlgrup-ejg.in' -> 'vrlgrоup.in': each punycode label as the letters it stands for. A label that isn't
+    valid punycode stays as written."""
+    def label(part: str) -> str:
+        if not part.startswith("xn--"):
+            return part
+        try:
+            return part.encode("ascii").decode("idna").lower()
+        except UnicodeError:
+            return part
+    return ".".join(label(p) for p in domain.split("."))
 
 
 def imitated_word(brand: str, descriptor_words: str, passage: str) -> tuple[str, str] | None:

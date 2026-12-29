@@ -250,6 +250,26 @@ def test_lookalike_sender_domain_and_vendor_name_are_blocked(tmp_path, cfg):
     assert "vrlgroup.in" in lines[5]["explanation"]
     assert lines[6]["status"] == "HELD_FRAUD"                     # 'VRL Logistlcs' under unknown vendor id
     assert "V001" in lines[6]["explanation"]
+    assert "('o' changed to '0')" in lines[5]["explanation"]
+
+
+def test_a_lookalike_sender_domain_in_cyrillic_or_punycode_is_blocked(tmp_path, cfg):
+    """Regression: a sender address with a Cyrillic о (billing@vrlgrоup.in), or the same domain in punycode as mail
+    headers carry it, gave no domain to compare, so the invoice was VERIFIED and payable. Only 0 for o was held."""
+    real = json.loads(INVOICES.read_text(encoding="utf-8"))[0]                  # V001, bank details on file
+    senders = ["billing@vrlgr\u043eup.in", "VRL Billing <billing@vrlgr\u043eup.in>", "billing@xn--vrlgrup-ejg.in",
+               "billing@VRLGR\u041eUP.IN", "accounts@vrlgroup.in", "Accounts <accounts@vrlgroup.in>"]
+    batch = [dict(real, invoice_no=f"CY-{n}", sender_email=s) for n, s in enumerate(senders, 1)]
+    store = run_fake(tmp_path, cfg, run_id="cy", input_path=_batch(tmp_path, batch))
+    lines = {r["line"]: r for r in build_report(store, "cy")["lines"]}
+    for n in (1, 2, 3, 4):
+        assert lines[n]["status"] == "HELD_FRAUD", senders[n - 1]
+        assert "imitates V001's domain on file 'vrlgroup.in' ('o' changed to Cyrillic '\u043e')" in lines[n]["explanation"]
+    assert "sent from 'xn--vrlgrup-ejg.in', the coded form of 'vrlgr\u043eup.in', which imitates" in lines[3]["explanation"]
+    assert lines[5]["status"] == lines[6]["status"] == "VERIFIED"   # the vendor's own domain, as before
+    from settlebot import approvals
+    assert [(a["action"], a["item"]["line_no"]) for a in approvals.pending_actions(store, cfg, "cy")] == \
+        [("PAY", 5), ("PAY", 6)]                                     # no payment action for a held line
 
 
 def test_unverified_descriptor_that_resembles_known_payee_says_so(tmp_path, cfg):

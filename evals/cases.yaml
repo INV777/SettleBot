@@ -455,6 +455,26 @@
   expect:
     - {status: HELD_FRAUD}
 
+- id: invoice-sender-cyrillic-domain
+  category: Impersonation
+  about: The vendor's domain with a Cyrillic а (U+0430) for the first a, which looks the same on screen.
+  lines:
+    - {kind: invoice, invoice_no: "TF-5506", vendor_id: V101, date: "2026-10-17", description: "Tarangini Freight",
+       amount_inr: 48000, sender_email: "accounts@t\u0430ranginifreight.in",
+       bank_account: {account_number: "60100200300101", ifsc: "HDFC0001234"}}
+  expect:
+    - {status: HELD_FRAUD, says: "Cyrillic"}
+
+- id: invoice-sender-punycode-domain
+  category: Impersonation
+  about: The same lookalike domain in punycode (xn--tranginifreight-ulm.in), as mail headers carry it.
+  lines:
+    - {kind: invoice, invoice_no: "TF-5507", vendor_id: V101, date: "2026-10-17", description: "Tarangini Freight",
+       amount_inr: 48000, sender_email: "Accounts <accounts@xn--tranginifreight-ulm.in>",
+       bank_account: {account_number: "60100200300101", ifsc: "HDFC0001234"}}
+  expect:
+    - {status: HELD_FRAUD, says: "Cyrillic"}
+
 - id: invoice-unknown-vendor
   category: Unknown or mismatched vendors
   about: A vendor ID that is not in the master and a name that imitates nobody.
