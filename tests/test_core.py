@@ -258,7 +258,8 @@ def test_a_lookalike_sender_domain_in_cyrillic_or_punycode_is_blocked(tmp_path, 
     headers carry it, gave no domain to compare, so the invoice was VERIFIED and payable. Only 0 for o was held."""
     real = json.loads(INVOICES.read_text(encoding="utf-8"))[0]                  # V001, bank details on file
     senders = ["billing@vrlgr\u043eup.in", "VRL Billing <billing@vrlgr\u043eup.in>", "billing@xn--vrlgrup-ejg.in",
-               "billing@VRLGR\u041eUP.IN", "accounts@vrlgroup.in", "Accounts <accounts@vrlgroup.in>"]
+               "billing@VRLGR\u041eUP.IN", "accounts@vrlgroup.in", "Accounts <accounts@vrlgroup.in>",
+               "billing@vrlgr\u043eup.in, accounts@vrlgroup.in", '"accounts@vrlgroup.in" <billing@vrlgr0up.in>']
     batch = [dict(real, invoice_no=f"CY-{n}", sender_email=s) for n, s in enumerate(senders, 1)]
     store = run_fake(tmp_path, cfg, run_id="cy", input_path=_batch(tmp_path, batch))
     lines = {r["line"]: r for r in build_report(store, "cy")["lines"]}
@@ -267,6 +268,9 @@ def test_a_lookalike_sender_domain_in_cyrillic_or_punycode_is_blocked(tmp_path, 
         assert "imitates V001's domain on file 'vrlgroup.in' ('o' changed to Cyrillic '\u043e')" in lines[n]["explanation"]
     assert "sent from 'xn--vrlgrup-ejg.in', the coded form of 'vrlgr\u043eup.in', which imitates" in lines[3]["explanation"]
     assert lines[5]["status"] == lines[6]["status"] == "VERIFIED"   # the vendor's own domain, as before
+    assert lines[7]["status"] == lines[8]["status"] == "HELD_FRAUD"  # a real address beside it, or quoted, hid it
+    assert "('o' changed to Cyrillic '\u043e')" in lines[7]["explanation"]
+    assert "sent from 'vrlgr0up.in', which imitates" in lines[8]["explanation"]
     from settlebot import approvals
     assert [(a["action"], a["item"]["line_no"]) for a in approvals.pending_actions(store, cfg, "cy")] == \
         [("PAY", 5), ("PAY", 6)]                                     # no payment action for a held line
@@ -458,3 +462,28 @@ def test_a_command_runs_when_its_streams_cannot_be_reconfigured(monkeypatch, oth
         cli.main(["--help"])
     assert e.value.code == 0 and "usage:" in out.getvalue()
     assert out.asked == [{"errors": "replace"}]
+
+
+def test_sender_domains_on_file_in_another_alphabet(cfg):
+    """A domain on file in punycode is also compared as its letters, and a vendor's own domain in another alphabet is
+    never held, however it is written. No sender is no check, even when the vendor's domains are missing."""
+    from settlebot.models import Decision, LineItem, Status
+    from settlebot.vendors import check_invoice
+    bank = {"account_number": "60100200300101", "ifsc": "HDFC0001234"}
+
+    def status(domains, sender):
+        master = {"V1": {"vendor_id": "V1", "legal_name": "VRL Logistics Limited", "domains": domains, "bank_account": bank}}
+        raw = {"kind": "invoice", "invoice_no": "X-1", "vendor_id": "V1", "amount_inr": 100, "bank_account": bank,
+               **({"sender_email": sender} if sender else {})}
+        item = LineItem(line_no=1, kind="invoice", date="2026-10-17", raw=raw, description="VRL Logistics Limited",
+                        amount_inr=100, vendor_id="V1", invoice_no="X-1", bank_account=bank)
+        return check_invoice(item, Decision(status=Status.VERIFIED, payee="VRL Logistics Limited"), master).status.value
+
+    assert status(["xn--mller-kva.de"], "Billing <billing@m\u00fcl1er.de>") == "HELD_FRAUD"   # imitates m\u00fcller.de
+    assert status(["xn--mller-kva.de"], "billing@m\u00fcller.de") == "VERIFIED"
+    assert status(["xn--mller-kva.de"], "billing@xn--mller-kva.de") == "VERIFIED"
+    hindi = "\u0924\u0930\u0902\u0917\u093f\u0928\u0940.\u092d\u093e\u0930\u0924"
+    assert status([hindi], "billing@xn--i1b6bvbs1b6fi.xn--h2brj9c") == "VERIFIED"   # the same domain, coded
+    assert status([hindi], f"Billing <billing@{hindi}>") == "VERIFIED"
+    assert status(["vrlgr\u043eup.in"], "billing@vrlgroup.in") == "HELD_FRAUD"      # Latin o: not the one on file
+    assert status(None, None) == status(["vrlgroup.in", None], None) == "VERIFIED"

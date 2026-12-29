@@ -56,7 +56,7 @@ def _dl_edit(a: str, b: str) -> tuple[int, str]:
                 kind = "two letters swapped"
             elif len(diff) == 1:
                 x, y = a[diff[0]], b[diff[0]]
-                kind = "one vowel changed" if x in _VOWELS and y in _VOWELS else f"{_quoted(x)} changed to {_quoted(y)}"
+                kind = "one vowel changed" if x in _VOWELS and y in _VOWELS else _change(x, y)
         elif m == n - 1:
             kind = "one letter dropped"
         elif m == n + 1:
@@ -103,52 +103,87 @@ def _compare_domains(known: str, candidate: str) -> str | None:
 
 def changed_characters(known: str, candidate: str) -> str:
     """Which characters turn `known` into `candidate`, for a hold reason: "'o' changed to '0'", "'m' changed to 'rn'",
-    "'a' changed to Cyrillic 'а'" (a letter from another alphabet is named, since it looks the same). Each change is
-    named when they are all replacements; otherwise the span from the first change to the last is. "" if equal."""
-    ops = [(known[i1:i2], candidate[j1:j2]) for op, i1, i2, j1, j2 in
-           SequenceMatcher(None, known, candidate, autojunk=False).get_opcodes() if op != "equal"]
+    "'a' changed to Cyrillic 'а'" (a letter from another alphabet is named, since it looks the same). The two are lined
+    up by the look-alike rules skeleton() uses, so 'bharti' to '8lharti' reads "'b' changed to '8' and 'h' changed to
+    'lh'"; failing that, by difflib, and then by the span from the first change to the last. "" if equal."""
+    a, b = _glyphs(known), _glyphs(candidate)
+    if [f for _, f in a] == [f for _, f in b]:
+        ops = [(x, y) for (x, _), (y, _) in zip(a, b) if x != y]
+    else:
+        ops = [(known[i1:i2], candidate[j1:j2]) for op, i1, i2, j1, j2 in
+               SequenceMatcher(None, known, candidate, autojunk=False).get_opcodes() if op != "equal"]
+        if not all(x and y for x, y in ops):
+            start = 0
+            while start < min(len(known), len(candidate)) and known[start] == candidate[start]:
+                start += 1
+            end = 0
+            while end < min(len(known), len(candidate)) - start and known[-end - 1] == candidate[-end - 1]:
+                end += 1
+            ops = [(known[start:len(known) - end], candidate[start:len(candidate) - end])] if known != candidate else []
     if not ops:
         return ""
-    if not all(a and b for a, b in ops):
-        start = 0
-        while start < min(len(known), len(candidate)) and known[start] == candidate[start]:
-            start += 1
-        end = 0
-        while end < min(len(known), len(candidate)) - start and known[-end - 1] == candidate[-end - 1]:
-            end += 1
-        ops = [(known[start:len(known) - end], candidate[start:len(candidate) - end])]
-    parts = [f"{_quoted(a)} changed to {_quoted(b)}" if a and b else f"{_quoted(b)} added" if b else
-             f"{_quoted(a)} left out" for a, b in ops]
+    parts = [_change(x, y) for x, y in ops]
     if len(parts) > 3:
         parts = parts[:3] + [f"{len(parts) - 3} more"]
     return parts[0] if len(parts) == 1 else ", ".join(parts[:-1]) + " and " + parts[-1]
 
 
-def _quoted(chars: str) -> str:
-    """'0', or Cyrillic 'а' for a letter that isn't Latin (it looks like one)."""
-    scripts = sorted({unicodedata.name(c, "").split(" ")[0].capitalize() for c in chars if not c.isascii()}
-                     - {"", "Latin"})
-    return " ".join([*scripts, f"'{chars}'"])
+def _glyphs(text: str) -> list[tuple[str, str]]:
+    """The text as the units skeleton() folds, each with what it folds to: 'arnazon' -> a, rn (m), a, z, o, n."""
+    def fold(c: str) -> str:
+        return unicodedata.normalize("NFKC", c).lower().translate(_CYRILLIC)
+    multi, out, i = dict(_MULTI), [], 0
+    while i < len(text):
+        pair = fold(text[i:i + 2]) if i + 1 < len(text) else ""
+        if pair in multi:
+            out.append((text[i:i + 2], multi[pair].translate(_SINGLE)))
+            i += 2
+        else:
+            out.append((text[i], fold(text[i]).translate(_SINGLE)))
+            i += 1
+    return out
 
 
-# A sender's domain in letters and digits of any alphabet: email_domain's pattern takes only Latin ones, so it finds
-# nothing in 'billing@vrlgrоup.in' (a Cyrillic о). The ending is letters, or punycode (xn--p1ai).
-_ANY_SCRIPT_DOMAIN = re.compile(r"@((?:[^\W_]|[.\-])+\.(?:xn--[a-z0-9\-]+|[^\W\d_]{2,}))", re.IGNORECASE)
+def _change(was: str, now: str) -> str:
+    """"'o' changed to Cyrillic 'о'": a side's alphabet is named when the two sides' alphabets differ."""
+    sa, sb = _scripts(was), _scripts(now)
+    show = (lambda s, chars: " ".join([*s, f"'{chars}'"])) if sa != sb else (lambda s, chars: f"'{chars}'")
+    return f"{show(sa, was)} changed to {show(sb, now)}"
+
+
+def _scripts(chars: str) -> list[str]:
+    """The alphabets of the letters in `chars` that aren't Latin: ['Cyrillic'] for 'а'."""
+    return sorted({unicodedata.name(c, "").split(" ")[0].capitalize() for c in chars if not c.isascii()} - {"", "Latin"})
+
+
+# Dots that IDNA reads as dots in a domain: the ideographic and full-width full stops.
+_IDN_DOTS = str.maketrans({"\u3002": ".", "\uff0e": ".", "\uff61": "."})
+
+
+def _domain_at(text: str) -> str | None:
+    """The domain at the start of `text`: letters, digits and marks of any alphabet, hyphens and dots, ending in a
+    label of 2 or more letters (any alphabet) or a punycode label (xn--…); None when there is none."""
+    end = 0
+    while end < len(text) and (text[end] in ".-" or unicodedata.category(text[end])[0] in "LNM"):
+        end += 1
+    domain = text[:end].rstrip(".").lower()
+    labels = domain.split(".")
+    ok = len(labels) > 1 and all(labels) and (labels[-1].startswith("xn--") or (
+        len(labels[-1]) >= 2 and all(unicodedata.category(c)[0] in "LM" for c in labels[-1])))
+    return domain if ok else None
 
 
 def sender_domains(value: str | None) -> list[tuple[str, str]]:
-    """Every form of a sender address's domain to compare with the vendor's domains on file, as (domain, as written),
-    email_domain's form first so that it is checked exactly as before. The other forms can only find more: the
-    domain in any alphabet ('vrlgrоup.in', with a Cyrillic о), and a punycode domain ('xn--vrlgrup-ejg.in', the
-    coded form a mail header carries) as the letters it stands for ('vrlgrоup.in')."""
+    """The domain of every address in a sender field, as (domain, as written), for what email_domain misses: it reads
+    the first address in Latin letters only, so 'billing@vrlgrоup.in' (a Cyrillic о) gives no domain, and a second
+    address, or a real one quoted in the display name, hides the one that imitates. Here every address is read in any
+    alphabet, and a punycode domain ('xn--vrlgrup-ejg.in', the coded form a mail header carries) also as the letters
+    it stands for ('vrlgrоup.in'). A field with no @ is read as a bare domain."""
     if not value:
         return []
-    found = _ANY_SCRIPT_DOMAIN.search(value)
-    forms: list[tuple[str, str]] = []
-    for domain in (email_domain(value), found.group(1).lower() if found else None):
-        if domain:
-            forms += [(domain, domain), (from_punycode(domain), domain)]
-    return list(dict.fromkeys(forms))
+    text = value.translate(_IDN_DOTS)
+    found = [d for d in ([_domain_at(p) for p in text.split("@")[1:]] if "@" in text else [_domain_at(text.strip())]) if d]
+    return list(dict.fromkeys([(d, d) for d in found] + [(from_punycode(d), d) for d in found]))
 
 
 def from_punycode(domain: str) -> str:

@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import Any
 
 from .entities import canonical
-from .lookalike import compare_domains, compare_names, core_name, sender_domains
+from .lookalike import compare_domains, compare_names, core_name, email_domain, from_punycode, sender_domains
 from .models import Decision, LineItem, Status
 from .pii_guard import mask_account
 from .registry_ids import compact, gstin_problem, mask_pan, pan_of_gstin, pan_problem, state_of_gstin
@@ -257,21 +257,28 @@ def check_invoice(item: LineItem, decision: Decision, master: dict[str, dict[str
     if vendor is not None and found:
         decision.extra["vendor_found_by"] = "gstin"
 
-    # Sender domain that imitates the vendor's domain on file. Its first form is checked exactly as it always was;
-    # the others (letters of any alphabet, a punycode domain as the letters it stands for) can only add a hold.
-    senders = sender_domains(item.raw.get("sender_email") or item.raw.get("vendor_email") or item.raw.get("sender_domain"))
-    known = [d.lower() for d in vendor.get("domains", [])] if vendor is not None else []
-    if vendor is not None and known:
-        for n, (sender, written) in enumerate(senders):
-            if sender in known or any(sender.endswith("." + k) for k in known):
-                break  # the vendor's own domain
-            for k in known:
+    # Sender domain that imitates the vendor's domain on file. email_domain's form comes first and is checked exactly as
+    # it always was, against the domains as on file. The others (every address in the field, read in any alphabet, a
+    # punycode domain as the letters it stands for, compared with the domains on file read the same way) can only add
+    # a hold. A form on file is the vendor's own and is not compared.
+    value = item.raw.get("sender_email") or item.raw.get("vendor_email") or item.raw.get("sender_domain")
+    first = email_domain(value)
+    senders = ([(first, first)] if first else []) + sender_domains(value)
+    if vendor is not None and senders:
+        raw = [d.lower() for d in vendor.get("domains", [])]
+        known = list(dict.fromkeys([(k, k) for k in raw] + [(from_punycode(k), k) for k in raw]))
+        for n, (sender, written) in enumerate(senders if raw else []):
+            pool = [(k, k) for k in raw] if n == 0 and first else known  # email_domain's form: domains as on file
+            if any(sender == k or sender.endswith("." + k) for k, _ in pool):
+                continue
+            for k, k_written in pool:
                 why = compare_domains(k, sender)
                 if why:
                     shown = f"'{sender}'," if written == sender else f"'{written}', the coded form of '{sender}',"
+                    kept = f"'{k}'" if k_written == k else f"'{k_written}' ('{k}')"
                     return _hold_fraud(decision, (
                         f"The invoice was sent from {shown} which imitates {vendor['vendor_id']}'s domain on file "
-                        f"'{k}' ({why}). Payment blocked; confirm with the vendor through a contact on file."),
+                        f"{kept} ({why}). Payment blocked; confirm with the vendor through a contact on file."),
                         lookalike_domain=sender, domain_on_file=k, lookalike_reason=why)
             if n == 0:
                 decision.extra["sender_domain_not_on_file"] = sender
