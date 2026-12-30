@@ -1,4 +1,7 @@
-from settlebot.lookalike import compare_domains, compare_names, email_domain, sender_domains
+import re
+
+from settlebot.confusables import LOOKS_LATIN
+from settlebot.lookalike import compare_domains, compare_names, email_domain, imitated_word, sender_domains, skeleton
 
 
 def test_domain_lookalikes_are_named():
@@ -93,3 +96,67 @@ def test_every_address_in_a_sender_field_is_read_in_any_alphabet():
     for value in ("Accounts <ap@vrllogistics.com>", "ap@billing.vrllogistics.co.in", "AP@VRLGR0UP.IN", "vrlgroup.in",
                   "ap@vrl-logistics.com>"):
         assert sender_domains(value) == [(email_domain(value),) * 2], value      # Latin letters, one address: the same
+
+
+def test_a_letter_of_any_alphabet_that_looks_latin_is_read_as_latin():
+    """Only Cyrillic letters were read as the Latin letters they look like. A domain with two Greek letters
+    ('vrlgrουp.in') or an Armenian, Devanagari or look-alike Latin one passed as unrelated, so the invoice was
+    payable; one such letter was caught only as a one-letter edit. Unicode's confusables now say what looks Latin."""
+    k = "vrlgroup.in"
+    assert compare_domains(k, "vrlgr\u03bf\u03c5p.in") == "'o' changed to Greek '\u03bf' and 'u' changed to Greek '\u03c5'"
+    assert compare_domains(k, "vrlgr\u0585\u057dp.in") == \
+        "'o' changed to Armenian '\u0585' and 'u' changed to Armenian '\u057d'"
+    assert compare_domains(k, "vrlgr\u0966\u0966p.in") is None                # two ० look like oo, not ou
+    assert compare_domains(k, "vrlgr\u0966up.in") == "'o' changed to Devanagari '\u0966'"
+    assert compare_domains(k, "vrl\u0261r\u03bfup.in") == \
+        "'g' changed to '\u0261' (Latin small letter script g) and 'o' changed to Greek '\u03bf'"
+    assert compare_domains("hdfc.com", "\u0570dfc.com") == "'h' changed to Armenian '\u0570'"
+    assert compare_domains(k, "mail.vrlgr\u03bf\u03c5p.in") is not None       # behind a subdomain too
+    assert compare_domains(k, "\u03b5\u03bb\u03bb\u03ac\u03b4\u03b1.gr") is None          # Greek, unrelated
+    assert compare_domains("taranginifreight.in", "\u0924\u0930\u0902\u0917\u093f\u0923\u0940.\u092d\u093e\u0930\u0924") is None
+    assert compare_domains(k, "vrlgr\u043e\u0443p.in") is None                  # Cyrillic у looks like y: not ou
+
+
+def test_a_name_in_letters_that_look_latin_is_held_and_says_which():
+    """'VRL LΟGΙSΤΙCS' (four Greek capitals) passed as unrelated, past the two-letter edit limit, and a name caught by
+    its look said only "look-alike characters in the name", not which. Names are compared as written too, since
+    canonical() puts them in capitals, where a Greek ν (looks like v) and Ν (looks like N) are one letter."""
+    alike = "look-alike characters in the name: "
+    assert compare_names("VRL Logistics Limited", "VRL L\u039fG\u0399S\u03a4\u0399CS LIMITED") == alike + \
+        "'O' changed to Greek '\u039f', 'I' changed to Greek '\u0399' twice and 'T' changed to Greek '\u03a4'"
+    assert compare_names("TCI Express Limited", "TCI \u0395\u03a7\u03a1RESS LIMITED") == alike + \
+        "'E' changed to Greek '\u0395', 'X' changed to Greek '\u03a7' and 'P' changed to Greek '\u03a1'"
+    assert compare_names("Navkar Roadways", "\u039da\u03bdkar Roadways") == \
+        alike + "'N' changed to Greek '\u039d' and 'v' changed to Greek '\u03bd'"
+    assert compare_names("VRL Logistics Limited", "VRL L0GISTICS LIMITED") == alike + "'o' changed to '0'"
+    assert compare_names("Tarangini Freight Private Limited", "T\u0430rangini Freight Pvt Ltd") == \
+        alike + "'a' changed to Cyrillic '\u0430'"
+    assert compare_names("VRL Logistics Limited", "VRL LOGISTICS LTD") is None              # case and form only
+    assert compare_names("Bharti Airtel Limited", "BHARTI AIRTEI LIMITED") == alike + "'l' changed to 'I'"   # as written
+    assert compare_names("Clove Dental", "Dove Dental") == alike + "'Cl' changed to 'D'"
+    hindi = "\u0936\u0930\u094d\u092e\u093e \u091f\u094d\u0930\u0947\u0921\u0930\u094d\u0938"
+    assert compare_names("Sharma Traders", hindi) is None
+    assert imitated_word("Swiggy", "SW\u0399GG\u03a5", "") == ("SW\u0399GG\u03a5", "SWIGGY")   # a descriptor word
+
+
+def test_the_letters_read_before_read_the_same():
+    """The hand-made Cyrillic table keeps its readings, in capitals too, and Latin letters fold as they did, so
+    nothing held before passes now. Every character in the table is outside ASCII and reads as Latin letters or
+    digits."""
+    cyrillic = {"а": "a", "ь": "b", "с": "c", "ԁ": "d", "е": "e", "ԍ": "g", "һ": "h", "і": "i", "ј": "j", "к": "k",
+                "ӏ": "l", "м": "m", "о": "o", "р": "p", "ԛ": "q", "ѕ": "s", "т": "t", "ѵ": "v", "ԝ": "w", "х": "x",
+                "у": "y"}
+    for letter, latin in cyrillic.items():
+        assert skeleton(letter) == skeleton(letter.upper()) == skeleton(latin), letter
+    for text, folded in (("arnazon", "amazon"), ("vr1gr0up", "vrlgrovp"), ("cloudco", "dovdco"), ("SW1GGY", "swlggy")):
+        assert skeleton(text) == folded
+    # The old reading still counts: next to an i for l, a letter read as Latin now (η) would have changed the result.
+    assert compare_domains("i\u03b7di\u03b7go.in", "l\u03b7dl\u03b7go.in") == "'i' changed to 'l' twice"
+    # Lined up letter by letter only when each changed letter looks like the one it replaced.
+    assert compare_domains("wellclinic.in", "vvelldinic.in") == "'w' changed to 'vv' and 'cl' changed to 'd'"
+    chars = "".join(LOOKS_LATIN.values())
+    assert len(chars) == len(set(chars)) > 600 and not any(c.isascii() for c in chars)
+    assert all(re.fullmatch(r"[a-z0-9]+", latin) for latin in LOOKS_LATIN)
+    for char, latin in (("\u03bf", "o"), ("\u0570", "h"), ("\u0261", "g"), ("\u0966", "o"), ("\u13aa", "a"),
+                        ("\u0131", "i"), ("\u0395", "e"), ("\u03bd", "v"), ("\u039d", "n")):
+        assert char in LOOKS_LATIN[latin], (char, latin)

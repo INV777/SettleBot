@@ -276,6 +276,33 @@ def test_a_lookalike_sender_domain_in_cyrillic_or_punycode_is_blocked(tmp_path, 
         [("PAY", 5), ("PAY", 6)]                                     # no payment action for a held line
 
 
+def test_a_lookalike_in_greek_armenian_or_look_alike_latin_letters_is_blocked(tmp_path, cfg):
+    """Regression: only Cyrillic letters were read as the Latin letters they look like. A sender address with two Greek
+    letters (billing@vrlgrουp.in), two Armenian ones, a Latin script ɡ beside a Greek ο, or their punycode, and a vendor
+    name in four Greek capitals under an unknown vendor ID, were VERIFIED and payable."""
+    rows = json.loads(INVOICES.read_text(encoding="utf-8"))
+    real = rows[0]                                                                # V001, bank details on file
+    senders = ["billing@vrlgr\u03bf\u03c5p.in", "billing@xn--vrlgrp-m0e2c.in", "billing@vrlgr\u0585\u057dp.in",
+               "Billing <billing@vrl\u0261r\u03bfup.in>", "accounts@vrlgroup.in"]
+    batch = [dict(real, invoice_no=f"GR-{n}", sender_email=s) for n, s in enumerate(senders, 1)]
+    batch.append(dict(rows[5], invoice_no="GR-6", description="VRL L\u039fG\u0399S\u03a4\u0399CS LIMITED",
+                      vendor_name="VRL L\u039fG\u0399S\u03a4\u0399CS LIMITED"))   # V777, not in the master
+    store = run_fake(tmp_path, cfg, run_id="gr", input_path=_batch(tmp_path, batch))
+    lines = {r["line"]: r for r in build_report(store, "gr")["lines"]}
+    greek = "'o' changed to Greek '\u03bf' and 'u' changed to Greek '\u03c5'"
+    for n, why in ((1, greek), (2, greek), (3, "'o' changed to Armenian '\u0585' and 'u' changed to Armenian '\u057d'"),
+                   (4, "'g' changed to '\u0261' (Latin small letter script g) and 'o' changed to Greek '\u03bf'")):
+        assert lines[n]["status"] == "HELD_FRAUD", senders[n - 1]
+        assert f"imitates V001's domain on file 'vrlgroup.in' ({why}" in lines[n]["explanation"]
+    assert "sent from 'xn--vrlgrp-m0e2c.in', the coded form of 'vrlgr\u03bf\u03c5p.in', which imitates" in lines[2]["explanation"]
+    assert lines[5]["status"] == "VERIFIED"                                       # the vendor's own domain
+    assert lines[6]["status"] == "HELD_FRAUD"
+    assert "imitates vendor V001 'VRL Logistics Limited' (look-alike characters in the name: 'O' changed to Greek " \
+        "'\u039f', 'I' changed to Greek '\u0399' twice and 'T' changed to Greek '\u03a4')" in lines[6]["explanation"]
+    from settlebot import approvals
+    assert [(a["action"], a["item"]["line_no"]) for a in approvals.pending_actions(store, cfg, "gr")] == [("PAY", 5)]
+
+
 def test_unverified_descriptor_that_resembles_known_payee_says_so(tmp_path, cfg):
     p = tmp_path / "lines.json"
     p.write_text(json.dumps([

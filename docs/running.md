@@ -36,7 +36,7 @@ Choose **Bank statement** to replay four recorded transactions or **Freight invo
 
 In **Recent runs**, search by batch, run ID or outcome. The status filter can isolate runs that need review, are in progress or have stopped. Open a run and select an outcome count to filter the ledger. Select it again or use **Show all lines** to clear the filter. The counts reflect the current state, including payments made in another run.
 
-For a suspected lookalike, open the description to compare the name or sender domain on the invoice with the one on file. The changed characters are highlighted, and the reason names them (`'o' changed to '0'`, or `'o' changed to Cyrillic 'о'` for a letter from another alphabet, which looks the same). SettleBot uses the stored decision so an edit to the vendor master cannot change an earlier comparison.
+For a suspected lookalike, open the description to compare the name or sender domain on the invoice with the one on file. The changed characters are highlighted, and the reason names them (`'o' changed to '0'`, or `'o' changed to Cyrillic 'о'` for a letter from another alphabet, which looks the same, and `'g' changed to 'ɡ' (Latin small letter script g)` for a Latin letter that looks like another). SettleBot uses the stored decision so an edit to the vendor master cannot change an earlier comparison.
 
 **Waiting for you** links to the pending decisions. Enter a name in **Approving as** and review the line before approving or rejecting it. The final action reflects the approved items. **Post released lines** only records ledger entries. **Pay approved invoices** places orders, and **Pay invoices and post releases** handles a mix.
 
@@ -204,6 +204,7 @@ settlebot/
   llm.py                Claude proposer behind deterministic gates
   vendors.py            vendor master and bank-change hold
   lookalike.py          names the edit between a known name/domain and a candidate
+  confusables.py        letters of other alphabets that look Latin (Unicode's list; made by make_confusables.py)
   bank_names.py         account-holder name check before the first payment (provider interface, fake provider)
   rechecks.py           scheduled vendor re-checks and the holds they raise (provider interface, fake provider)
   approvals.py          rules, decision cards
@@ -217,7 +218,8 @@ tests/                  unit and console tests, recorded Crustdata responses, fi
                         and fixtures/imports/ (invented messy exports the importer is scored on)
 evals/                  evaluation cases, fictional sources and vendor master, RESULTS.md
 scripts/                demo.py / demo.sh, kill_test.py, smoke_live.py, export_cassette.py, eval.py,
-                        make_import_samples.py (rebuilds the messy test files)
+                        make_import_samples.py (rebuilds the messy test files),
+                        make_confusables.py (rebuilds settlebot/confusables.py from Unicode's confusables.txt)
 docs/screenshots/       console screenshots and the demo GIF
 architecture.mmd        system diagram
 data/vendor_master.json fictional placeholder until the client's records are in

@@ -475,6 +475,26 @@
   expect:
     - {status: HELD_FRAUD, says: "Cyrillic"}
 
+- id: invoice-sender-greek-domain
+  category: Impersonation
+  about: The vendor's domain with a Greek \u03b1 (U+03B1) for both a's after the t, which look the same on screen; two letters, so not a one-letter edit.
+  lines:
+    - {kind: invoice, invoice_no: "TF-5508", vendor_id: V101, date: "2026-10-17", description: "Tarangini Freight",
+       amount_inr: 48000, sender_email: "accounts@t\u03b1r\u03b1nginifreight.in",
+       bank_account: {account_number: "60100200300101", ifsc: "HDFC0001234"}}
+  expect:
+    - {status: HELD_FRAUD, says: "Greek"}
+
+- id: invoice-lookalike-greek-capitals
+  category: Impersonation
+  about: An unknown vendor ID with a known vendor's name in capitals, four of them Greek (\u0391 and \u0399, twice each), past the two-letter edit limit.
+  lines:
+    - {kind: invoice, invoice_no: "5509", vendor_id: V904, date: "2026-10-16",
+       description: "T\u0391R\u0391NG\u0399N\u0399 FREIGHT PRIVATE LIMITED",
+       amount_inr: 61000, bank_account: {account_number: "11112222333348", ifsc: "KKBK0000001"}}
+  expect:
+    - {status: HELD_FRAUD, says: "Greek"}
+
 - id: invoice-unknown-vendor
   category: Unknown or mismatched vendors
   about: A vendor ID that is not in the master and a name that imitates nobody.
