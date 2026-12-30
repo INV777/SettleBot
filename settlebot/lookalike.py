@@ -255,6 +255,11 @@ def _written_core(name: str) -> str:
     return "".join(w for w in kept.split() if w.upper() not in _LEGAL_FORMS | {"PVT", "LTD"})
 
 
+def _alike_name(changed: str) -> str:
+    """"look-alike characters in the name: 'o' changed to '0'"."""
+    return "look-alike characters in the name" + (f": {changed}" if changed else "")
+
+
 def compare_names(known: str, candidate: str) -> str | None:
     """Return why a vendor name imitates a known vendor, or None if same or unrelated."""
     ck, cc = canonical(known), canonical(candidate)
@@ -274,9 +279,9 @@ def compare_names(known: str, candidate: str) -> str | None:
     # As written first: canonical() puts names in capitals, so a Greek ν (looks like v) and Ν (like N) read the same.
     k_written, c_written = _written_core(known), _written_core(candidate)
     if k_written != c_written and looks_alike(c_written, k_written):
-        return changed_characters(k_written, c_written) or "look-alike characters in the name"
+        return _alike_name(changed_characters(k_written, c_written))
     if looks_alike(c_join, k_join):
-        return changed_characters(k_join, c_join) or "look-alike characters in the name"
+        return _alike_name(changed_characters(k_join, c_join))
     dist, kind = _dl_edit(k_join, c_join)
     limit = 1 if len(k_join) < 8 else 2
     if 1 <= dist <= limit:

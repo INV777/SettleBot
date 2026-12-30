@@ -119,19 +119,21 @@ def test_a_letter_of_any_alphabet_that_looks_latin_is_read_as_latin():
 
 def test_a_name_in_letters_that_look_latin_is_held_and_says_which():
     """'VRL LΟGΙSΤΙCS' (four Greek capitals) passed as unrelated, past the two-letter edit limit, and a name caught by
-    its look said only "look-alike characters in the name". Names are compared as written too, since canonical() puts
-    them in capitals, where a Greek ν (looks like v) and Ν (looks like N) are one letter."""
-    assert compare_names("VRL Logistics Limited", "VRL L\u039fG\u0399S\u03a4\u0399CS LIMITED") == \
+    its look said only "look-alike characters in the name", not which. Names are compared as written too, since
+    canonical() puts them in capitals, where a Greek ν (looks like v) and Ν (looks like N) are one letter."""
+    alike = "look-alike characters in the name: "
+    assert compare_names("VRL Logistics Limited", "VRL L\u039fG\u0399S\u03a4\u0399CS LIMITED") == alike + \
         "'O' changed to Greek '\u039f', 'I' changed to Greek '\u0399' twice and 'T' changed to Greek '\u03a4'"
-    assert compare_names("TCI Express Limited", "TCI \u0395\u03a7\u03a1RESS LIMITED") == \
+    assert compare_names("TCI Express Limited", "TCI \u0395\u03a7\u03a1RESS LIMITED") == alike + \
         "'E' changed to Greek '\u0395', 'X' changed to Greek '\u03a7' and 'P' changed to Greek '\u03a1'"
     assert compare_names("Navkar Roadways", "\u039da\u03bdkar Roadways") == \
-        "'N' changed to Greek '\u039d' and 'v' changed to Greek '\u03bd'"
-    assert compare_names("VRL Logistics Limited", "VRL L0GISTICS LIMITED") == "'o' changed to '0'"
+        alike + "'N' changed to Greek '\u039d' and 'v' changed to Greek '\u03bd'"
+    assert compare_names("VRL Logistics Limited", "VRL L0GISTICS LIMITED") == alike + "'o' changed to '0'"
     assert compare_names("Tarangini Freight Private Limited", "T\u0430rangini Freight Pvt Ltd") == \
-        "'a' changed to Cyrillic '\u0430'"
+        alike + "'a' changed to Cyrillic '\u0430'"
     assert compare_names("VRL Logistics Limited", "VRL LOGISTICS LTD") is None              # case and form only
-    assert compare_names("Sharma Traders", "\u0936\u0930\u094d\u092e\u093e \u091f\u094d\u0930\u0947\u0921\u0930\u094d\u0938") is None
+    hindi = "\u0936\u0930\u094d\u092e\u093e \u091f\u094d\u0930\u0947\u0921\u0930\u094d\u0938"
+    assert compare_names("Sharma Traders", hindi) is None
     assert imitated_word("Swiggy", "SW\u0399GG\u03a5", "") == ("SW\u0399GG\u03a5", "SWIGGY")   # a descriptor word
 
 

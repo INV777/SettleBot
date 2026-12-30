@@ -1,10 +1,10 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 238" role="img" aria-label="72 evaluation cases. 125 of 125 lines correct, 0 unresolved, 0 wrong, 0 unsafe.">
-  <title>72 evaluation cases. 125 of 125 lines correct, 0 unresolved, 0 wrong, 0 unsafe.</title>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 238" role="img" aria-label="74 evaluation cases. 127 of 127 lines correct, 0 unresolved, 0 wrong, 0 unsafe.">
+  <title>74 evaluation cases. 127 of 127 lines correct, 0 unresolved, 0 wrong, 0 unsafe.</title>
   <rect width="1200" height="238" rx="24" fill="#101421"/>
   <g font-family="system-ui, sans-serif" fill="#f4f5ff">
     <text x="42" y="48" font-size="16" letter-spacing="3" fill="#b6bdff">OFFLINE EVALUATION</text>
-    <text x="40" y="132" font-size="76" font-weight="700">125 / 125</text>
-    <text x="43" y="178" font-size="23">lines correct across 72 cases</text>
+    <text x="40" y="132" font-size="76" font-weight="700">127 / 127</text>
+    <text x="43" y="178" font-size="23">lines correct across 74 cases</text>
     <text x="43" y="211" font-size="17" fill="#b5c1d5">0 unresolved · 0 wrong · 0 unsafe</text>
   </g>
   <g fill="#5aebcd">
@@ -50,6 +50,7 @@
     <circle cx="1114" cy="83" r="5.5"/>
     <circle cx="1130" cy="83" r="5.5"/>
     <circle cx="1146" cy="83" r="5.5"/>
+    <circle cx="1162" cy="83" r="5.5"/>
     <circle cx="490" cy="117" r="5.5"/>
     <circle cx="506" cy="117" r="5.5"/>
     <circle cx="522" cy="117" r="5.5"/>
@@ -92,6 +93,7 @@
     <circle cx="1114" cy="117" r="5.5"/>
     <circle cx="1130" cy="117" r="5.5"/>
     <circle cx="1146" cy="117" r="5.5"/>
+    <circle cx="1162" cy="117" r="5.5"/>
     <circle cx="490" cy="151" r="5.5"/>
     <circle cx="506" cy="151" r="5.5"/>
     <circle cx="522" cy="151" r="5.5"/>

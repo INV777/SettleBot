@@ -297,7 +297,8 @@ def test_a_lookalike_in_greek_armenian_or_look_alike_latin_letters_is_blocked(tm
     assert "sent from 'xn--vrlgrp-m0e2c.in', the coded form of 'vrlgr\u03bf\u03c5p.in', which imitates" in lines[2]["explanation"]
     assert lines[5]["status"] == "VERIFIED"                                       # the vendor's own domain
     assert lines[6]["status"] == "HELD_FRAUD"
-    assert "imitates vendor V001 'VRL Logistics Limited' ('O' changed to Greek '\u039f'" in lines[6]["explanation"]
+    assert "imitates vendor V001 'VRL Logistics Limited' (look-alike characters in the name: 'O' changed to Greek " \
+        "'\u039f', 'I' changed to Greek '\u0399' twice and 'T' changed to Greek '\u03a4')" in lines[6]["explanation"]
     from settlebot import approvals
     assert [(a["action"], a["item"]["line_no"]) for a in approvals.pending_actions(store, cfg, "gr")] == [("PAY", 5)]
 
