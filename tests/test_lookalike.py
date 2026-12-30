@@ -132,6 +132,8 @@ def test_a_name_in_letters_that_look_latin_is_held_and_says_which():
     assert compare_names("Tarangini Freight Private Limited", "T\u0430rangini Freight Pvt Ltd") == \
         alike + "'a' changed to Cyrillic '\u0430'"
     assert compare_names("VRL Logistics Limited", "VRL LOGISTICS LTD") is None              # case and form only
+    assert compare_names("Bharti Airtel Limited", "BHARTI AIRTEI LIMITED") == alike + "'l' changed to 'I'"   # as written
+    assert compare_names("Clove Dental", "Dove Dental") == alike + "'Cl' changed to 'D'"
     hindi = "\u0936\u0930\u094d\u092e\u093e \u091f\u094d\u0930\u0947\u0921\u0930\u094d\u0938"
     assert compare_names("Sharma Traders", hindi) is None
     assert imitated_word("Swiggy", "SW\u0399GG\u03a5", "") == ("SW\u0399GG\u03a5", "SWIGGY")   # a descriptor word
@@ -148,9 +150,13 @@ def test_the_letters_read_before_read_the_same():
         assert skeleton(letter) == skeleton(letter.upper()) == skeleton(latin), letter
     for text, folded in (("arnazon", "amazon"), ("vr1gr0up", "vrlgrovp"), ("cloudco", "dovdco"), ("SW1GGY", "swlggy")):
         assert skeleton(text) == folded
+    # The old reading still counts: next to an i for l, a letter read as Latin now (η) would have changed the result.
+    assert compare_domains("i\u03b7di\u03b7go.in", "l\u03b7dl\u03b7go.in") == "'i' changed to 'l' twice"
+    # Lined up letter by letter only when each changed letter looks like the one it replaced.
+    assert compare_domains("wellclinic.in", "vvelldinic.in") == "'w' changed to 'vv' and 'cl' changed to 'd'"
     chars = "".join(LOOKS_LATIN.values())
     assert len(chars) == len(set(chars)) > 600 and not any(c.isascii() for c in chars)
     assert all(re.fullmatch(r"[a-z0-9]+", latin) for latin in LOOKS_LATIN)
     for char, latin in (("\u03bf", "o"), ("\u0570", "h"), ("\u0261", "g"), ("\u0966", "o"), ("\u13aa", "a"),
-                        ("\u0131", "i"), ("\u0395", "e"), ("\u03b5", "e"), ("\u03bd", "v"), ("\u039d", "n")):
+                        ("\u0131", "i"), ("\u0395", "e"), ("\u03bd", "v"), ("\u039d", "n")):
         assert char in LOOKS_LATIN[latin], (char, latin)

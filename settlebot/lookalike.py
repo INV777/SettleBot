@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import re
 import unicodedata
+from collections import Counter
 from difflib import SequenceMatcher
 
 from .confusables import LOOKS_LATIN
@@ -31,24 +32,37 @@ _LEGAL_FORMS = {"LIMITED", "PRIVATE", "LLP", "SARL", "LLC", "INC", "GMBH", "PLC"
 
 def _latin(text: str) -> str:
     """Each letter that looks Latin as that letter, in small letters: a capital as written (Greek Η is H), then the
-    small letters (Greek η, whose capital is H, and ο), so 'VRLGRΟUP' and 'vrlgrουp' both read 'vrlgroup'."""
+    small letters (Greek ο), so 'VRLGRΟUP' and 'vrlgrουp' both read 'vrlgroup'."""
     return unicodedata.normalize("NFKC", text).translate(_TO_LATIN).lower().translate(_TO_LATIN)
 
 
 def skeleton(text: str) -> str:
-    """Fold a string to how it looks: lowercase, letters of other alphabets that look Latin to Latin, confusables
-    merged."""
-    s = _latin(text)
+    """Fold a string to how it looks: lowercase, letters of other alphabets that look Latin to Latin, single look-alikes
+    (0 for o, i and 1 for l), then pairs that look like one letter (rn for m). Single letters come first because
+    Unicode reads every letter like I as l (Greek Ι, Cyrillic І), which the pairs merge ('lc' is k): read after the
+    pairs, as it was, an i was l only where no pair could take it, so 'LΟGΙSΤΙCS' and 'Logistics' read apart."""
+    s = _latin(text).translate(_SINGLE)
+    for a, b in _MULTI:
+        s = s.replace(a, b)
+    return s
+
+
+def _skeleton_before(text: str) -> str:
+    """skeleton() as it was before Unicode's list: lowercase, the Cyrillic letters above, confusables merged. Still one
+    of the readings, so nothing it found alike passes now ('iηdiηgo' and 'lηdlηgo' are alike here, as η stays η)."""
+    s = unicodedata.normalize("NFKC", text).lower().translate(_CYRILLIC)
     for a, b in _MULTI:
         s = s.replace(a, b)
     return s.translate(_SINGLE)
 
 
 def looks_alike(a: str, b: str) -> bool:
-    """Whether two strings look the same, read as written, in small letters or in capitals. Each reading counts because
-    names are compared in capitals (canonical) and domains in small letters, and a few letters change their look with
-    their case: a Greek ν looks like v, its capital Ν like N; a Greek υ like u, Υ like Y."""
-    return any(skeleton(x) == skeleton(y) for x, y in ((a, b), (a.lower(), b.lower()), (a.upper(), b.upper())))
+    """Whether two strings look the same, read as written, in small letters or in capitals (or as skeleton() read them
+    before Unicode's list). Each reading counts because names are compared in capitals (canonical) and domains in small
+    letters, and a few letters change their look with their case: a Greek ν looks like v, its capital Ν like N; a Greek
+    υ like u, Υ like Y."""
+    return any(skeleton(x) == skeleton(y) for x, y in ((a, b), (a.lower(), b.lower()), (a.upper(), b.upper()))) \
+        or _skeleton_before(a) == _skeleton_before(b)
 
 
 def _dl_edit(a: str, b: str) -> tuple[int, str]:
@@ -123,15 +137,20 @@ def changed_characters(known: str, candidate: str) -> str:
     """Which characters turn `known` into `candidate`, for a hold reason: "'o' changed to '0'", "'m' changed to 'rn'",
     "'a' changed to Cyrillic 'а'" (a letter from another alphabet is named, since it looks the same). The two are lined
     up by the look-alike rules skeleton() uses, so 'bharti' to '8lharti' reads "'b' changed to '8' and 'h' changed to
-    'lh'"; failing that, letter by letter when both are as long, then by difflib, and then by the span from the first
-    change to the last. "" if equal. Lined up, a letter that only changed case is no change, and the known letter is
-    shown in the candidate's capital ("'O' changed to Greek 'Ο'" for 'Logistics' and 'LΟGISTICS'). The same change
-    made again is counted ("… twice")."""
+    'lh'"; failing that, letter by letter when both are as long and each changed letter looks like the one it
+    replaced, then by difflib, and then by the span from the first change to the last. "" if equal. Lined up, a letter
+    that only changed case is no change, and a letter replaced by a capital of another alphabet is shown as a capital
+    ("'O' changed to Greek 'Ο'" for 'Logistics' and 'LΟGISTICS'). The same change made again is counted ("… twice")."""
     a, b = _glyphs(known), _glyphs(candidate)
-    lined_up = [f for _, f in a] == [f for _, f in b]
-    if lined_up or len(known) == len(candidate):
-        pairs = [(x, y) for (x, _), (y, _) in zip(a, b)] if lined_up else list(zip(known, candidate))
-        ops = [(x.upper() if y.isupper() else x, y) for x, y in pairs if x.lower() != y.lower()]
+    pairs = [(x, y) for (x, _), (y, _) in zip(a, b)] if [f for _, f in a] == [f for _, f in b] else []
+    pairs = [p for x, y in pairs for p in (zip(x, y) if len(x) == len(y) > 1 else [(x, y)])]  # 'ic' to 'ΙC': I to Ι
+    if not pairs and len(known) == len(candidate):
+        pairs = list(zip(known, candidate))
+        if not all(looks_alike(x, y) for x, y in pairs if x.lower() != y.lower()):
+            pairs = []
+    if pairs:
+        ops = [(x.upper() if len(x) == 1 and y.isupper() and not y.isascii() else x, y) for x, y in pairs
+               if x.lower() != y.lower()]
     else:
         ops = [(known[i1:i2], candidate[j1:j2]) for op, i1, i2, j1, j2 in
                SequenceMatcher(None, known, candidate, autojunk=False).get_opcodes() if op != "equal"]
@@ -145,8 +164,7 @@ def changed_characters(known: str, candidate: str) -> str:
             ops = [(known[start:len(known) - end], candidate[start:len(candidate) - end])] if known != candidate else []
     if not ops:
         return ""
-    times = {op: ops.count(op) for op in ops}
-    parts = [_change(x, y) + ("" if n == 1 else " twice" if n == 2 else f" {n} times") for (x, y), n in times.items()]
+    parts = [_change(x, y) + ("" if n == 1 else " twice" if n == 2 else f" {n} times") for (x, y), n in Counter(ops).items()]
     if len(parts) > 3:
         parts = parts[:3] + [f"{len(parts) - 3} more"]
     return parts[0] if len(parts) == 1 else ", ".join(parts[:-1]) + " and " + parts[-1]
@@ -157,13 +175,13 @@ def _glyphs(text: str) -> list[tuple[str, str]]:
     that looks like two (Armenian ՠ, like rn) folds as they do."""
     multi, out, i = dict(_MULTI), [], 0
     while i < len(text):
-        pair = _latin(text[i:i + 2]) if i + 1 < len(text) else ""
+        pair = _latin(text[i:i + 2]).translate(_SINGLE) if i + 1 < len(text) else ""
         if pair in multi:
-            out.append((text[i:i + 2], multi[pair].translate(_SINGLE)))
+            out.append((text[i:i + 2], multi[pair]))
             i += 2
         else:
-            one = _latin(text[i])
-            out.append((text[i], multi.get(one, one).translate(_SINGLE)))
+            one = _latin(text[i]).translate(_SINGLE)
+            out.append((text[i], multi.get(one, one)))
             i += 1
     return out
 
