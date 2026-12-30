@@ -12,6 +12,7 @@ import re
 import unicodedata
 from difflib import SequenceMatcher
 
+from .confusables import LOOKS_LATIN
 from .entities import canonical
 
 # Visual confusables, folded to one canonical letter (multi-char first).
@@ -20,17 +21,34 @@ _SINGLE = str.maketrans({"0": "o", "1": "l", "i": "l", "3": "e", "5": "s", "8": 
 _CYRILLIC = str.maketrans({"а": "a", "ь": "b", "с": "c", "ԁ": "d", "е": "e", "ԍ": "g", "һ": "h", "і": "i",
                            "ј": "j", "к": "k", "ӏ": "l", "м": "m", "о": "o", "р": "p", "ԛ": "q", "ѕ": "s",
                            "т": "t", "ѵ": "v", "ԝ": "w", "х": "x", "у": "y"})
+# Every other letter, digit or mark that looks Latin, from Unicode's confusables (settlebot/confusables.py): Greek ο,
+# Armenian հ, Latin ɡ and ı, Cherokee Ꭺ, Devanagari ०. The Cyrillic letters above keep their own readings.
+_TO_LATIN = {**str.maketrans({c: latin for latin, chars in LOOKS_LATIN.items() for c in chars}), **_CYRILLIC}
 _VOWELS = set("aeiou")
 _LEGAL_FORMS = {"LIMITED", "PRIVATE", "LLP", "SARL", "LLC", "INC", "GMBH", "PLC", "CORPORATION", "CORP",
                 "PTE", "PTY", "SDN", "BHD", "AG", "SE", "OPC", "COMPANY", "CO"}
 
 
+def _latin(text: str) -> str:
+    """Each letter that looks Latin as that letter, in small letters: a capital as written (Greek Η is H), then the
+    small letters (Greek η, whose capital is H, and ο), so 'VRLGRΟUP' and 'vrlgrουp' both read 'vrlgroup'."""
+    return unicodedata.normalize("NFKC", text).translate(_TO_LATIN).lower().translate(_TO_LATIN)
+
+
 def skeleton(text: str) -> str:
-    """Fold a string to how it looks: lowercase, Cyrillic to Latin, confusables merged."""
-    s = unicodedata.normalize("NFKC", text).lower().translate(_CYRILLIC)
+    """Fold a string to how it looks: lowercase, letters of other alphabets that look Latin to Latin, confusables
+    merged."""
+    s = _latin(text)
     for a, b in _MULTI:
         s = s.replace(a, b)
     return s.translate(_SINGLE)
+
+
+def looks_alike(a: str, b: str) -> bool:
+    """Whether two strings look the same, read as written, in small letters or in capitals. Each reading counts because
+    names are compared in capitals (canonical) and domains in small letters, and a few letters change their look with
+    their case: a Greek ν looks like v, its capital Ν like N; a Greek υ like u, Υ like Y."""
+    return any(skeleton(x) == skeleton(y) for x, y in ((a, b), (a.lower(), b.lower()), (a.upper(), b.upper())))
 
 
 def _dl_edit(a: str, b: str) -> tuple[int, str]:
@@ -91,7 +109,7 @@ def _compare_domains(known: str, candidate: str) -> str | None:
         return f"same name with a different ending (.{c_tld} instead of .{k_tld})"
     if c_label.replace("-", "") == k_label.replace("-", "") and c_label != k_label:
         return "hyphen added or removed"
-    if skeleton(c_label) == skeleton(k_label) and c_label != k_label:
+    if looks_alike(c_label, k_label) and c_label != k_label:
         return changed_characters(k_label, c_label) or "look-alike characters"
     dist, kind = _dl_edit(k_label, c_label)
     if dist == 1:
@@ -105,10 +123,15 @@ def changed_characters(known: str, candidate: str) -> str:
     """Which characters turn `known` into `candidate`, for a hold reason: "'o' changed to '0'", "'m' changed to 'rn'",
     "'a' changed to Cyrillic 'а'" (a letter from another alphabet is named, since it looks the same). The two are lined
     up by the look-alike rules skeleton() uses, so 'bharti' to '8lharti' reads "'b' changed to '8' and 'h' changed to
-    'lh'"; failing that, by difflib, and then by the span from the first change to the last. "" if equal."""
+    'lh'"; failing that, letter by letter when both are as long, then by difflib, and then by the span from the first
+    change to the last. "" if equal. Lined up, a letter that only changed case is no change, and the known letter is
+    shown in the candidate's capital ("'O' changed to Greek 'Ο'" for 'Logistics' and 'LΟGISTICS'). The same change
+    made again is counted ("… twice")."""
     a, b = _glyphs(known), _glyphs(candidate)
-    if [f for _, f in a] == [f for _, f in b]:
-        ops = [(x, y) for (x, _), (y, _) in zip(a, b) if x != y]
+    lined_up = [f for _, f in a] == [f for _, f in b]
+    if lined_up or len(known) == len(candidate):
+        pairs = [(x, y) for (x, _), (y, _) in zip(a, b)] if lined_up else list(zip(known, candidate))
+        ops = [(x.upper() if y.isupper() else x, y) for x, y in pairs if x.lower() != y.lower()]
     else:
         ops = [(known[i1:i2], candidate[j1:j2]) for op, i1, i2, j1, j2 in
                SequenceMatcher(None, known, candidate, autojunk=False).get_opcodes() if op != "equal"]
@@ -122,33 +145,38 @@ def changed_characters(known: str, candidate: str) -> str:
             ops = [(known[start:len(known) - end], candidate[start:len(candidate) - end])] if known != candidate else []
     if not ops:
         return ""
-    parts = [_change(x, y) for x, y in ops]
+    times = {op: ops.count(op) for op in ops}
+    parts = [_change(x, y) + ("" if n == 1 else " twice" if n == 2 else f" {n} times") for (x, y), n in times.items()]
     if len(parts) > 3:
         parts = parts[:3] + [f"{len(parts) - 3} more"]
     return parts[0] if len(parts) == 1 else ", ".join(parts[:-1]) + " and " + parts[-1]
 
 
 def _glyphs(text: str) -> list[tuple[str, str]]:
-    """The text as the units skeleton() folds, each with what it folds to: 'arnazon' -> a, rn (m), a, z, o, n."""
-    def fold(c: str) -> str:
-        return unicodedata.normalize("NFKC", c).lower().translate(_CYRILLIC)
+    """The text as the units skeleton() folds, each with what it folds to: 'arnazon' -> a, rn (m), a, z, o, n. A letter
+    that looks like two (Armenian ՠ, like rn) folds as they do."""
     multi, out, i = dict(_MULTI), [], 0
     while i < len(text):
-        pair = fold(text[i:i + 2]) if i + 1 < len(text) else ""
+        pair = _latin(text[i:i + 2]) if i + 1 < len(text) else ""
         if pair in multi:
             out.append((text[i:i + 2], multi[pair].translate(_SINGLE)))
             i += 2
         else:
-            out.append((text[i], fold(text[i]).translate(_SINGLE)))
+            one = _latin(text[i])
+            out.append((text[i], multi.get(one, one).translate(_SINGLE)))
             i += 1
     return out
 
 
 def _change(was: str, now: str) -> str:
-    """"'o' changed to Cyrillic 'о'": a side's alphabet is named when the two sides' alphabets differ."""
+    """"'o' changed to Cyrillic 'о'": a side's alphabet is named when the two sides' alphabets differ. A Latin letter
+    that looks like another is named too, as nothing else tells them apart: "'g' changed to 'ɡ' (Latin small letter
+    script g)"."""
     sa, sb = _scripts(was), _scripts(now)
     show = (lambda s, chars: " ".join([*s, f"'{chars}'"])) if sa != sb else (lambda s, chars: f"'{chars}'")
-    return f"{show(sa, was)} changed to {show(sb, now)}"
+    same = [c for c in dict.fromkeys(was + now) if not c.isascii() and not _scripts(c) and _latin(c).isascii()]
+    named = f" ({', '.join(unicodedata.name(c, '?').capitalize() for c in same)})" if same and sa == sb else ""
+    return f"{show(sa, was)} changed to {show(sb, now)}{named}"
 
 
 def _scripts(chars: str) -> list[str]:
@@ -210,7 +238,7 @@ def imitated_word(brand: str, descriptor_words: str, passage: str) -> tuple[str,
     for w in ours:
         if w in theirs or w in said or w.startswith(b) or b.startswith(w) or len(b) < 3:
             continue
-        if skeleton(w) == skeleton(b) or (len(b) >= 5 and _dl_edit(w.lower(), b.lower())[0] == 1):
+        if looks_alike(w, b) or (len(b) >= 5 and _dl_edit(w.lower(), b.lower())[0] == 1):
             return w, b
     return None
 
@@ -218,6 +246,13 @@ def imitated_word(brand: str, descriptor_words: str, passage: str) -> tuple[str,
 def core_name(name: str) -> str:
     """The name without legal forms: 'Tarangini Freight Private Limited' -> 'TARANGINI FREIGHT'."""
     return " ".join(t for t in canonical(name).split() if t not in _LEGAL_FORMS)
+
+
+def _written_core(name: str) -> str:
+    """The name's words as written, run together, without legal forms: 'TCl Express Pvt. Ltd.' -> 'TClExpress'."""
+    kept = "".join(ch if ch.isalnum() or unicodedata.category(ch).startswith("M") else " "
+                   for ch in unicodedata.normalize("NFC", name))
+    return "".join(w for w in kept.split() if w.upper() not in _LEGAL_FORMS | {"PVT", "LTD"})
 
 
 def compare_names(known: str, candidate: str) -> str | None:
@@ -236,8 +271,12 @@ def compare_names(known: str, candidate: str) -> str | None:
     k_join, c_join = "".join(k_core).lower(), "".join(c_core).lower()
     if len(k_join) < 4:
         return None
-    if skeleton(c_join) == skeleton(k_join):
-        return "look-alike characters in the name"
+    # As written first: canonical() puts names in capitals, so a Greek ν (looks like v) and Ν (like N) read the same.
+    k_written, c_written = _written_core(known), _written_core(candidate)
+    if k_written != c_written and looks_alike(c_written, k_written):
+        return changed_characters(k_written, c_written) or "look-alike characters in the name"
+    if looks_alike(c_join, k_join):
+        return changed_characters(k_join, c_join) or "look-alike characters in the name"
     dist, kind = _dl_edit(k_join, c_join)
     limit = 1 if len(k_join) < 8 else 2
     if 1 <= dist <= limit:
