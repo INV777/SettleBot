@@ -1,7 +1,20 @@
+import json
+import os
 import re
+import subprocess
+import sys
+from pathlib import Path
 
 from settlebot.confusables import LOOKS_LATIN
-from settlebot.lookalike import compare_domains, compare_names, email_domain, imitated_word, sender_domains, skeleton
+from settlebot.lookalike import (
+    compare_domains,
+    compare_names,
+    email_domain,
+    imitated_word,
+    registered_domain,
+    sender_domains,
+    skeleton,
+)
 
 
 def test_domain_lookalikes_are_named():
@@ -55,6 +68,91 @@ def test_a_subdomain_does_not_hide_a_lookalike_domain():
         assert compare_domains(short, sender) is None, sender              # short parts match by chance
     assert compare_domains(known, "mail.vrllogistics.com.evil.in") is not None
     assert compare_domains("", "mail.example.com") is None
+
+
+def test_a_subdomain_on_file_or_before_a_short_name_does_not_hide_a_lookalike_domain():
+    """The first part of a domain on file was read as the vendor's name, so with 'mail.vrlgroup.in' on file
+    'vrlgr0up.in' passed as unrelated (and 'mail.vrlgr0up.in' read "same name with a different ending"); and a subdomain
+    before the sender's domain was dropped only when 5 letters or more were left, so 'mail.tc5.com' passed for
+    'tcs.com'. Both sides are now also compared as the domains they are registered under (Public Suffix List)."""
+    for known, sender, why in (
+            ("mail.vrlgroup.in", "vrlgr0up.in", "'o' changed to '0'"),
+            ("mail.vrlgroup.in", "mail.vrlgr0up.in", "'o' changed to '0'"),
+            ("mail.vrlgroup.in", "billing.vrlgr0up.in", "'o' changed to '0'"),
+            ("in.bosch.com", "b0sch.com", "'o' changed to '0'"),
+            ("in.bosch.com", "in.b0sch.com", "'o' changed to '0'"),
+            ("in.bosch.com", "bosch.co.in", "same name with a different ending (.co.in instead of .com)"),
+            ("in.bosch.com", "bosch-india.com", "the real name with extra words ('bosch-india')"),
+            ("in.abb.com", "a8b.com", "'b' changed to '8'"),
+            ("mail.tci.co.in", "tc1.co.in", "'i' changed to '1'"),
+            ("tcs.com", "mail.tc5.com", "'s' changed to '5'"),
+            ("abb.com", "billing.a8b.com", "'b' changed to '8'"),
+            ("tci.co.in", "mail.tc1.co.in", "'i' changed to '1'"),
+            ("mail.vrlgroup.in", "mail.vrlgr\u043eup.in", "'o' changed to Cyrillic '\u043e'")):
+        assert compare_domains(known, sender) == why, (known, sender)
+        assert compare_domains(registered_domain(known), registered_domain(sender)) == why    # as with no subdomain
+    for known, own in (("mail.vrlgroup.in", "vrlgroup.in"), ("mail.vrlgroup.in", "smtp.vrlgroup.in"),
+                       ("in.bosch.com", "bosch.com"), ("in.bosch.com", "de.bosch.com"), ("tcs.com", "mail.tcs.com"),
+                       ("acme.github.io", "acme.github.io"), ("acme.github.io", "billing.acme.github.io")):
+        assert compare_domains(known, own) is None, own                     # the vendor's own registered domain
+    for known, other in (("tcs.com", "notifications.tcsion.com"), ("in.abb.com", "gmail.com"),
+                         ("acme.github.io", "other.github.io"), ("in.bosch.com", "example.com")):
+        assert compare_domains(known, other) is None, other                 # unrelated
+    # Still read as written too, as before, so these stay held although they imitate nothing: a subdomain on file is
+    # compared with the sender's first part ('mail' with 'mall', 'gmail' and 'mail'; 'in' with 'in'). Dropping them
+    # loosens a hold, so it is Chirag's call.
+    assert compare_domains("mail.vrlgroup.in", "mall.vrlgroup.in") == "'i' changed to 'l'"
+    assert compare_domains("mail.vrlgroup.in", "gmail.com") == "one letter added"
+    assert compare_domains("mail.tci.co.in", "mail.example.co.in") == \
+        "same name with a different ending (.example.co.in instead of .tci.co.in)"
+    assert compare_domains("in.bosch.com", "in.example.com") == "same name with a different ending (.example.com instead of .bosch.com)"
+
+
+def test_registered_domain_reads_the_public_suffix_list_offline(tmp_path):
+    """The list is the copy tldextract ships: nothing is downloaded and nothing is written to disk. In a fresh process an
+    audit hook records, and refuses, every connection and name lookup, and records every file opened for writing and
+    every folder made, from the import to the answers; there must be none, whatever tldextract logs or swallows."""
+    code = (
+        "import json, os, sys\n"
+        "seen = []\n"
+        "WRITE = os.O_WRONLY | os.O_RDWR | os.O_CREAT | os.O_APPEND\n"
+        "def hook(event, args):\n"
+        "    if event.startswith(('socket.connect', 'socket.getaddrinfo', 'socket.gethostbyname', 'urllib.Request')):\n"
+        "        seen.append(event)\n"
+        "        raise OSError('network used: ' + event)\n"
+        "    if event == 'open' and ((isinstance(args[1], str) and any(m in args[1] for m in 'wax+'))\n"
+        "                            or (args[1] is None and isinstance(args[2], int) and args[2] & WRITE)):\n"
+        "        seen.append('write ' + str(args[0]))\n"
+        "    if event in ('os.mkdir', 'os.rename', 'os.replace'):\n"
+        "        seen.append(event + ' ' + str(args[0]))\n"
+        "sys.addaudithook(hook)\n"
+        "from settlebot.lookalike import registered_domain\n"
+        "found = [registered_domain(d) for d in ('mail.vrlgroup.in', 'in.bosch.com', 'mail.tci.co.in', 'co.in', "
+        "'acme.github.io', 'localhost')]\n"
+        "print(json.dumps({'found': found, 'seen': seen}))\n")
+    env = {**os.environ, "HOME": str(tmp_path), "XDG_CACHE_HOME": str(tmp_path), "TLDEXTRACT_CACHE": str(tmp_path / "t"),
+           "PYTHONPATH": str(Path(__file__).resolve().parents[1]), "PYTHONDONTWRITEBYTECODE": "1"}
+    out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, env=env, timeout=60, check=False)
+    assert out.returncode == 0, out.stderr
+    got = json.loads(out.stdout.strip().splitlines()[-1])
+    assert got["found"] == ["vrlgroup.in", "bosch.com", "tci.co.in", "", "acme.github.io", ""]
+    assert got["seen"] == [], got["seen"]                                  # no connection, lookup or write
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_a_fault_in_the_suffix_list_falls_back_to_reading_domains_as_written(monkeypatch):
+    """If tldextract fails (a broken install, say), domains are compared as written, as before the list was used: the
+    run goes on and nothing held then passes."""
+    from settlebot import lookalike
+
+    def broken(domain):
+        raise RuntimeError("no snapshot")
+    monkeypatch.setattr(lookalike, "_SUFFIXES", broken)
+    assert lookalike.registered_domain("mail.vrlgroup.in") == ""
+    assert compare_domains("vrlgroup.in", "vrlgr0up.in") == "'o' changed to '0'"
+    assert compare_domains("mail.vrlgroup.in", "mail.vrlgr0up.in") == \
+        "same name with a different ending (.vrlgr0up.in instead of .vrlgroup.in)"     # main's reading and reason
+    assert compare_domains("tcs.com", "tcs.com") is None
 
 
 def test_a_lookalike_domain_says_which_characters_changed():
