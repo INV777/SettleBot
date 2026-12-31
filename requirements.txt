@@ -13,7 +13,7 @@ uvicorn>=0.30
 phonenumberslite>=9.0
 # the domain a mail domain is registered under, mail.vrlgroup.in -> vrlgroup.in (the Public Suffix List, read offline
 # from the copy tldextract ships; nothing is downloaded)
-tldextract>=5.4
+tldextract>=5.4,<6
 # tests
 pytest>=8.0
 httpx>=0.27

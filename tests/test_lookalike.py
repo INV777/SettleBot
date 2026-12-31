@@ -1,3 +1,4 @@
+import json
 import os
 import re
 import subprocess
@@ -69,7 +70,6 @@ def test_a_subdomain_does_not_hide_a_lookalike_domain():
     assert compare_domains("", "mail.example.com") is None
 
 
-
 def test_a_subdomain_on_file_or_before_a_short_name_does_not_hide_a_lookalike_domain():
     """The first part of a domain on file was read as the vendor's name, so with 'mail.vrlgroup.in' on file
     'vrlgr0up.in' passed as unrelated (and 'mail.vrlgr0up.in' read "same name with a different ending"); and a subdomain
@@ -109,23 +109,50 @@ def test_a_subdomain_on_file_or_before_a_short_name_does_not_hide_a_lookalike_do
 
 
 def test_registered_domain_reads_the_public_suffix_list_offline(tmp_path):
-    """The list is the copy tldextract ships: nothing is downloaded and nothing is written to disk. A fresh process with
-    every connection refused, and its cache folders pointed at an empty folder, still finds every registered domain."""
+    """The list is the copy tldextract ships: nothing is downloaded and nothing is written to disk. In a fresh process an
+    audit hook records, and refuses, every connection and name lookup, and records every file opened for writing and
+    every folder made, from the import to the answers; there must be none, whatever tldextract logs or swallows."""
     code = (
-        "import socket\n"
-        "def refuse(*a, **k):\n"
-        "    raise OSError('network used')\n"
-        "socket.socket.connect = socket.socket.connect_ex = socket.create_connection = refuse\n"
+        "import json, os, sys\n"
+        "seen = []\n"
+        "WRITE = os.O_WRONLY | os.O_RDWR | os.O_CREAT | os.O_APPEND\n"
+        "def hook(event, args):\n"
+        "    if event.startswith(('socket.connect', 'socket.getaddrinfo', 'socket.gethostbyname', 'urllib.Request')):\n"
+        "        seen.append(event)\n"
+        "        raise OSError('network used: ' + event)\n"
+        "    if event == 'open' and ((isinstance(args[1], str) and any(m in args[1] for m in 'wax+'))\n"
+        "                            or (args[1] is None and isinstance(args[2], int) and args[2] & WRITE)):\n"
+        "        seen.append('write ' + str(args[0]))\n"
+        "    if event in ('os.mkdir', 'os.rename', 'os.replace'):\n"
+        "        seen.append(event + ' ' + str(args[0]))\n"
+        "sys.addaudithook(hook)\n"
         "from settlebot.lookalike import registered_domain\n"
-        "print([registered_domain(d) for d in ('mail.vrlgroup.in', 'in.bosch.com', 'mail.tci.co.in', 'co.in', "
-        "'acme.github.io', 'localhost')])\n")
+        "found = [registered_domain(d) for d in ('mail.vrlgroup.in', 'in.bosch.com', 'mail.tci.co.in', 'co.in', "
+        "'acme.github.io', 'localhost')]\n"
+        "print(json.dumps({'found': found, 'seen': seen}))\n")
     env = {**os.environ, "HOME": str(tmp_path), "XDG_CACHE_HOME": str(tmp_path), "TLDEXTRACT_CACHE": str(tmp_path / "t"),
-           "PYTHONPATH": str(Path(__file__).resolve().parents[1])}
+           "PYTHONPATH": str(Path(__file__).resolve().parents[1]), "PYTHONDONTWRITEBYTECODE": "1"}
     out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, env=env, timeout=60, check=False)
     assert out.returncode == 0, out.stderr
-    assert out.stdout.strip() == "['vrlgroup.in', 'bosch.com', 'tci.co.in', '', 'acme.github.io', '']"
-    assert "network used" not in out.stderr
-    assert list(tmp_path.iterdir()) == []                                   # no cache written
+    got = json.loads(out.stdout.strip().splitlines()[-1])
+    assert got["found"] == ["vrlgroup.in", "bosch.com", "tci.co.in", "", "acme.github.io", ""]
+    assert got["seen"] == [], got["seen"]                                  # no connection, lookup or write
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_a_fault_in_the_suffix_list_falls_back_to_reading_domains_as_written(monkeypatch):
+    """If tldextract fails (a broken install, say), domains are compared as written, as before the list was used: the
+    run goes on and nothing held then passes."""
+    from settlebot import lookalike
+
+    def broken(domain):
+        raise RuntimeError("no snapshot")
+    monkeypatch.setattr(lookalike, "_SUFFIXES", broken)
+    assert lookalike.registered_domain("mail.vrlgroup.in") == ""
+    assert compare_domains("vrlgroup.in", "vrlgr0up.in") == "'o' changed to '0'"
+    assert compare_domains("mail.vrlgroup.in", "mail.vrlgr0up.in") == \
+        "same name with a different ending (.vrlgr0up.in instead of .vrlgroup.in)"     # main's reading and reason
+    assert compare_domains("tcs.com", "tcs.com") is None
 
 
 def test_a_lookalike_domain_says_which_characters_changed():

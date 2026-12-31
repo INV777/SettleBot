@@ -106,8 +106,12 @@ _SUFFIXES = tldextract.TLDExtract(suffix_list_urls=(), cache_dir=None, include_p
 
 def registered_domain(domain: str) -> str:
     """The domain that `domain` is registered under, by the Public Suffix List: 'mail.vrlgroup.in' -> 'vrlgroup.in',
-    'in.bosch.com' -> 'bosch.com', 'mail.tci.co.in' -> 'tci.co.in'. "" for an ending alone ('co.in') or no ending."""
-    return _SUFFIXES(domain).top_domain_under_public_suffix
+    'in.bosch.com' -> 'bosch.com', 'mail.tci.co.in' -> 'tci.co.in'. "" for an ending alone ('co.in') or no ending, and
+    if the list can't be read, so domains are then compared as written only, as before the list was used."""
+    try:
+        return _SUFFIXES(domain).top_domain_under_public_suffix
+    except Exception:  # noqa: BLE001 - a broken install: never stop a run over the list, nor pass what main held
+        return ""
 
 
 def compare_domains(known: str, candidate: str) -> str | None:
