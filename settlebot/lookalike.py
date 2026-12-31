@@ -13,6 +13,8 @@ import unicodedata
 from collections import Counter
 from difflib import SequenceMatcher
 
+import tldextract
+
 from .confusables import LOOKS_LATIN
 from .entities import canonical
 
@@ -97,11 +99,34 @@ def _dl_edit(a: str, b: str) -> tuple[int, str]:
     return dist, kind
 
 
+# The Public Suffix List as tldextract ships it, read offline: nothing is downloaded and nothing is cached on disk. Its
+# private part counts, so a vendor's 'acme.github.io' is registered as 'acme.github.io', not as GitHub's 'github.io'.
+_SUFFIXES = tldextract.TLDExtract(suffix_list_urls=(), cache_dir=None, include_psl_private_domains=True)
+
+
+def registered_domain(domain: str) -> str:
+    """The domain that `domain` is registered under, by the Public Suffix List: 'mail.vrlgroup.in' -> 'vrlgroup.in',
+    'in.bosch.com' -> 'bosch.com', 'mail.tci.co.in' -> 'tci.co.in'. "" for an ending alone ('co.in') or no ending."""
+    return _SUFFIXES(domain).top_domain_under_public_suffix
+
+
 def compare_domains(known: str, candidate: str) -> str | None:
-    """Return why `candidate` imitates `known`, or None if it is the same or unrelated. A subdomain in front doesn't hide
-    an imitation: mail.vrll0gistics.com is compared as vrll0gistics.com too. Only names of 5 letters or more are compared
-    that way, since shorter parts are mostly endings and server names (.ne.jp, .co.in, ap., ads.) that a short vendor
-    name would match by chance."""
+    """Return why `candidate` imitates `known`, or None if it is the same or unrelated. A subdomain on either side doesn't
+    hide an imitation: both are first compared as the domains they are registered under, so 'vrlgr0up.in' imitates
+    'mail.vrlgroup.in' (on file) and 'mail.tc5.com' imitates 'tcs.com'. Then as written, as before, so nothing held
+    before passes: a subdomain in front of the sender's domain is dropped there only when a name of 5 letters or more is
+    left, since without the list shorter parts are mostly endings and server names (.ne.jp, .co.in, ap., ads.) that a
+    short vendor name would match by chance."""
+    k, c = known.lower().strip().rstrip("."), candidate.lower().strip().rstrip(".")
+    k_reg, c_reg = (registered_domain(k), registered_domain(c)) if k and c else ("", "")
+    if k_reg and c_reg and (k_reg, c_reg) != (k, c):
+        why = _compare_domains(k_reg, c_reg)
+        if why:
+            return why
+    return _compare_as_written(known, candidate)
+
+
+def _compare_as_written(known: str, candidate: str) -> str | None:
     why = _compare_domains(known, candidate)
     known, labels = known.lower().strip().rstrip("."), candidate.lower().strip().rstrip(".").split(".")
     if why or len(known.partition(".")[0]) < 5 or ".".join(labels).endswith("." + known):

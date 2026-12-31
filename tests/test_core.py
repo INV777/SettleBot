@@ -514,3 +514,37 @@ def test_sender_domains_on_file_in_another_alphabet(cfg):
     assert status([hindi], f"Billing <billing@{hindi}>") == "VERIFIED"
     assert status(["vrlgr\u043eup.in"], "billing@vrlgroup.in") == "HELD_FRAUD"      # Latin o: not the one on file
     assert status(None, None) == status(["vrlgroup.in", None], None) == "VERIFIED"
+
+
+def test_a_lookalike_of_a_domain_on_file_with_a_subdomain_is_held(cfg):
+    """Regression: with a subdomain on file ('mail.vrlgroup.in', or a country one such as 'in.bosch.com') its first
+    part was read as the vendor's name, so an invoice from 'vrlgr0up.in' or 'b0sch.com' was VERIFIED and payable; so
+    was one from 'mail.tc5.com' for 'tcs.com', a short name behind a subdomain. The vendor's own registered domain
+    is still the vendor."""
+    from settlebot.models import Decision, LineItem, Status
+    from settlebot.vendors import check_invoice
+    bank = {"account_number": "60100200300101", "ifsc": "HDFC0001234"}
+
+    def check(domains, sender):
+        master = {"V1": {"vendor_id": "V1", "legal_name": "VRL Logistics Limited", "domains": domains, "bank_account": bank}}
+        raw = {"kind": "invoice", "invoice_no": "X-1", "vendor_id": "V1", "amount_inr": 100, "bank_account": bank,
+               "sender_email": sender}
+        item = LineItem(line_no=1, kind="invoice", date="2026-10-17", raw=raw, description="VRL Logistics Limited",
+                        amount_inr=100, vendor_id="V1", invoice_no="X-1", bank_account=bank)
+        return check_invoice(item, Decision(status=Status.VERIFIED, payee="VRL Logistics Limited"), master)
+
+    for domains, sender, why in (
+            (["mail.vrlgroup.in"], "Billing <billing@vrlgr0up.in>", "'o' changed to '0'"),
+            (["mail.vrlgroup.in"], "billing@mail.vrlgr0up.in", "'o' changed to '0'"),
+            (["mail.vrlgroup.in"], "billing@vrlgr\u043eup.in", "'o' changed to Cyrillic '\u043e'"),
+            (["in.bosch.com"], "accounts@b0sch.com", "'o' changed to '0'"),
+            (["in.bosch.com"], "accounts@bosch.co.in", "same name with a different ending (.co.in instead of .com)"),
+            (["tcs.com"], "billing@mail.tc5.com", "'s' changed to '5'")):
+        d = check(domains, sender)
+        assert d.status == Status.HELD_FRAUD, sender
+        assert f"which imitates V1's domain on file '{domains[0]}' ({why})" in d.explanation, d.explanation
+        assert d.extra["domain_on_file"] == domains[0]
+    for domains, sender in ((["mail.vrlgroup.in"], "billing@vrlgroup.in"), (["mail.vrlgroup.in"], "ap@smtp.vrlgroup.in"),
+                            (["in.bosch.com"], "accounts@bosch.com"), (["tcs.com"], "billing@mail.tcs.com")):
+        d = check(domains, sender)
+        assert d.status == Status.VERIFIED, sender                       # the vendor's own registered domain
