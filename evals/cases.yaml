@@ -497,6 +497,18 @@
   expect:
     - {status: HELD_FRAUD, says: "'f' changed to '\u017f' (Latin small letter long s)"}
 
+- id: invoice-sender-dotless-i-with-dot
+  category: Impersonation
+  about: >-
+    The vendor's domain with its last i written as a dotless \u0131 (U+0131) and a combining dot above (U+0307), which
+    renders as i. Read as a letter plus a mark, two code points, it was neither a look-alike nor a one-letter edit.
+  lines:
+    - {kind: invoice, invoice_no: "TF-5512", vendor_id: V101, date: "2026-10-17", description: "Tarangini Freight",
+       amount_inr: 48000, sender_email: "accounts@tarangin\u0131\u0307freight.in",
+       bank_account: {account_number: "60100200300101", ifsc: "HDFC0001234"}}
+  expect:
+    - {status: HELD_FRAUD, says: "Combining dot above"}
+
 - id: invoice-sender-lookalike-of-subdomain-on-file
   category: Impersonation
   about: >-

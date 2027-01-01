@@ -104,7 +104,7 @@ For the standalone console, open [localhost:8000](http://127.0.0.1:8000). For li
 
 ## What the tests show
 
-<a href="evals/RESULTS.md"><img src="docs/readme/stats.svg" width="100%" alt="78 evaluation cases. 131 of 131 lines correct, 0 unresolved, 0 wrong, 0 unsafe."></a>
+<a href="evals/RESULTS.md"><img src="docs/readme/stats.svg" width="100%" alt="79 evaluation cases. 132 of 132 lines correct, 0 unresolved, 0 wrong, 0 unsafe."></a>
 
 The [offline evaluation](evals/RESULTS.md) uses fictional inputs and recorded responses. It includes Parvati Fuels, where the source must name the company and place together. The scores describe these cases only. The launch film shows an earlier run.
 
