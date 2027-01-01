@@ -254,23 +254,25 @@ class CrustdataWeb(_CrustdataSource):
         searched = search_name(query["descriptor"], self.ctx.cfg)
         if not searched:
             return [], self._nothing_to_search()
-        queries = [_web_query(searched)]
+        # Each search with what it looked for, in words: a note quoted the query itself, quotes and all
+        # ("Crustdata web search for '"SHARMA TRD" company legal name': no result names a legal entity for …").
+        queries = [(_web_query(searched), f"the legal name of '{searched}'")]
         ident = query.get("identify")
         if ident and ident.get("name") and canonical(ident["name"]) != canonical(searched):
-            queries.append(f'"{ident["name"]}" legal entity name')
+            queries.append((f'"{ident["name"]}" legal entity name',
+                            f"the legal name of '{ident['name']}', the company matched to the descriptor"))
         problems: list[str] = []
-        for q in queries:
+        for q, what in queries:
             ev = self._search(q, item_key=item_key, step=step, attempt=attempt)
             query.setdefault("_evidence", []).append(ev["evidence_id"])
             hits = self._extract(ev, merchant, ident)
             if hits:
                 return hits, problems
             if self._not_recorded("/web/search/live", {"query": q}, query):
-                problems.append(f"{source_label(self.name)} for '{q}': not in the recorded responses, so it was "
+                problems.append(f"{source_label(self.name)} for {what}: not in the recorded responses, so it was "
                                 "not searched")
             else:
-                problems.append(f"{source_label(self.name)} for '{q}': no result names a legal entity for "
-                                f"'{merchant}'")
+                problems.append(f"{source_label(self.name)} for {what}: no result names one")
         return [], problems
 
     def _extract(self, ev: dict, merchant: str, ident: dict | None) -> list[SourceHit]:
