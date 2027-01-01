@@ -3,14 +3,16 @@ import os
 import re
 import subprocess
 import sys
+import unicodedata
 from pathlib import Path
 
-from settlebot.confusables import LOOKS_LATIN
+from settlebot.confusables import LOOKS_LATIN, LOOKS_LATIN_BEFORE_NFKC
 from settlebot.lookalike import (
     compare_domains,
     compare_names,
     email_domain,
     imitated_word,
+    looks_alike,
     registered_domain,
     sender_domains,
     skeleton,
@@ -258,3 +260,62 @@ def test_the_letters_read_before_read_the_same():
     for char, latin in (("\u03bf", "o"), ("\u0570", "h"), ("\u0261", "g"), ("\u0966", "o"), ("\u13aa", "a"),
                         ("\u0131", "i"), ("\u0395", "e"), ("\u03bd", "v"), ("\u039d", "n")):
         assert char in LOOKS_LATIN[latin], (char, latin)
+
+
+def test_a_letter_nfkc_changes_is_read_as_the_letter_it_looks_like():
+    """Regression: NFKC ran before the look-alike table, so a Greek lunate sigma ϲ (looks like c) was read as ς,
+    its capital Ϲ as σ (o), and a long ſ (looks like f) as s. With one more look-alike letter beside it, past the
+    one-letter edit that caught it alone, 'tϲiεxpress.in' passed as unrelated to 'tciexpress.in', and the invoice was
+    payable. Those letters are now also read before NFKC, as what they look like."""
+    k = "tciexpress.in"
+    assert compare_domains(k, "t\u03f2i\u03b5xpress.in") == "'c' changed to Greek '\u03f2' and 'e' changed to Greek '\u03b5'"
+    assert compare_domains(k, "T\u03f9I\u0395XPRESS.IN") == "'c' changed to Greek '\u03f2' and 'e' changed to Greek '\u03b5'"
+    assert compare_domains(k, "t\u03f2\u0131express.in") == \
+        "'c' changed to Greek '\u03f2' and 'i' changed to '\u0131' (Latin small letter dotless i)"
+    assert compare_domains("fedex.com", "\u017fe\u0501ex.com") == \
+        "'f' changed to '\u017f' (Latin small letter long s) and 'd' changed to Cyrillic '\u0501'"
+    assert compare_domains(k, "mail.t\u03f2i\u03b5xpress.in") is not None           # behind a subdomain too
+    assert compare_names("VRL Logistics Limited", "VRL L\u039fG\u0399STI\u03f9S LIMITED") == "look-alike characters in " \
+        "the name: 'O' changed to Greek '\u039f', 'I' changed to Greek '\u0399' and 'C' changed to Greek '\u03f9'"
+    assert looks_alike("microso\ufb05", "microsoft")                  # \ufb05 is one letter, \u017ft, and looks like ft
+    assert compare_names("TCI Express Limited", "TCI EXPRE\u017f\u017f LIMITED") is None   # \u017f is an s: the same name
+    # The reading NFKC gives still counts, so nothing alike before passes: \u03f2 and \u03c2 still look alike.
+    assert looks_alike("\u03f2", "\u03c2") and looks_alike("a\u03f2me", "acme")
+    assert compare_domains(k, "tciexpress.com") == "same name with a different ending (.com instead of .in)"
+
+
+def test_the_letters_read_before_nfkc_are_the_ones_it_hides(monkeypatch):
+    """Each letter in the second table is one NFKC changes, read as what it looks like only before NFKC; every other
+    letter NFKC changes already reads as what it looks like (full-width \uff41 as a, a bold \U0001d7cf as 1, so l)."""
+    assert {c for chars in LOOKS_LATIN_BEFORE_NFKC.values() for c in chars} == {"\u03f2", "\u03f9", "\u017f", "\ufb05",
+                                                                                  "\U0001ee64"}
+    for latin, chars in LOOKS_LATIN_BEFORE_NFKC.items():
+        for char in chars:
+            assert unicodedata.normalize("NFKC", char) != char
+            assert skeleton(char) != skeleton(latin) and skeleton(char, before_nfkc=True) == skeleton(latin), char
+    for char, latin in (("\uff41", "a"), ("\U0001d7cf", "l"), ("\uff4d", "rn"), ("\u2161", "ll"), ("\u2110", "l")):
+        assert skeleton(char) == skeleton(latin), char
+    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[1] / "scripts"))
+    from make_confusables import reads_as
+    table = {c: latin for latin, chars in LOOKS_LATIN.items() for c in chars}
+    for text in ("\u03f2", "\u03f9", "\u017f", "\ufb05", "\U0001ee64", "\uff41", "\U0001d7cf", "\uff4d", "\u2161",
+                 "vrlgr\u03bf\u03c5p", "arnazon", "\u043a\u043c\u0442\u044c\u050d", "VRLGR\u041eUP", "\ua69d"):
+        assert reads_as(text, table) == skeleton(text), text                        # the script reads as skeleton() does
+
+
+def test_a_dot_above_hidden_by_an_i_is_read_as_the_i():
+    """Regression: a dotless ı with a combining dot above (U+0307) renders as i, but read as 'l' plus a mark, so
+    'tcı̇express.in' passed as unrelated to 'tciexpress.in' and the invoice was payable. UTS #39 section 5.4
+    names this: a mark hidden by the letter it sits on. The reason keeps the dot with its letter."""
+    k = "tciexpress.in"
+    assert compare_domains(k, "tc\u0131\u0307express.in") == \
+        "'i' changed to '\u0131\u0307' (Latin small letter dotless i, Combining dot above)"
+    assert compare_domains(k, "tci\u0307express.in") == "'i' changed to 'i\u0307' (Combining dot above)"   # was "one letter added"
+    assert compare_domains(k, "TC\u0130EXPRESS.IN") == "'i' changed to 'i\u0307' (Combining dot above)"   # İ in small letters
+    assert compare_domains(k, "tc\u0131\u0307\u03b5xpress.in") == "'i' changed to '\u0131\u0307' (Latin small letter " \
+        "dotless i, Combining dot above) and 'e' changed to Greek '\u03b5'"
+    assert compare_names("VRL Logistics Limited", "VRL LOG\u0131\u0307ST\u0131\u0307CS LIMITED") == "look-alike characters " \
+        "in the name: 'i' changed to '\u0131\u0307' (Latin small letter dotless i, Combining dot above) twice"
+    assert compare_domains(k, "tc\u0237\u0307express.in") is None        # a dotless j with a dot is a j: not tciexpress
+    assert compare_domains("vrlgroup.in", "vrlgr\u03bf\u0307up.in") is None   # a dot over an o shows: not alike
+    assert compare_domains("vrlgroup.in", "vrlgr\u043eup.in") == "'o' changed to Cyrillic '\u043e'"      # as before

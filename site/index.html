@@ -532,7 +532,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
   <p class="lede reveal">See the source behind each match. Review duplicates and changed bank details before you approve a payment.</p>
   <div class="buttons reveal"><a class="btn fill" href="#dash">Run a sample here <svg><use href="#down"/></svg></a><a class="btn ghost" href="https://github.com/INV777/SettleBot/blob/main/evals/RESULTS.md">View test results <svg><use href="#out"/></svg></a></div>
   <div class="stats reveal" id="stats">
-    <div>130<span>/130</span><p>lines correctly classified<br>in the offline evaluation</p></div>
+    <div>132<span>/132</span><p>lines correctly classified<br>in the offline evaluation</p></div>
     <div>0<p>unsafe verifications<br>across 77 test cases</p></div>
     <div>20<span>/20</span><p>crash tests with no<br>duplicate payments</p></div>
     <div>₹12<p>per automated line<br>₹0 for held lines</p></div>
@@ -583,7 +583,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
   </div>
   <div class="cards">
     <article class="glass reveal"><div class="row">01<svg><use href="#find"/></svg></div><small>PAYEE MATCHING</small><h3>Find the legal name</h3><p>Turn a bank description like “SWIGGY” into a company name and ledger account. Open the saved source to check the match.</p><div class="meta"><div>Staff meals<span>6110</span></div><button data-record="0">See evidence</button></div></article>
-    <article class="glass reveal"><div class="row">02<svg><use href="#guard"/></svg></div><small>INVOICE CHECKS</small><h3>Spot the lookalike</h3><p>One letter can turn a familiar vendor into an impostor. SettleBot shows you the exact difference and holds the invoice. <a href="/demo/challenge"><u>Catch one yourself</u></a></p><div class="meta"><div>Impersonation tests passed<span>12 of 12</span></div><button data-record="1">Inspect hold</button></div></article>
+    <article class="glass reveal"><div class="row">02<svg><use href="#guard"/></svg></div><small>INVOICE CHECKS</small><h3>Spot the lookalike</h3><p>One letter can turn a familiar vendor into an impostor. SettleBot shows you the exact difference and holds the invoice. <a href="/demo/challenge"><u>Catch one yourself</u></a></p><div class="meta"><div>Impersonation tests passed<span>14 of 14</span></div><button data-record="1">Inspect hold</button></div></article>
     <article class="glass reveal"><div class="row">03<svg><use href="#pay"/></svg></div><small>PAYMENT RECOVERY</small><h3>Resume after a crash</h3><p>Each approved payment gets a fixed receipt. After a restart, SettleBot looks up that receipt before it creates another order.</p><div class="meta"><div>Duplicates in crash tests<span>0</span></div><button class="tour" data-time="49">Watch test</button></div></article>
   </div>
   <ol class="steps reveal"><li><div><b>Import your file</b>Preview CSV, Excel, text or GSTR-2B exports.</div></li><li><div><b>Review exceptions</b>Check the source and resolve flagged lines.</div></li><li><div><b>Approve invoices</b>Set approval rules by amount in your configuration.</div></li></ol>
