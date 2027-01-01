@@ -485,6 +485,18 @@
   expect:
     - {status: HELD_FRAUD, says: "Greek"}
 
+- id: invoice-sender-long-s-domain
+  category: Impersonation
+  about: >-
+    The vendor's domain with a long s \u017f (U+017F) for the f and a Greek \u03b1 for the first a after the t. The long s
+    looks like f, but NFKC turns it into s before the look-alike table is read; two letters, so not a one-letter edit.
+  lines:
+    - {kind: invoice, invoice_no: "TF-5509", vendor_id: V101, date: "2026-10-17", description: "Tarangini Freight",
+       amount_inr: 48000, sender_email: "accounts@t\u03b1rangini\u017freight.in",
+       bank_account: {account_number: "60100200300101", ifsc: "HDFC0001234"}}
+  expect:
+    - {status: HELD_FRAUD, says: "'f' changed to '\u017f' (Latin small letter long s)"}
+
 - id: invoice-sender-lookalike-of-subdomain-on-file
   category: Impersonation
   about: >-
