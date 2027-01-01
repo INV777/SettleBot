@@ -301,3 +301,21 @@ def test_the_letters_read_before_nfkc_are_the_ones_it_hides(monkeypatch):
     for text in ("\u03f2", "\u03f9", "\u017f", "\ufb05", "\U0001ee64", "\uff41", "\U0001d7cf", "\uff4d", "\u2161",
                  "vrlgr\u03bf\u03c5p", "arnazon", "\u043a\u043c\u0442\u044c\u050d", "VRLGR\u041eUP", "\ua69d"):
         assert reads_as(text, table) == skeleton(text), text                        # the script reads as skeleton() does
+
+
+def test_a_dot_above_hidden_by_an_i_is_read_as_the_i():
+    """Regression: a dotless ı with a combining dot above (U+0307) renders as i, but read as 'l' plus a mark, so
+    'tcı̇express.in' passed as unrelated to 'tciexpress.in' and the invoice was payable. UTS #39 section 5.4
+    names this: a mark hidden by the letter it sits on. The reason keeps the dot with its letter."""
+    k = "tciexpress.in"
+    assert compare_domains(k, "tc\u0131\u0307express.in") == \
+        "'i' changed to '\u0131\u0307' (Latin small letter dotless i, Combining dot above)"
+    assert compare_domains(k, "tci\u0307express.in") == "'i' changed to 'i\u0307' (Combining dot above)"   # was "one letter added"
+    assert compare_domains(k, "TC\u0130EXPRESS.IN") == "'i' changed to 'i\u0307' (Combining dot above)"   # İ in small letters
+    assert compare_domains(k, "tc\u0131\u0307\u03b5xpress.in") == "'i' changed to '\u0131\u0307' (Latin small letter " \
+        "dotless i, Combining dot above) and 'e' changed to Greek '\u03b5'"
+    assert compare_names("VRL Logistics Limited", "VRL LOG\u0131\u0307ST\u0131\u0307CS LIMITED") == "look-alike characters " \
+        "in the name: 'i' changed to '\u0131\u0307' (Latin small letter dotless i, Combining dot above) twice"
+    assert compare_domains(k, "tc\u0237\u0307express.in") is None        # a dotless j with a dot is a j: not tciexpress
+    assert compare_domains("vrlgroup.in", "vrlgr\u03bf\u0307up.in") is None   # a dot over an o shows: not alike
+    assert compare_domains("vrlgroup.in", "vrlgr\u043eup.in") == "'o' changed to Cyrillic '\u043e'"      # as before

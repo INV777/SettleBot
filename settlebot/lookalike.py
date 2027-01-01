@@ -27,6 +27,11 @@ _TO_LATIN = {**str.maketrans({c: latin for latin, chars in LOOKS_LATIN.items() f
 # The few that NFKC turns into something else first, from the same list: Greek ϲ and Ϲ (look like c) become ς and Σ,
 # Latin ſ (looks like f) becomes s. They are read as what they look like before NFKC, in one more reading.
 _BEFORE_NFKC = str.maketrans({c: latin for latin, chars in LOOKS_LATIN_BEFORE_NFKC.items() for c in chars})
+# A combining dot above (U+0307) on an i or j, or on a dotless ı or ȷ, is hidden by the letter's own dot or gives it
+# one: 'ı̇' renders as i (UTS #39 section 5.4). That reading drops it too. A capital İ is i with that dot in small letters.
+_DOT_ABOVE = "\u0307"
+_HIDDEN_DOT = re.compile(f"(?<=[ij]){_DOT_ABOVE}+")
+_SECOND_READING = set(_BEFORE_NFKC) | {ord(_DOT_ABOVE), 0x0130}
 _VOWELS = set("aeiou")
 _LEGAL_FORMS = {"LIMITED", "PRIVATE", "LLP", "SARL", "LLC", "INC", "GMBH", "PLC", "CORPORATION", "CORP",
                 "PTE", "PTY", "SDN", "BHD", "AG", "SE", "OPC", "COMPANY", "CO"}
@@ -35,10 +40,12 @@ _LEGAL_FORMS = {"LIMITED", "PRIVATE", "LLP", "SARL", "LLC", "INC", "GMBH", "PLC"
 def _latin(text: str, before_nfkc: bool = False) -> str:
     """Each letter that looks Latin as that letter, in small letters: a capital as written (Greek Η is H), then the
     small letters (Greek ο), so 'VRLGRΟUP' and 'vrlgrουp' both read 'vrlgroup'. With before_nfkc, the letters NFKC
-    would turn into something else are read first (Greek ϲ as c, not ς)."""
-    if before_nfkc:
-        text = text.translate(_BEFORE_NFKC)
-    return unicodedata.normalize("NFKC", text).translate(_TO_LATIN).lower().translate(_TO_LATIN)
+    would turn into something else are read first (Greek ϲ as c, not ς), and a dot above hidden by an i's own dot is
+    dropped ('tcı̇express' reads 'tciexpress')."""
+    if not before_nfkc:
+        return unicodedata.normalize("NFKC", text).translate(_TO_LATIN).lower().translate(_TO_LATIN)
+    s = unicodedata.normalize("NFKC", text.translate(_BEFORE_NFKC)).translate(_TO_LATIN).lower().translate(_TO_LATIN)
+    return _HIDDEN_DOT.sub("", s)
 
 
 def skeleton(text: str, before_nfkc: bool = False) -> str:
@@ -46,7 +53,8 @@ def skeleton(text: str, before_nfkc: bool = False) -> str:
     (0 for o, i and 1 for l), then pairs that look like one letter (rn for m). Single letters come first because
     Unicode reads every letter like I as l (Greek Ι, Cyrillic І), which the pairs merge ('lc' is k): read after the
     pairs, as it was, an i was l only where no pair could take it, so 'LΟGΙSΤΙCS' and 'Logistics' read apart. With
-    before_nfkc, Greek ϲ reads c and Latin ſ reads f, as they look, not ς and s as NFKC makes them."""
+    before_nfkc, Greek ϲ reads c and Latin ſ reads f, as they look, not ς and s as NFKC makes them, and a dotless ı with
+    a dot above reads i."""
     s = _latin(text, before_nfkc).translate(_SINGLE)
     for a, b in _MULTI:
         s = s.replace(a, b)
@@ -66,9 +74,9 @@ def looks_alike(a: str, b: str) -> bool:
     """Whether two strings look the same, read as written, in small letters or in capitals (or as skeleton() read them
     before Unicode's list). Each reading counts because names are compared in capitals (canonical) and domains in small
     letters, and a few letters change their look with their case: a Greek ν looks like v, its capital Ν like N; a Greek
-    υ like u, Υ like Y. A letter NFKC changes (Greek ϲ, Latin ſ) is read both ways, as NFKC makes it and as it looks,
-    so 'tϲiεxpress' looks like 'tciexpress' and nothing alike before passes now."""
-    readings = (False, True) if _BEFORE_NFKC.keys() & {ord(c) for c in a + b} else (False,)
+    υ like u, Υ like Y. A letter NFKC changes (Greek ϲ, Latin ſ), or a dot above on an i, is read both ways, as
+    written and as it looks, so 'tϲiεxpress' and 'tcı̇express' look like 'tciexpress' and nothing alike before passes."""
+    readings = (False, True) if _SECOND_READING & {ord(c) for c in a + b} else (False,)
     return any(skeleton(x, early) == skeleton(y, early) for early in readings
                for x, y in ((a, b), (a.lower(), b.lower()), (a.upper(), b.upper()))) \
         or _skeleton_before(a) == _skeleton_before(b)
@@ -176,7 +184,10 @@ def changed_characters(known: str, candidate: str) -> str:
     'lh'"; failing that, letter by letter when both are as long and each changed letter looks like the one it
     replaced, then by difflib, and then by the span from the first change to the last. "" if equal. Lined up, a letter
     that only changed case is no change, and a letter replaced by a capital of another alphabet is shown as a capital
-    ("'O' changed to Greek 'Ο'" for 'Logistics' and 'LΟGISTICS'). The same change made again is counted ("… twice")."""
+    ("'O' changed to Greek 'Ο'" for 'Logistics' and 'LΟGISTICS'). The same change made again is counted ("… twice").
+    A combining dot above goes with the letter before it ("'i' changed to 'ı̇'"), not shown as a change of its own."""
+    if _DOT_ABOVE in known + candidate:
+        return _changed_units(_with_dots(known), _with_dots(candidate))
     a, b = _glyphs(known), _glyphs(candidate)
     pairs = [(x, y) for (x, _), (y, _) in zip(a, b)] if [f for _, f in a] == [f for _, f in b] else []
     pairs = [p for x, y in pairs for p in (zip(x, y) if len(x) == len(y) > 1 else [(x, y)])]  # 'ic' to 'ΙC': I to Ι
@@ -198,12 +209,44 @@ def changed_characters(known: str, candidate: str) -> str:
             while end < min(len(known), len(candidate)) - start and known[-end - 1] == candidate[-end - 1]:
                 end += 1
             ops = [(known[start:len(known) - end], candidate[start:len(candidate) - end])] if known != candidate else []
+    return _said(ops)
+
+
+def _said(ops: list[tuple[str, str]]) -> str:
     if not ops:
         return ""
     parts = [_change(x, y) + ("" if n == 1 else " twice" if n == 2 else f" {n} times") for (x, y), n in Counter(ops).items()]
     if len(parts) > 3:
         parts = parts[:3] + [f"{len(parts) - 3} more"]
     return parts[0] if len(parts) == 1 else ", ".join(parts[:-1]) + " and " + parts[-1]
+
+
+def _with_dots(text: str) -> list[str]:
+    """The text letter by letter, each combining dot above kept with the letter before it: 'tcı̇' -> t, c, ı̇."""
+    out: list[str] = []
+    for ch in text:
+        if ch == _DOT_ABOVE and out:
+            out[-1] += ch
+        else:
+            out.append(ch)
+    return out
+
+
+def _changed_units(a: list[str], b: list[str]) -> str:
+    """changed_characters() for text with a dot above, by letters with their dots: letter by letter when both are as
+    long and each changed letter looks like the one it replaced, else by difflib, else the span that changed."""
+    pairs = list(zip(a, b)) if len(a) == len(b) else []
+    if pairs and all(looks_alike(x, y) for x, y in pairs if x.lower() != y.lower()):
+        return _said([(x.upper() if len(x) == 1 and y.isupper() and not y.isascii() else x, y) for x, y in pairs
+                      if x.lower() != y.lower()])
+    ops = [("".join(a[i1:i2]), "".join(b[j1:j2])) for op, i1, i2, j1, j2 in
+           SequenceMatcher(None, a, b, autojunk=False).get_opcodes() if op != "equal"]
+    if ops and not all(x and y for x, y in ops):
+        start = next((i for i, (x, y) in enumerate(zip(a, b)) if x != y), min(len(a), len(b)))
+        end = next((i for i, (x, y) in enumerate(zip(reversed(a[start:]), reversed(b[start:]))) if x != y),
+                   min(len(a), len(b)) - start)
+        ops = [("".join(a[start:len(a) - end]), "".join(b[start:len(b) - end]))]
+    return _said(ops)
 
 
 def _glyphs(text: str) -> list[tuple[str, str]]:
@@ -228,14 +271,16 @@ def _change(was: str, now: str) -> str:
     script g)"."""
     sa, sb = _scripts(was), _scripts(now)
     show = (lambda s, chars: " ".join([*s, f"'{chars}'"])) if sa != sb else (lambda s, chars: f"'{chars}'")
-    same = [c for c in dict.fromkeys(was + now) if not c.isascii() and not _scripts(c) and _latin(c).isascii()]
+    same = [c for c in dict.fromkeys(was + now)
+            if not c.isascii() and not _scripts(c) and (_latin(c).isascii() or unicodedata.combining(c))]
     named = f" ({', '.join(unicodedata.name(c, '?').capitalize() for c in same)})" if same and sa == sb else ""
     return f"{show(sa, was)} changed to {show(sb, now)}{named}"
 
 
 def _scripts(chars: str) -> list[str]:
     """The alphabets of the letters in `chars` that aren't Latin: ['Cyrillic'] for 'а'."""
-    return sorted({unicodedata.name(c, "").split(" ")[0].capitalize() for c in chars if not c.isascii()} - {"", "Latin"})
+    return sorted({unicodedata.name(c, "").split(" ")[0].capitalize() for c in chars if not c.isascii()}
+                  - {"", "Latin", "Combining"})
 
 
 # Dots that IDNA reads as dots in a domain: the ideographic and full-width full stops.
