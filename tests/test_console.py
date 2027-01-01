@@ -630,3 +630,11 @@ def test_public_demo_starts_with_finished_example_runs(tmp_path, monkeypatch):
     # A restart with runs already present does not add more.
     with TestClient(create_app(data_dir=tmp_path / "d", config_path=ROOT / "config.yaml", demo=True)) as c:
         assert len(c.get("/api/runs").json()) == 2
+
+
+def test_a_finished_run_says_it_ran_in_slow_motion():
+    """A finished run's header still said "Slow motion is on.", as if it were running. It says so only while the run
+    works (checking, or settling), and "Ran in slow motion." once it has finished."""
+    js = (ROOT / "settlebot" / "web" / "static" / "app.js").read_text(encoding="utf-8")
+    assert '${m.slow ? (finished ? " Ran in slow motion." : " Slow motion is on.") : ""}' in js
+    assert "const finished = !data.worker.running && (" in js

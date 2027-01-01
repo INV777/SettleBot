@@ -1098,7 +1098,7 @@ function renderRun(data) {
       <h1>${esc(title)}</h1>
       ${data.pending.length || approvedUnpaid.length ? `<button type="button" id="review">Waiting for you (${data.pending.length + approvedUnpaid.length}) ${icon("down")}</button>` : ""}
     </div>
-    <p class="mode"><strong>${esc(MODE_NAMES[m.mode])}</strong> · ${esc(modeAbout)}${m.slow ? " Slow motion is on." : ""}</p>
+    <p class="mode"><strong>${esc(MODE_NAMES[m.mode])}</strong> · ${esc(modeAbout)}${m.slow ? (finished ? " Ran in slow motion." : " Slow motion is on.") : ""}</p>
     ${m.source ? `<p class="mode">Read from ${esc(m.source.file)}${m.source.sheet && m.source.sheet !== m.source.file ? `, sheet “${esc(m.source.sheet)}”` : ""}${m.source.header_row ? `, column names on row ${m.source.header_row}` : ""}.
       ${m.source.money_in_left_out ? `${plural(m.source.money_in_left_out, "incoming payment was", "incoming payments were")} left out. ` : ""}The uploaded file itself was not kept.</p>` : ""}
     ${guest ? `<p class="mode">Only this browser can open this one-hour demo.</p>` : m.private ? `<p class="mode">Only this browser can open this run. It will be deleted at ${esc(new Date(m.deleted_after_ts * 1000).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" }))}.</p>` : ""}
