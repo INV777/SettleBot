@@ -2,7 +2,7 @@
 
 <a href="#run-locally"><img src="docs/readme/hero.svg" width="100%" alt="SettleBot. Verify the payee. Pay once. Bank reconciliation and invoice review. Start the website."></a>
 
-**[Start the website](#run-locally)** &nbsp;·&nbsp; [Code walkthrough](docs/CODE-WALKTHROUGH.md) &nbsp;·&nbsp; [How it works](docs/how-it-works.md) &nbsp;·&nbsp; [Evaluation](evals/RESULTS.md) &nbsp;·&nbsp; [Original 90-second tour](https://github.com/user-attachments/assets/a1d209f6-e6ce-4db6-ba85-edde84dfbb30)
+**[Start the website](#run-locally)** &nbsp;·&nbsp; [Code walkthrough](docs/CODE-WALKTHROUGH.md) &nbsp;·&nbsp; [How it works](docs/how-it-works.md) &nbsp;·&nbsp; [Evaluation](evals/RESULTS.md) &nbsp;·&nbsp; [Watch the film](#watch-the-film)
 
 [![CI](https://github.com/INV777/Settlebot/actions/workflows/ci.yml/badge.svg)](https://github.com/INV777/Settlebot/actions/workflows/ci.yml)
 [![Evaluation](https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2FINV777%2FSettlebot%2Fmain%2Fevals%2Fbadge.json)](evals/RESULTS.md)
@@ -13,6 +13,12 @@
 **SettleBot checks bank transactions and vendor invoices for Indian logistics teams.** It matches payees to company records, posts verified entries to the ledger and requires approval before creating a payment order.
 
 A ₹1,240 charge labelled `RAZ*SWIGGY BLR` becomes **Swiggy Limited** in account **6110 · Staff meals**. Open the entry to see the exact words behind that decision. An invoice from `VRL Logistlcs Limited` gets blocked. A lowercase `l` has replaced the `i` in `Logistics`.
+
+## Watch the film
+
+<a href="https://cdn.jsdelivr.net/gh/INV777/Settlebot@main/docs/media/settlebot-film.mp4"><img src="docs/readme/film-poster.jpg" width="100%" alt="Play the 76-second SettleBot film. It opens on two copies of an invoice from Nilgiri Cargo Lines Limited under the words: One of these invoices is a fake."></a>
+
+<sub>**76 seconds, with sound** ([captions](docs/media/settlebot-film.srt), [MP4 in this repo](docs/media/settlebot-film.mp4)). 0:00 spot the fake invoice · 0:17 meet SettleBot · 0:23 who a bank line paid, with the sentence that proves it · 0:37 a new bank account, the same invoice twice and a copycat email are held · 0:45 nothing is paid until a person says yes · 0:50 the power is cut mid-payment, and it pays once · 1:02 the evaluation. The film was made on 25 Dec 2026, when the evaluation stood at 119 of 120 lines; the badge above shows today's.</sub>
 
 ## Try a run
 
@@ -122,6 +128,6 @@ The invoice benchmarks come from [Pazy](https://www.pazy.io/blogs/outsource-ap-g
 
 ---
 
-Built by **DestructiblesYC** at ContextCon 05, BITS Pilani, on 22 Nov 2026. The [film](docs/media/settlebot-film.mp4?raw=true) shows what it does in just over a minute. The [first launch video](docs/media/settlebot-launch.mp4?raw=true) shows the original interface.
+Built by **DestructiblesYC** at ContextCon 05, BITS Pilani, on 22 Nov 2026. The [film](#watch-the-film) shows what it does in just over a minute. The [first launch video](https://github.com/user-attachments/assets/a1d209f6-e6ce-4db6-ba85-edde84dfbb30) shows the original interface from November ([MP4 copy](docs/media/settlebot-launch.mp4)).
 
-[Hackathon release](https://github.com/INV777/Settlebot/releases/tag/Hackathon) · [Project notes](docs/project-notes.md) · [Architecture](docs/how-it-works.md) · [Generate the graphics](docs/readme/make_assets.py)
+[Hackathon release](https://github.com/INV777/Settlebot/releases/tag/Hackathon) · [Project notes](docs/project-notes.md) · [Architecture](docs/how-it-works.md) · [Generate the graphics](docs/readme/make_assets.py) and [the film poster](docs/readme/make_film_poster.py)

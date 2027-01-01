@@ -14,4 +14,5 @@ allowed-unresolved-imports = [
     "playwright.**", # optional headless browser test in scripts/check_website.py
     "xlwt",          # only scripts/make_import_samples.py uses it, to write one .xls sample
     "fontTools.**",  # only docs/readme/make_assets.py uses it, to draw the README graphics
+    "PIL.**",        # only docs/readme/make_film_poster.py uses it, to draw the README's still of the film
 ]
