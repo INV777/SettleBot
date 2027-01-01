@@ -15,6 +15,11 @@ Unicode lists the small letter itself, whatever it looks like (Greek ν looks li
 looks like n̩, though Η looks like H): canonical() puts names in capitals and the lookalike checks compare them, and
 domains, in small letters, so a capital is often seen as its small letter.
 
+A second, short table holds the characters NFKC changes into something skeleton() doesn't read as what they look like:
+Greek ϲ (a lunate sigma, looks like c) becomes ς, its capital Ϲ becomes Σ (read as o), Latin ſ (long s, looks like f)
+becomes s. lookalike.py reads these before NFKC too, as one more reading, so they count as the letters they look like.
+Every other character NFKC changes is already read as what it looks like (full-width ａ is a, a bold 𝟏 is 1, read as l).
+
 Run it with the project's Python (.python-version): what counts as a letter, and NFKC, come from its Unicode data, the
 same data the rest of SettleBot reads text with. Characters newer than that data are left out, and the file says how
 many: that Python reads them as unassigned, never as part of a name or a domain.
@@ -31,6 +36,8 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 OUT = ROOT / "settlebot" / "confusables.py"
+sys.path.insert(0, str(ROOT))
+from settlebot.lookalike import _MULTI, _SINGLE  # noqa: E402 - how skeleton() folds 0, 1, i and rn, for the second table
 
 NOTICE = """\
 UNICODE LICENSE V3
@@ -78,12 +85,14 @@ SPDX-License-Identifier: Unicode-3.0"""
 _LATIN = re.compile(r"[a-z0-9]+")
 
 
-def read(path: Path) -> tuple[dict[str, str], str, int]:
-    """(character -> the Latin letters or digits it looks like, in small letters; the file's version line; how many
-    characters that look Latin this Python's Unicode data doesn't know yet)."""
+def read(path: Path) -> tuple[dict[str, str], dict[str, str], str, int]:
+    """(character -> the Latin letters or digits it looks like, in small letters; the same for the characters NFKC
+    changes into something not read as that (the second table); the file's version line; how many characters that
+    look Latin this Python's Unicode data doesn't know yet)."""
     text = path.read_text(encoding="utf-8-sig")
     version = next((m.group(1) for m in re.finditer(r"^#\s*Version:\s*(\S+)", text, re.M)), "unknown")
     found: dict[str, str] = {}
+    changed: dict[str, str] = {}
     listed, unknown = set(), 0
     for line in text.splitlines():
         fields = [f.strip() for f in line.split("#", 1)[0].split(";")]
@@ -95,16 +104,31 @@ def read(path: Path) -> tuple[dict[str, str], str, int]:
         if len(source) == 1 and _LATIN.fullmatch(target) and not source.isascii():
             if kept(source):
                 found[source] = target
+            elif kept(source, nfkc_changes=True):
+                changed[source] = target
             unknown += unicodedata.category(source) == "Cn"
     for source, target in list(found.items()):  # a small letter whose capital looks Latin, unless listed itself
         small = source.lower()
         if small != source and len(small) == 1 and small not in listed and kept(small):
             found[small] = target
-    return found, version, unknown
+    before = {c: target for c, target in changed.items() if reads_as(c, found) != reads_as(target, found)}
+    return found, before, version, unknown
 
 
-def kept(char: str) -> bool:
-    return not char.isascii() and unicodedata.category(char)[0] in "LNM" and unicodedata.normalize("NFKC", char) == char
+def kept(char: str, nfkc_changes: bool = False) -> bool:
+    """A letter, digit or mark outside ASCII that NFKC leaves as it is (or, with nfkc_changes, one it changes)."""
+    return not char.isascii() and unicodedata.category(char)[0] in "LNM" and \
+        (unicodedata.normalize("NFKC", char) != char) == nfkc_changes
+
+
+def reads_as(text: str, found: dict[str, str]) -> str:
+    """What skeleton() reads `text` as, with `found` as its table: NFKC, the table (capitals, then small letters), then
+    0, 1 and i as o, l and l, and rn as m. Full-width ａ and a bold 𝟏 read as they look (a, l); Greek ϲ reads as ς."""
+    table = str.maketrans(found)
+    s = unicodedata.normalize("NFKC", text).translate(table).lower().translate(table).translate(_SINGLE)
+    for a, b in _MULTI:
+        s = s.replace(a, b)
+    return s
 
 
 def escaped(chars: str) -> str:
@@ -125,28 +149,12 @@ def scripts(chars: str) -> str:
     return ", ".join(sorted(names - {""}))
 
 
-def render(found: dict[str, str], version: str, digest: str, unknown: int) -> str:
+def table(found: dict[str, str]) -> list[str]:
+    """The body lines of a dict from what the characters look like to the characters, each group with a comment."""
     groups: dict[str, list[str]] = defaultdict(list)
     for source in sorted(found):
         groups[found[source]].append(source)
-    out = [
-        '"""Characters that look like Latin letters or digits, from Unicode\'s confusables (UTS #39).',
-        "",
-        f"Generated by scripts/make_confusables.py from confusables.txt version {version} (sha256 {digest[:16]}…); don't",
-        "edit by hand. Each key is what the characters in its string look like, in small letters. lookalike.skeleton() reads",
-        "a character in any of them as that key. Every character is written as an escape. Left out: "
-        f"{unknown} characters newer than",
-        f"this Python's Unicode data ({unicodedata.unidata_version}), which reads them as unassigned, not as letters.",
-        "",
-        "The data is Unicode's, under this notice:",
-        "",
-        *NOTICE.splitlines(),
-        '"""',
-        "",
-        f"UNICODE_VERSION = {version!r}",
-        "",
-        "LOOKS_LATIN: dict[str, str] = {",
-    ]
+    out = []
     for target in sorted(groups, key=lambda t: (len(t), t)):
         chars = "".join(groups[target])
         out.append(f"    # {target}: {len(chars)} ({scripts(chars)})")
@@ -165,7 +173,36 @@ def render(found: dict[str, str], version: str, digest: str, unknown: int) -> st
             out.append(f'    "{target}": (')
             out += [f'        "{p}"' for p in parts]
             out.append("    ),")
-    out.append("}")
+    return out
+
+
+def render(found: dict[str, str], before: dict[str, str], version: str, digest: str, unknown: int) -> str:
+    out = [
+        '"""Characters that look like Latin letters or digits, from Unicode\'s confusables (UTS #39).',
+        "",
+        f"Generated by scripts/make_confusables.py from confusables.txt version {version} (sha256 {digest[:16]}…); don't",
+        "edit by hand. Each key is what the characters in its string look like, in small letters. lookalike.skeleton() reads",
+        "a character in any of them as that key. Every character is written as an escape. Left out: "
+        f"{unknown} characters newer than",
+        f"this Python's Unicode data ({unicodedata.unidata_version}), which reads them as unassigned, not as letters.",
+        "",
+        "The data is Unicode's, under this notice:",
+        "",
+        *NOTICE.splitlines(),
+        '"""',
+        "",
+        f"UNICODE_VERSION = {version!r}",
+        "",
+        "LOOKS_LATIN: dict[str, str] = {",
+        *table(found),
+        "}",
+        "",
+        "# Characters NFKC changes into something skeleton() doesn't read as what they look like (Greek ϲ becomes ς, Latin ſ",
+        "# becomes s). lookalike.py reads these as the key before NFKC too, as one more reading.",
+        "LOOKS_LATIN_BEFORE_NFKC: dict[str, str] = {",
+        *table(before),
+        "}",
+    ]
     return "\n".join(out) + "\n"
 
 
@@ -174,10 +211,11 @@ def main() -> int:
     ap.add_argument("confusables", type=Path, help="Unicode's confusables.txt")
     ap.add_argument("--out", type=Path, default=OUT)
     args = ap.parse_args()
-    found, version, unknown = read(args.confusables)
+    found, before, version, unknown = read(args.confusables)
     digest = hashlib.sha256(args.confusables.read_bytes()).hexdigest()
-    args.out.write_text(render(found, version, digest, unknown), encoding="utf-8")
-    print(f"{args.out}: {len(found)} characters, confusables.txt {version}, sha256 {digest}")
+    args.out.write_text(render(found, before, version, digest, unknown), encoding="utf-8")
+    print(f"{args.out}: {len(found)} characters and {len(before)} read before NFKC, confusables.txt {version}, "
+          f"sha256 {digest}")
     return 0
 
 

@@ -15,7 +15,7 @@ from difflib import SequenceMatcher
 
 import tldextract
 
-from .confusables import LOOKS_LATIN
+from .confusables import LOOKS_LATIN, LOOKS_LATIN_BEFORE_NFKC
 from .entities import canonical
 
 # Visual confusables, folded to one canonical letter (multi-char first).
@@ -27,23 +27,30 @@ _CYRILLIC = str.maketrans({"а": "a", "ь": "b", "с": "c", "ԁ": "d", "е": "e"
 # Every other letter, digit or mark that looks Latin, from Unicode's confusables (settlebot/confusables.py): Greek ο,
 # Armenian հ, Latin ɡ and ı, Cherokee Ꭺ, Devanagari ०. The Cyrillic letters above keep their own readings.
 _TO_LATIN = {**str.maketrans({c: latin for latin, chars in LOOKS_LATIN.items() for c in chars}), **_CYRILLIC}
+# The few that NFKC turns into something else first, from the same list: Greek ϲ and Ϲ (look like c) become ς and Σ,
+# Latin ſ (looks like f) becomes s. They are read as what they look like before NFKC, in one more reading.
+_BEFORE_NFKC = str.maketrans({c: latin for latin, chars in LOOKS_LATIN_BEFORE_NFKC.items() for c in chars})
 _VOWELS = set("aeiou")
 _LEGAL_FORMS = {"LIMITED", "PRIVATE", "LLP", "SARL", "LLC", "INC", "GMBH", "PLC", "CORPORATION", "CORP",
                 "PTE", "PTY", "SDN", "BHD", "AG", "SE", "OPC", "COMPANY", "CO"}
 
 
-def _latin(text: str) -> str:
+def _latin(text: str, before_nfkc: bool = False) -> str:
     """Each letter that looks Latin as that letter, in small letters: a capital as written (Greek Η is H), then the
-    small letters (Greek ο), so 'VRLGRΟUP' and 'vrlgrουp' both read 'vrlgroup'."""
+    small letters (Greek ο), so 'VRLGRΟUP' and 'vrlgrουp' both read 'vrlgroup'. With before_nfkc, the letters NFKC
+    would turn into something else are read first (Greek ϲ as c, not ς)."""
+    if before_nfkc:
+        text = text.translate(_BEFORE_NFKC)
     return unicodedata.normalize("NFKC", text).translate(_TO_LATIN).lower().translate(_TO_LATIN)
 
 
-def skeleton(text: str) -> str:
+def skeleton(text: str, before_nfkc: bool = False) -> str:
     """Fold a string to how it looks: lowercase, letters of other alphabets that look Latin to Latin, single look-alikes
     (0 for o, i and 1 for l), then pairs that look like one letter (rn for m). Single letters come first because
     Unicode reads every letter like I as l (Greek Ι, Cyrillic І), which the pairs merge ('lc' is k): read after the
-    pairs, as it was, an i was l only where no pair could take it, so 'LΟGΙSΤΙCS' and 'Logistics' read apart."""
-    s = _latin(text).translate(_SINGLE)
+    pairs, as it was, an i was l only where no pair could take it, so 'LΟGΙSΤΙCS' and 'Logistics' read apart. With
+    before_nfkc, Greek ϲ reads c and Latin ſ reads f, as they look, not ς and s as NFKC makes them."""
+    s = _latin(text, before_nfkc).translate(_SINGLE)
     for a, b in _MULTI:
         s = s.replace(a, b)
     return s
@@ -62,8 +69,11 @@ def looks_alike(a: str, b: str) -> bool:
     """Whether two strings look the same, read as written, in small letters or in capitals (or as skeleton() read them
     before Unicode's list). Each reading counts because names are compared in capitals (canonical) and domains in small
     letters, and a few letters change their look with their case: a Greek ν looks like v, its capital Ν like N; a Greek
-    υ like u, Υ like Y."""
-    return any(skeleton(x) == skeleton(y) for x, y in ((a, b), (a.lower(), b.lower()), (a.upper(), b.upper()))) \
+    υ like u, Υ like Y. A letter NFKC changes (Greek ϲ, Latin ſ) is read both ways, as NFKC makes it and as it looks,
+    so 'tϲiεxpress' looks like 'tciexpress' and nothing alike before passes now."""
+    readings = (False, True) if _BEFORE_NFKC.keys() & {ord(c) for c in a + b} else (False,)
+    return any(skeleton(x, early) == skeleton(y, early) for early in readings
+               for x, y in ((a, b), (a.lower(), b.lower()), (a.upper(), b.upper()))) \
         or _skeleton_before(a) == _skeleton_before(b)
 
 

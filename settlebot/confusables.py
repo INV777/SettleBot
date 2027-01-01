@@ -219,3 +219,16 @@ LOOKS_LATIN: dict[str, str] = {
     # lll: 1 (Vai)
     "lll": "\ua516",
 }
+
+# Characters NFKC changes into something skeleton() doesn't read as what they look like (Greek ϲ becomes ς, Latin ſ
+# becomes s). lookalike.py reads these as the key before NFKC too, as one more reading.
+LOOKS_LATIN_BEFORE_NFKC: dict[str, str] = {
+    # c: 2 (Greek)
+    "c": "\u03f2\u03f9",
+    # f: 1 (Latin)
+    "f": "\u017f",
+    # ft: 1 (Latin)
+    "ft": "\ufb05",
+    # ol: 1 (Arabic)
+    "ol": "\U0001ee64",
+}
