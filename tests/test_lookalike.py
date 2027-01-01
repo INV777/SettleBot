@@ -284,7 +284,7 @@ def test_a_letter_nfkc_changes_is_read_as_the_letter_it_looks_like():
     assert compare_domains(k, "tciexpress.com") == "same name with a different ending (.com instead of .in)"
 
 
-def test_the_letters_read_before_nfkc_are_the_ones_it_hides():
+def test_the_letters_read_before_nfkc_are_the_ones_it_hides(monkeypatch):
     """Each letter in the second table is one NFKC changes, read as what it looks like only before NFKC; every other
     letter NFKC changes already reads as what it looks like (full-width \uff41 as a, a bold \U0001d7cf as 1, so l)."""
     assert {c for chars in LOOKS_LATIN_BEFORE_NFKC.values() for c in chars} == {"\u03f2", "\u03f9", "\u017f", "\ufb05",
@@ -295,8 +295,9 @@ def test_the_letters_read_before_nfkc_are_the_ones_it_hides():
             assert skeleton(char) != skeleton(latin) and skeleton(char, before_nfkc=True) == skeleton(latin), char
     for char, latin in (("\uff41", "a"), ("\U0001d7cf", "l"), ("\uff4d", "rn"), ("\u2161", "ll"), ("\u2110", "l")):
         assert skeleton(char) == skeleton(latin), char
-    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
+    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[1] / "scripts"))
     from make_confusables import reads_as
     table = {c: latin for latin, chars in LOOKS_LATIN.items() for c in chars}
-    for char in ("\u03f2", "\u017f", "\uff41", "\U0001d7cf", "\uff4d", "\u2161", "vrlgr\u03bf\u03c5p", "arnazon"):
-        assert reads_as(char, table) == skeleton(char), char                        # the script reads as skeleton() does
+    for text in ("\u03f2", "\u03f9", "\u017f", "\ufb05", "\U0001ee64", "\uff41", "\U0001d7cf", "\uff4d", "\u2161",
+                 "vrlgr\u03bf\u03c5p", "arnazon", "\u043a\u043c\u0442\u044c\u050d", "VRLGR\u041eUP", "\ua69d"):
+        assert reads_as(text, table) == skeleton(text), text                        # the script reads as skeleton() does

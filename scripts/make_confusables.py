@@ -16,8 +16,8 @@ looks like n̩, though Η looks like H): canonical() puts names in capitals and 
 domains, in small letters, so a capital is often seen as its small letter.
 
 A second, short table holds the characters NFKC changes into something skeleton() doesn't read as what they look like:
-Greek ϲ (a lunate sigma, looks like c) becomes ς, its capital Ϲ becomes Σ (read as o), Latin ſ (long s, looks like f)
-becomes s. lookalike.py reads these before NFKC too, as one more reading, so they count as the letters they look like.
+Greek ϲ (a lunate sigma, looks like c) becomes ς, its capital Ϲ becomes Σ, Latin ſ (long s, looks like f) becomes
+s. lookalike.py reads these before NFKC too, as one more reading, so they count as the letters they look like.
 Every other character NFKC changes is already read as what it looks like (full-width ａ is a, a bold 𝟏 is 1, read as l).
 
 Run it with the project's Python (.python-version): what counts as a letter, and NFKC, come from its Unicode data, the
@@ -37,7 +37,9 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 OUT = ROOT / "settlebot" / "confusables.py"
 sys.path.insert(0, str(ROOT))
-from settlebot.lookalike import _MULTI, _SINGLE  # noqa: E402 - how skeleton() folds 0, 1, i and rn, for the second table
+# How skeleton() folds 0, 1, i, rn and the hand-made Cyrillic letters, for the second table. This module doesn't import
+# settlebot/confusables.py, so the script can rebuild that file when it is missing or out of date.
+from settlebot.lookalike_rules import CYRILLIC, MULTI, SINGLE  # noqa: E402
 
 NOTICE = """\
 UNICODE LICENSE V3
@@ -122,11 +124,12 @@ def kept(char: str, nfkc_changes: bool = False) -> bool:
 
 
 def reads_as(text: str, found: dict[str, str]) -> str:
-    """What skeleton() reads `text` as, with `found` as its table: NFKC, the table (capitals, then small letters), then
-    0, 1 and i as o, l and l, and rn as m. Full-width ａ and a bold 𝟏 read as they look (a, l); Greek ϲ reads as ς."""
-    table = str.maketrans(found)
-    s = unicodedata.normalize("NFKC", text).translate(table).lower().translate(table).translate(_SINGLE)
-    for a, b in _MULTI:
+    """What skeleton() reads `text` as, with `found` as its table: NFKC, the table with the hand-made Cyrillic letters
+    over it (capitals, then small letters), then 0, 1 and i as o, l and l, and rn as m. Full-width ａ and a bold 𝟏
+    read as they look (a, l); Greek ϲ reads as ς."""
+    table = {**str.maketrans(found), **CYRILLIC}
+    s = unicodedata.normalize("NFKC", text).translate(table).lower().translate(table).translate(SINGLE)
+    for a, b in MULTI:
         s = s.replace(a, b)
     return s
 

@@ -17,15 +17,12 @@ import tldextract
 
 from .confusables import LOOKS_LATIN, LOOKS_LATIN_BEFORE_NFKC
 from .entities import canonical
+from .lookalike_rules import CYRILLIC as _CYRILLIC
+from .lookalike_rules import MULTI as _MULTI
+from .lookalike_rules import SINGLE as _SINGLE
 
-# Visual confusables, folded to one canonical letter (multi-char first).
-_MULTI = [("rn", "m"), ("vv", "w"), ("cl", "d"), ("lh", "h"), ("lc", "k")]
-_SINGLE = str.maketrans({"0": "o", "1": "l", "i": "l", "3": "e", "5": "s", "8": "b", "q": "g", "u": "v"})
-_CYRILLIC = str.maketrans({"а": "a", "ь": "b", "с": "c", "ԁ": "d", "е": "e", "ԍ": "g", "һ": "h", "і": "i",
-                           "ј": "j", "к": "k", "ӏ": "l", "м": "m", "о": "o", "р": "p", "ԛ": "q", "ѕ": "s",
-                           "т": "t", "ѵ": "v", "ԝ": "w", "х": "x", "у": "y"})
 # Every other letter, digit or mark that looks Latin, from Unicode's confusables (settlebot/confusables.py): Greek ο,
-# Armenian հ, Latin ɡ and ı, Cherokee Ꭺ, Devanagari ०. The Cyrillic letters above keep their own readings.
+# Armenian հ, Latin ɡ and ı, Cherokee Ꭺ, Devanagari ०. The Cyrillic letters in lookalike_rules keep their own readings.
 _TO_LATIN = {**str.maketrans({c: latin for latin, chars in LOOKS_LATIN.items() for c in chars}), **_CYRILLIC}
 # The few that NFKC turns into something else first, from the same list: Greek ϲ and Ϲ (look like c) become ς and Σ,
 # Latin ſ (looks like f) becomes s. They are read as what they look like before NFKC, in one more reading.
@@ -57,7 +54,7 @@ def skeleton(text: str, before_nfkc: bool = False) -> str:
 
 
 def _skeleton_before(text: str) -> str:
-    """skeleton() as it was before Unicode's list: lowercase, the Cyrillic letters above, confusables merged. Still one
+    """skeleton() as it was before Unicode's list: lowercase, the hand-made Cyrillic letters, confusables merged. Still one
     of the readings, so nothing it found alike passes now ('iηdiηgo' and 'lηdlηgo' are alike here, as η stays η)."""
     s = unicodedata.normalize("NFKC", text).lower().translate(_CYRILLIC)
     for a, b in _MULTI:
