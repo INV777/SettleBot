@@ -18,6 +18,7 @@ from .lookalike import (
     core_name,
     email_domain,
     from_punycode,
+    ignorable,
     sender_domains,
     unreadable_domains,
 )
@@ -77,8 +78,9 @@ def unreadable_sender(found: tuple[str, list[str]], vendor_id: str, domains: lis
 
 
 def _unseen(ch: str) -> bool:
-    """A character that doesn't show as itself: a format, control, private-use or unassigned one, or a separator."""
-    return unicodedata.category(ch)[0] in "CZ"
+    """A character that doesn't show as itself: a format, control, private-use or unassigned one, a separator, or one
+    Unicode calls ignorable (a variation selector, a combining grapheme joiner, a Hangul filler)."""
+    return unicodedata.category(ch)[0] in "CZ" or ignorable(ch)
 
 
 def _character(ch: str) -> str:
@@ -301,7 +303,8 @@ def check_invoice(item: LineItem, decision: Decision, master: dict[str, dict[str
     senders = ([(first, first)] if first else []) + sender_domains(value)
     if vendor is not None and senders:
         raw = [d.lower() for d in vendor.get("domains", [])]
-        known = list(dict.fromkeys([(k, k) for k in raw] + [(from_punycode(k), k) for k in raw]))
+        # Read as before (lenient=False): a sender is the vendor's own only when it was before.
+        known = list(dict.fromkeys([(k, k) for k in raw] + [(from_punycode(k, lenient=False), k) for k in raw]))
         for n, (sender, written) in enumerate(senders if raw else []):
             pool = [(k, k) for k in raw] if n == 0 and first else known  # email_domain's form: domains as on file
             if any(sender == k or sender.endswith("." + k) for k, _ in pool):
@@ -320,10 +323,10 @@ def check_invoice(item: LineItem, decision: Decision, master: dict[str, dict[str
     # A character no domain can hold, inside the sender's domain ('tc।еxpress.in'): nothing above could read that domain
     # whole, so it was never compared with the vendor's. The runner holds such an invoice for a person, last, so this
     # never replaces a stronger hold (settlebot/runner.py, step_bank_check).
-    odd = unreadable_domains(value) if vendor is not None and vendor.get("domains") else []
+    on_file = [str(d).strip() for d in (vendor.get("domains") or []) if str(d or "").strip()] if vendor is not None else []
+    odd = [o for o in unreadable_domains(value) if o[0].lower() not in {d.lower() for d in on_file}] if on_file else []
     if vendor is not None and odd:
-        decision.extra["sender_domain_unreadable"] = unreadable_sender(
-            odd[0], vendor["vendor_id"], [str(d) for d in vendor["domains"] if d])
+        decision.extra["sender_domain_unreadable"] = unreadable_sender(odd[0], vendor["vendor_id"], on_file)
 
     # Tax IDs. A GSTIN that carries another PAN is another legal entity's invoice: never paid.
     ids = check_tax_ids(item, vendor, master)

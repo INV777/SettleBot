@@ -285,9 +285,22 @@ def _scripts(chars: str) -> list[str]:
 
 # Dots that IDNA reads as dots in a domain: the ideographic and full-width full stops.
 _IDN_DOTS = str.maketrans({"\u3002": ".", "\uff0e": ".", "\uff61": "."})
-# What ends an address in a sender field: white space, and the brackets, quotes and separators put around or between
-# addresses; a slash too, as a web address's path starts with one.
-_ADDRESS_ENDS = frozenset("<>()[]{},;:\"'`/\\@")
+# What ends an address in a sender field: white space as typed (a space, tab, line break, no-break or ideographic space),
+# and the brackets, quotes and separators put around or between addresses; a slash and an & too, as a web address's path
+# and an HTML entity (&gt;) start with them. A narrow or hair space is read as a character in the address.
+_ADDRESS_ENDS = frozenset("<>()[]{},;:\"'`/\\@& \t\n\r\x0b\x0c\u00a0\u3000\u2028\u2029")
+# Unicode's Default_Ignorable_Code_Point (DerivedCoreProperties.txt, 15.0): characters that show nothing, such as a zero
+# width space, a soft hyphen, a combining grapheme joiner, a variation selector or a Hangul filler. UTS #46 drops them
+# from a domain; some are marks or letters, so _in_domain alone would keep them.
+_IGNORABLE = ((0x00AD, 0x00AD), (0x034F, 0x034F), (0x061C, 0x061C), (0x115F, 0x1160), (0x17B4, 0x17B5), (0x180B, 0x180F),
+              (0x200B, 0x200F), (0x202A, 0x202E), (0x2060, 0x206F), (0x3164, 0x3164), (0xFE00, 0xFE0F), (0xFEFF, 0xFEFF),
+              (0xFFA0, 0xFFA0), (0xFFF0, 0xFFF8), (0x1BCA0, 0x1BCA3), (0x1D173, 0x1D17A), (0xE0000, 0xE0FFF))
+_JOINERS = "\u200c\u200d"
+
+
+def ignorable(ch: str) -> bool:
+    """A character that shows nothing (Unicode's Default_Ignorable_Code_Point): a zero width space, a soft hyphen."""
+    return any(lo <= ord(ch) <= hi for lo, hi in _IGNORABLE)
 
 
 def _in_domain(ch: str) -> bool:
@@ -326,34 +339,56 @@ def unreadable_domains(value: str | None) -> list[tuple[str, list[str]]]:
     written, those characters): ('tc।еxpress.in', ['।']) for 'billing@tc।еxpress.in', a Devanagari danda. email_domain
     and sender_domains stop reading at such a character, so that domain gave none and nothing was compared with the
     vendor's; after the vendor's own domain ('tciexpress.in', a zero width space, '.evil.com') the rest was dropped, and
-    the domain read as the vendor's. A character after a whole domain ('billing@vrlgroup.in!') is not inside it."""
+    the domain read as the vendor's. A character that shows nothing counts too (ignorable), except a zero width joiner or
+    non-joiner after a virama, which IDNA2008 allows in Indian scripts. A character is inside a domain when the domain
+    before it isn't whole, or when another label follows it: after a whole domain, 'billing@vrlgroup.in!',
+    '…in?subject=…' and '…in|accounts@…' are not, and neither is a domain no character would complete ('vrl|group')."""
     if not value:
         return []
     text = value.translate(_IDN_DOTS)
     found: list[tuple[str, list[str]]] = []
     for part in text.split("@")[1:] if "@" in text else [text.strip()]:
         end = 0
-        while end < len(part) and not part[end].isspace() and part[end] not in _ADDRESS_ENDS:
+        while end < len(part) and part[end] not in _ADDRESS_ENDS:
             end += 1
         run = part[:end]
-        whole = _domain_at("".join(ch for ch in run if _in_domain(ch)))
-        if not whole or whole == _domain_at(run):
+        odd = [i for i, ch in enumerate(run) if not _holds(run, i)]
+        if not odd:
             continue
-        last = max(i for i, ch in enumerate(run) if _in_domain(ch) and ch != ".")
-        found.append((run[:last + 1], list(dict.fromkeys(ch for ch in run[:last] if not _in_domain(ch)))))
+        # Each odd character taken out, or read as the dot it stands for ('․', one dot leader, is a dot in NFKC).
+        joined = "".join(ch if _holds(run, i) else "." if unicodedata.normalize("NFKC", ch) == "." else ""
+                         for i, ch in enumerate(run))
+        head, rest = run[:odd[0]], run[odd[0]:]
+        label_after = re.search(r"[.\u2024\ufe52]\W*\w", rest)   # another label follows: '.evil.com', '․in'
+        if _domain_at(joined) and (_domain_at(head) is None or label_after):
+            last = max(i for i, ch in enumerate(run) if _holds(run, i) and ch != ".")
+            found.append((run[:last + 1], list(dict.fromkeys(run[i] for i in odd if i < last))))
     return found
 
 
-def from_punycode(domain: str) -> str:
+def _holds(run: str, i: int) -> bool:
+    """Whether run[i] is a character a domain can hold: in _in_domain and showing, or a joiner after a virama (क्\u200cष),
+    or an underscore (a name like mail_srv isn't a host, but nothing that imitates a letter)."""
+    ch = run[i]
+    if ch == "_":
+        return True
+    if ch in _JOINERS:
+        return i > 0 and unicodedata.combining(run[i - 1]) == 9
+    return _in_domain(ch) and not ignorable(ch)
+
+
+def from_punycode(domain: str, lenient: bool = True) -> str:
     """'xn--vrlgrup-ejg.in' -> 'vrlgrоup.in': each punycode label as the letters it stands for. A label that isn't
-    valid punycode stays as written."""
+    valid punycode stays as written. With lenient=False, only what Python's IDNA codec decodes, as before: a domain on
+    file is read that way, so a sender that reads as the vendor's is the same one as before."""
     def label(part: str) -> str:
         if not part.startswith("xn--"):
             return part
         try:
             return part.encode("ascii").decode("idna").lower()
         except UnicodeError:
-            pass
+            if not lenient:
+                return part
         # Python's codec is IDNA2003's, which refuses a label with a letter its mapping would change, such as Greek ϲ
         # (to σ) or Latin ſ (to s): 'xn--tixpress-gbg22d' is still what a mail header carries for 'tϲiεxpress'. Read as
         # plain punycode, a label counts only when it gives letters, digits or marks, one outside ASCII, and codes back
@@ -395,8 +430,9 @@ def imitated_word(brand: str, descriptor_words: str, passage: str, written: str 
 
 
 def _written_words(text: str) -> list[str]:
-    """The words as written, in NFC: letters, digits and marks of any alphabet ('ſLIPKΑRT', 'SWı̇GGY')."""
-    kept = "".join(ch if ch.isalnum() or unicodedata.category(ch).startswith("M") else " "
+    """The words as written, in NFC: letters, digits and marks of any alphabet ('ſLIPKΑRT', 'SWı̇GGY'), without the
+    characters that show nothing (a variation selector or a combining grapheme joiner inside 'SWı̇GGY' hides nothing)."""
+    kept = "".join("" if ignorable(ch) else ch if ch.isalnum() or unicodedata.category(ch).startswith("M") else " "
                    for ch in unicodedata.normalize("NFC", text))
     return kept.split()
 
@@ -408,7 +444,9 @@ def core_name(name: str) -> str:
 
 def _written_core(name: str) -> str:
     """The name's words as written, run together, without legal forms: 'TCl Express Pvt. Ltd.' -> 'TClExpress'."""
-    return "".join(w for w in _written_words(name) if w.upper() not in _LEGAL_FORMS | {"PVT", "LTD"})
+    kept = "".join(ch if ch.isalnum() or unicodedata.category(ch).startswith("M") else " "
+                   for ch in unicodedata.normalize("NFC", name))
+    return "".join(w for w in kept.split() if w.upper() not in _LEGAL_FORMS | {"PVT", "LTD"})
 
 
 def _alike_name(changed: str) -> str:

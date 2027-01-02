@@ -341,13 +341,32 @@ def test_a_character_no_domain_can_hold_inside_a_sender_domain_is_found():
     assert unreadable_domains("billing@\u202etciexpress.in") == [("\u202etciexpress.in", ["\u202e"])]
     assert unreadable_domains("billing@tci\u00adexpress.in, ap@v\u0964r\u200bl.in") == \
         [("tci\u00adexpress.in", ["\u00ad"]), ("v\u0964r\u200bl.in", ["\u0964", "\u200b"])]
+    # Characters that show nothing though Unicode calls them marks or letters, a narrow space hiding the rest, and a
+    # dot leader standing for the only dot.
+    for value, domain, odd in (("billing@vrlgr\u043eup\u034f.in", "vrlgr\u043eup\u034f.in", ["\u034f"]),
+                               ("billing@vrlgr\u043e\ufe0fup.in", "vrlgr\u043e\ufe0fup.in", ["\ufe0f"]),
+                               ("billing@vrlgr0\u3164up.in", "vrlgr0\u3164up.in", ["\u3164"]),
+                               ("billing@tciexpress.in\u200a.evil.com", "tciexpress.in\u200a.evil.com", ["\u200a"]),
+                               ("billing@tciexpress.in\x1f.evil.com", "tciexpress.in\x1f.evil.com", ["\x1f"]),
+                               ("billing@tclexpress\u2024in", "tclexpress\u2024in", ["\u2024"])):
+        assert unreadable_domains(value) == [(domain, odd)], value
     hindi = "\u0924\u0930\u0902\u0917\u093f\u0928\u0940.\u092d\u093e\u0930\u0924"
     for readable in (None, "", "no address", "Accounts Dept.", "vrlgroup.in (billing)", "billing@vrlgroup.in!",
                      "billing@vrlgroup.in.", "billing@vrlgroup.in\u2026", "billing@vrlgroup.in/invoices/7.pdf",
                      "billing@vrlgroup.in; ap@vrlgroup.in", "Billing <billing@vrlgroup.in>\u200f", "a@.in", "xn--",
                      "@@@", "billing@vrlgroup.in2", "billing@xn--vrlgrup-ejg.in", "billing@vrlgroup\u3002in",
-                     f"billing@{hindi}", "billing@vrlgr\u043eup.in", "https://vrlgroup.in/contact"):
+                     f"billing@{hindi}", "billing@vrlgr\u043eup.in", "https://vrlgroup.in/contact",
+                     # after a whole domain, with no other label following: a query, an HTML entity, a separator
+                     "mailto:billing@vrlgroup.in?subject=Invoice", "VRL &lt;billing@vrlgroup.in&gt;",
+                     "billing@vrlgroup.in&nbsp;", "billing@vrlgroup.in|accounts@vrlgroup.in",
+                     "billing@vrlgroup.in\u2022accounts@vrlgroup.in", "billing@vrlgroup.in\uff0caccounts@vrlgroup.in",
+                     "billing@vrlgroup.in\u200baccounts@vrlgroup.in", "\u2018billing@vrlgroup.in\u2019s desk",
+                     "billing@mail_srv.vrlgroup.in", "billing@vrl|group",
+                     # a joiner after a virama, which IDNA2008 allows: Indian-script domains
+                     "billing@\u0915\u094d\u200c\u0937.\u092d\u093e\u0930\u0924",
+                     "billing@\u0d28\u0d4d\u200d.\u0d2d\u0d3e\u0d30\u0d24\u0d02"):
         assert unreadable_domains(readable) == [], readable
+    assert unreadable_domains("billing@\u0915\u200c\u0937.\u092d\u093e\u0930\u0924")   # a joiner with no virama before it
 
 
 def test_punycode_pythons_idna_codec_refuses_is_read_as_its_letters():
@@ -362,6 +381,7 @@ def test_punycode_pythons_idna_codec_refuses_is_read_as_its_letters():
         "'c' changed to Greek '\u03f2' and 'e' changed to Greek '\u03b5'"
     assert from_punycode("xn--strae-oqa.de") == "stra\u00dfe.de"            # IDNA2008's ß, which IDNA2003 maps to ss
     assert from_punycode("xn--vrlgrup-ejg.in") == "vrlgr\u043eup.in"       # as before
+    assert from_punycode(puny, lenient=False) == puny                      # as before, for the domains on file
     for code in ("xn--a.in", "xn--abc.in", "xn--.in", "xn--ab-.in", "xn--99999999.in"):   # controls, ASCII, broken
         assert from_punycode(code) == code, code
 
@@ -377,3 +397,6 @@ def test_a_descriptor_word_is_also_read_as_written():
     assert imitated_word("Microsoft", "MICROSOF", "") is None                                     # cut short, as banks do
     assert imitated_word("Swiggy", "SW1GGY", "") == ("SW1GGY", "SWIGGY")                          # as before
     assert imitated_word("Flipkart", "FLIPK\u0391RT", "") == ("FLIPK\u0391RT", "FLIPKART")        # as before
+    # A character that shows nothing inside the word hides nothing either.
+    assert imitated_word("Swiggy", "SW\u0131\u0307GGY\ufe0f", "") == ("SW\u0131\u0307GGY", "SWIGGY")
+    assert imitated_word("Flipkart", "UPI/FLIPK\u0391RT\u034f", "") == ("FLIPK\u0391RT", "FLIPKART")

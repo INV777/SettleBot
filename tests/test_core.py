@@ -587,6 +587,38 @@ def test_sender_domains_on_file_in_another_alphabet(cfg):
     assert status(None, None) == status(["vrlgroup.in", None], None) == "VERIFIED"
 
 
+def test_a_domain_on_file_is_read_as_before_and_a_reason_shows_no_invisible_character(cfg):
+    """Regression (found in review): reading a domain on file as plain punycode too made a sender in its letters the
+    vendor's own, so invoices held before were VERIFIED. Domains on file are read as before; only a sender's domain is
+    read as plain punycode. A reason writes each character that shows nothing as its code point."""
+    from settlebot.models import Decision, LineItem, Status
+    from settlebot.vendors import check_invoice
+    bank = {"account_number": "60100200300101", "ifsc": "HDFC0001234"}
+
+    def check(domains, sender):
+        master = {"V1": {"vendor_id": "V1", "legal_name": "VRL Logistics Limited", "domains": domains, "bank_account": bank}}
+        raw = {"kind": "invoice", "invoice_no": "X-1", "vendor_id": "V1", "amount_inr": 100, "bank_account": bank,
+               "sender_email": sender}
+        item = LineItem(line_no=1, kind="invoice", date="2026-10-17", raw=raw, description="VRL Logistics Limited",
+                        amount_inr=100, vendor_id="V1", invoice_no="X-1", bank_account=bank)
+        return check_invoice(item, Decision(status=Status.VERIFIED, payee="VRL Logistics Limited"), master)
+
+    for domains, sender in ((["strasse.de", "xn--strae-oqa.de"], "Billing <billing@stra\u00dfe.de>"),
+                            (["strasse.de", "xn--strae-oqa.de"], "a@strasse.de, billing@stra\u00dfe.de"),
+                            (["tciexpress.in", "xn--tixpress-gbg22d.in"], "TCI <billing@t\u03f2i\u03b5xpress.in>")):
+        assert check(domains, sender).status == Status.HELD_FRAUD, (domains, sender)          # as on main
+    assert check(["xn--strae-oqa.de"], "billing@strasse.de").status == Status.VERIFIED          # as on main
+    assert check(["tciexpress.in"], "billing@xn--tixpress-gbg22d.in").status == Status.HELD_FRAUD   # the sender's is read
+    d = check(["vrlgroup.in"], "Billing <billing@vrl\u034fgr\ufe0foup\u200b.in>")
+    reason = d.extra["sender_domain_unreadable"]
+    assert "'vrl<U+034F>gr<U+FE0F>oup<U+200B>.in' holds U+034F (combining grapheme joiner), U+FE0F (variation " \
+           "selector-16) and U+200B (zero width space)" in reason, reason
+    assert all(c.isprintable() for c in reason) and not any(ord(c) in (0x34F, 0xFE0F, 0x200B) for c in reason)
+    hindi = "\u0915\u094d\u200c\u0937.\u092d\u093e\u0930\u0924"                  # a joiner after a virama
+    assert "sender_domain_unreadable" not in check([hindi], f"Billing <billing@{hindi}>").extra
+    assert "sender_domain_unreadable" not in check(["vrl\u034fgroup.in"], "billing@vrl\u034fgroup.in").extra   # on file
+
+
 def test_a_lookalike_of_a_domain_on_file_with_a_subdomain_is_held(cfg):
     """Regression: with a subdomain on file ('mail.vrlgroup.in', or a country one such as 'in.bosch.com') its first
     part was read as the vendor's name, so an invoice from 'vrlgr0up.in' or 'b0sch.com' was VERIFIED and payable; so

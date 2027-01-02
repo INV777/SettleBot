@@ -254,6 +254,22 @@
     - {status: VERIFIED}
     - {status: HELD_DUPLICATE, related_line: 1, says: "this line (vendor V105) has the GSTIN on file for its vendor"}
 
+- id: invoice-vendor-set-up-twice-unreadable-sender
+  category: Duplicate invoices
+  about: >-
+    As invoice-vendor-set-up-twice, with a zero width space inside the second copy's sender domain. That domain can't
+    be compared, which alone would be "cannot verify"; the copy is still held as a duplicate of line 1 and names it.
+  vendor_master: evals/vendor_master_same_gstin.json
+  lines:
+    - {kind: invoice, invoice_no: "TF-3403", vendor_id: V101, date: "2026-10-14", description: "Tarangini Freight",
+       amount_inr: 27500, bank_account: {account_number: "60100200300101", ifsc: "HDFC0001234"}}
+    - {kind: invoice, invoice_no: "TF-3403", vendor_id: V105, date: "2026-10-14", description: "Tarangini Freight",
+       amount_inr: 27500, sender_email: "Tarangini <billing@tarangini\u200bfreight.in>",
+       bank_account: {account_number: "60100200300101", ifsc: "HDFC0001234"}}
+  expect:
+    - {status: VERIFIED}
+    - {status: HELD_DUPLICATE, related_line: 1}
+
 - id: invoice-same-number-two-registrations
   category: Duplicate invoices
   about: >-
