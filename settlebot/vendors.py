@@ -18,8 +18,9 @@ from .lookalike import (
     core_name,
     email_domain,
     from_punycode,
-    ignorable,
+    reads_as_dot,
     sender_domains,
+    shows_nothing,
     unreadable_domains,
 )
 from .models import Decision, LineItem, Status
@@ -63,12 +64,12 @@ def _hold_fraud(decision: Decision, explanation: str, **extra) -> Decision:
     return decision
 
 
-def unreadable_sender(found: tuple[str, list[str]], vendor_id: str, domains: list[str]) -> str:
+def unreadable_sender(found: tuple[str, list[str], str], vendor_id: str, domains: list[str]) -> str:
     """What's missing for an invoice whose sender's domain holds a character no domain can hold, as the runner shows it:
     the domain as written, each character that doesn't show (a zero width space, a control or direction character)
     written as its code point, so the reason never carries one, and what the characters are."""
-    domain, chars = found
-    shown = "".join(f"<U+{ord(c):04X}>" if _unseen(c) else c for c in domain)
+    domain, chars, _ = found
+    shown = "".join(f"<U+{ord(c):04X}>" if shows_nothing(c) else c for c in domain)
     said = [_character(c) for c in chars[:3]] + ([f"{len(chars) - 3} more"] if len(chars) > 3 else [])
     held = said[0] if len(said) == 1 else ", ".join(said[:-1]) + " and " + said[-1]
     kept = " and ".join(f"'{d}'" for d in domains)
@@ -77,17 +78,22 @@ def unreadable_sender(found: tuple[str, list[str]], vendor_id: str, domains: lis
             "contact on file before paying.")
 
 
-def _unseen(ch: str) -> bool:
-    """A character that doesn't show as itself: a format, control, private-use or unassigned one, a separator, or one
-    Unicode calls ignorable (a variation selector, a combining grapheme joiner, a Hangul filler)."""
-    return unicodedata.category(ch)[0] in "CZ" or ignorable(ch)
+def _coded(domain: str) -> str:
+    """The domain with each label outside ASCII in punycode, as a domain on file may be written: 'क्\u200cष.भारत' ->
+    'xn--11b2ezcs70k.xn--h2brj9c'. A label punycode can't code stays as written."""
+    def label(part: str) -> str:
+        try:
+            return part if part.isascii() else "xn--" + unicodedata.normalize("NFC", part).encode("punycode").decode("ascii")
+        except UnicodeError:
+            return part
+    return ".".join(label(p) for p in domain.split("."))
 
 
 def _character(ch: str) -> str:
     """"'।' (U+0964, Devanagari danda)", or for one that doesn't show, "U+200B (zero width space)"."""
     name = unicodedata.name(ch, "").lower() or {"Cc": "a control character", "Co": "a private-use character",
                                                 "Cn": "an unassigned character"}.get(unicodedata.category(ch), "no name")
-    return f"U+{ord(ch):04X} ({name})" if _unseen(ch) else f"'{ch}' (U+{ord(ch):04X}, {name.capitalize()})"
+    return f"U+{ord(ch):04X} ({name})" if shows_nothing(ch) else f"'{ch}' (U+{ord(ch):04X}, {name.capitalize()})"
 
 
 def lookalike_vendor(name: str | None, master: dict[str, dict[str, Any]], exclude: str | None = None):
@@ -307,7 +313,8 @@ def check_invoice(item: LineItem, decision: Decision, master: dict[str, dict[str
         known = list(dict.fromkeys([(k, k) for k in raw] + [(from_punycode(k, lenient=False), k) for k in raw]))
         for n, (sender, written) in enumerate(senders if raw else []):
             pool = [(k, k) for k in raw] if n == 0 and first else known  # email_domain's form: domains as on file
-            if any(sender == k or sender.endswith("." + k) for k, _ in pool):
+            if any(sender == k or sender.endswith("." + k) for k, _ in pool) or (written != sender and any(
+                    written == k or written.endswith("." + k) for k in raw)):   # the coded form on file: the vendor's
                 continue
             for k, k_written in pool:
                 why = compare_domains(k, sender)
@@ -323,8 +330,15 @@ def check_invoice(item: LineItem, decision: Decision, master: dict[str, dict[str
     # A character no domain can hold, inside the sender's domain ('tc।еxpress.in'): nothing above could read that domain
     # whole, so it was never compared with the vendor's. The runner holds such an invoice for a person, last, so this
     # never replaces a stronger hold (settlebot/runner.py, step_bank_check).
+    # Not when the domain is on file as written, or reads as one on file without characters that show nothing and with a
+    # dot look-alike as a dot, as UTS #46 reads a domain ('vrlgro\u00adup.in', a soft hyphen from a PDF, is vrlgroup.in).
     on_file = [str(d).strip() for d in (vendor.get("domains") or []) if str(d or "").strip()] if vendor is not None else []
-    odd = [o for o in unreadable_domains(value) if o[0].lower() not in {d.lower() for d in on_file}] if on_file else []
+    own = {d.lower() for d in on_file} | {from_punycode(d.lower()) for d in on_file}
+
+    def owns(domain: str) -> bool:
+        return any(x == d or x.endswith("." + d) for x in (domain, _coded(domain)) for d in own)
+    odd = [o for o in unreadable_domains(value) if not owns(o[0].lower())
+           and not (owns(o[2]) and all(shows_nothing(c) or reads_as_dot(c) for c in o[1]))] if on_file else []
     if vendor is not None and odd:
         decision.extra["sender_domain_unreadable"] = unreadable_sender(odd[0], vendor["vendor_id"], on_file)
 

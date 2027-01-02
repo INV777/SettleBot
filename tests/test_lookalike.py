@@ -327,46 +327,55 @@ def test_a_character_no_domain_can_hold_inside_a_sender_domain_is_found():
     """Regression: email_domain and sender_domains stop reading at a character no domain can hold, so
     'billing@tc।еxpress.in' (a Devanagari danda, which Unicode lists as looking like l) gave no domain and nothing was
     compared with the vendor's, and after the vendor's own domain the rest was dropped: 'tciexpress.in', a zero width
-    space and '.evil.com' read as 'tciexpress.in'. unreadable_domains finds both; a character after a whole domain is
-    not inside it."""
+    space and '.evil.com' read as 'tciexpress.in'. unreadable_domains finds both, with the domain read without them.
+    After a whole domain only a character that shows nothing, or one read as a dot, is inside it: anything visible
+    there makes an address no mail comes from, and is read as before."""
+    def found(value):
+        return [(domain, odd) for domain, odd, _ in unreadable_domains(value)]
+
     danda = "tc\u0964\u0435xpress.in"
     assert sender_domains(f"billing@{danda}") == [] and email_domain(f"billing@{danda}") == f"billing@{danda}"
     assert sender_domains("billing@tciexpress.in\u200b.evil.com") == [("tciexpress.in",) * 2]   # read as the vendor's
-    assert unreadable_domains(f"billing@{danda}") == unreadable_domains(danda) == [(danda, ["\u0964"])]
-    assert unreadable_domains(f"TCI Billing <billing@{danda}>") == [(danda, ["\u0964"])]
-    assert unreadable_domains("billing@tci\u200bexpress.in") == [("tci\u200bexpress.in", ["\u200b"])]
-    assert unreadable_domains("billing@tciexpress.in\u200b.evil.com!") == [("tciexpress.in\u200b.evil.com", ["\u200b"])]
-    assert unreadable_domains("billing@tciexpress.in\u2024evil.com") == [("tciexpress.in\u2024evil.com", ["\u2024"])]
-    assert unreadable_domains('"billing@tciexpress.in" <billing@tc|express.in>') == [("tc|express.in", ["|"])]
-    assert unreadable_domains("billing@\u202etciexpress.in") == [("\u202etciexpress.in", ["\u202e"])]
-    assert unreadable_domains("billing@tci\u00adexpress.in, ap@v\u0964r\u200bl.in") == \
+    assert unreadable_domains(f"billing@{danda}") == unreadable_domains(danda) == \
+        [(danda, ["\u0964"], "tc\u0435xpress.in")]
+    assert found(f"TCI Billing <billing@{danda}>") == [(danda, ["\u0964"])]
+    assert found("billing@tci\u200bexpress.in") == [("tci\u200bexpress.in", ["\u200b"])]
+    assert unreadable_domains("billing@tciexpress.in\u200b.evil.com!") == \
+        [("tciexpress.in\u200b.evil.com", ["\u200b"], "tciexpress.in.evil.com")]
+    assert unreadable_domains("TCI <billing@tciexpress.in\u200bfo>") == \
+        [("tciexpress.in\u200bfo", ["\u200b"], "tciexpress.info")]                     # shows as tciexpress.info
+    assert unreadable_domains("billing@tciexpress.in\u2024evil.com") == \
+        [("tciexpress.in\u2024evil.com", ["\u2024"], "tciexpress.in.evil.com")]        # a dot leader reads as a dot
+    assert found('"billing@tciexpress.in" <billing@tc|express.in>') == [("tc|express.in", ["|"])]
+    assert found("billing@\u202etciexpress.in") == [("\u202etciexpress.in", ["\u202e"])]
+    assert found("billing@tci\u00adexpress.in, ap@v\u0964r\u200bl.in") == \
         [("tci\u00adexpress.in", ["\u00ad"]), ("v\u0964r\u200bl.in", ["\u0964", "\u200b"])]
-    # Characters that show nothing though Unicode calls them marks or letters, a narrow space hiding the rest, and a
-    # dot leader standing for the only dot.
+    # Characters that show nothing though Unicode calls them marks or letters, a narrow space or control character
+    # hiding the rest, a dot leader standing for the only dot, and a joiner (check_invoice keeps a domain on file).
     for value, domain, odd in (("billing@vrlgr\u043eup\u034f.in", "vrlgr\u043eup\u034f.in", ["\u034f"]),
                                ("billing@vrlgr\u043e\ufe0fup.in", "vrlgr\u043e\ufe0fup.in", ["\ufe0f"]),
                                ("billing@vrlgr0\u3164up.in", "vrlgr0\u3164up.in", ["\u3164"]),
                                ("billing@tciexpress.in\u200a.evil.com", "tciexpress.in\u200a.evil.com", ["\u200a"]),
                                ("billing@tciexpress.in\x1f.evil.com", "tciexpress.in\x1f.evil.com", ["\x1f"]),
-                               ("billing@tclexpress\u2024in", "tclexpress\u2024in", ["\u2024"])):
-        assert unreadable_domains(value) == [(domain, odd)], value
+                               ("billing@tclexpress\u2024in", "tclexpress\u2024in", ["\u2024"]),
+                               ("billing@tciexpress\u094d\u200c.in", "tciexpress\u094d\u200c.in", ["\u200c"]),
+                               ("billing@vrlgroup.in\u200baccounts@x.in", "vrlgroup.in\u200baccounts", ["\u200b"])):
+        assert found(value) == [(domain, odd)], value
     hindi = "\u0924\u0930\u0902\u0917\u093f\u0928\u0940.\u092d\u093e\u0930\u0924"
     for readable in (None, "", "no address", "Accounts Dept.", "vrlgroup.in (billing)", "billing@vrlgroup.in!",
                      "billing@vrlgroup.in.", "billing@vrlgroup.in\u2026", "billing@vrlgroup.in/invoices/7.pdf",
                      "billing@vrlgroup.in; ap@vrlgroup.in", "Billing <billing@vrlgroup.in>\u200f", "a@.in", "xn--",
                      "@@@", "billing@vrlgroup.in2", "billing@xn--vrlgrup-ejg.in", "billing@vrlgroup\u3002in",
-                     f"billing@{hindi}", "billing@vrlgr\u043eup.in", "https://vrlgroup.in/contact",
-                     # after a whole domain, with no other label following: a query, an HTML entity, a separator
-                     "mailto:billing@vrlgroup.in?subject=Invoice", "VRL &lt;billing@vrlgroup.in&gt;",
+                     f"billing@{hindi}", "billing@vrlgr\u043eup.in", "https://vrlgroup.in/contact", "billing@vrl|group",
+                     # after a whole domain, something visible: a query, an HTML entity, a separator, a web address
+                     "mailto:billing@vrlgroup.in?subject=Invoice.pdf", "VRL &lt;billing@vrlgroup.in&gt;",
                      "billing@vrlgroup.in&nbsp;", "billing@vrlgroup.in|accounts@vrlgroup.in",
-                     "billing@vrlgroup.in\u2022accounts@vrlgroup.in", "billing@vrlgroup.in\uff0caccounts@vrlgroup.in",
-                     "billing@vrlgroup.in\u200baccounts@vrlgroup.in", "\u2018billing@vrlgroup.in\u2019s desk",
-                     "billing@mail_srv.vrlgroup.in", "billing@vrl|group",
-                     # a joiner after a virama, which IDNA2008 allows: Indian-script domains
-                     "billing@\u0915\u094d\u200c\u0937.\u092d\u093e\u0930\u0924",
-                     "billing@\u0d28\u0d4d\u200d.\u0d2d\u0d3e\u0d30\u0d24\u0d02"):
+                     "billing@vrlgroup.in|www.vrlgroup.in", "billing@vrlgroup.in\u2022accounts@vrlgroup.in",
+                     "billing@vrlgroup.in\uff0caccounts@vrlgroup.in", "\u2018billing@vrlgroup.in\u2019s desk",
+                     "billing@vrlgroup.in#contact.us",
+                     # after a whole domain, nothing follows: the character is not inside it
+                     "billing@evil.com\u2024\u3164", "x@tcs.com\ufe52\uffa0", "billing@vrlgroup.in\u200b"):
         assert unreadable_domains(readable) == [], readable
-    assert unreadable_domains("billing@\u0915\u200c\u0937.\u092d\u093e\u0930\u0924")   # a joiner with no virama before it
 
 
 def test_punycode_pythons_idna_codec_refuses_is_read_as_its_letters():

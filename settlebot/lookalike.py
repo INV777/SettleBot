@@ -286,21 +286,26 @@ def _scripts(chars: str) -> list[str]:
 # Dots that IDNA reads as dots in a domain: the ideographic and full-width full stops.
 _IDN_DOTS = str.maketrans({"\u3002": ".", "\uff0e": ".", "\uff61": "."})
 # What ends an address in a sender field: white space as typed (a space, tab, line break, no-break or ideographic space),
-# and the brackets, quotes and separators put around or between addresses; a slash and an & too, as a web address's path
-# and an HTML entity (&gt;) start with them. A narrow or hair space is read as a character in the address.
-_ADDRESS_ENDS = frozenset("<>()[]{},;:\"'`/\\@& \t\n\r\x0b\x0c\u00a0\u3000\u2028\u2029")
+# and the brackets, quotes and separators put around or between addresses; a slash too, as a web address's path starts
+# with one. A narrow or hair space is read as a character in the address.
+_ADDRESS_ENDS = frozenset("<>()[]{},;:\"'`/\\@ \t\n\r\x0b\x0c\u00a0\u3000\u2028\u2029")
 # Unicode's Default_Ignorable_Code_Point (DerivedCoreProperties.txt, 15.0): characters that show nothing, such as a zero
 # width space, a soft hyphen, a combining grapheme joiner, a variation selector or a Hangul filler. UTS #46 drops them
 # from a domain; some are marks or letters, so _in_domain alone would keep them.
 _IGNORABLE = ((0x00AD, 0x00AD), (0x034F, 0x034F), (0x061C, 0x061C), (0x115F, 0x1160), (0x17B4, 0x17B5), (0x180B, 0x180F),
               (0x200B, 0x200F), (0x202A, 0x202E), (0x2060, 0x206F), (0x3164, 0x3164), (0xFE00, 0xFE0F), (0xFEFF, 0xFEFF),
               (0xFFA0, 0xFFA0), (0xFFF0, 0xFFF8), (0x1BCA0, 0x1BCA3), (0x1D173, 0x1D17A), (0xE0000, 0xE0FFF))
-_JOINERS = "\u200c\u200d"
 
 
 def ignorable(ch: str) -> bool:
     """A character that shows nothing (Unicode's Default_Ignorable_Code_Point): a zero width space, a soft hyphen."""
     return any(lo <= ord(ch) <= hi for lo, hi in _IGNORABLE)
+
+
+def shows_nothing(ch: str) -> bool:
+    """A character that doesn't show as itself: an ignorable one, a format, control, private-use or unassigned one, or
+    a space or other separator."""
+    return ignorable(ch) or unicodedata.category(ch)[0] in "CZ"
 
 
 def _in_domain(ch: str) -> bool:
@@ -334,47 +339,42 @@ def sender_domains(value: str | None) -> list[tuple[str, str]]:
     return list(dict.fromkeys([(d, d) for d in found] + [(from_punycode(d), d) for d in found]))
 
 
-def unreadable_domains(value: str | None) -> list[tuple[str, list[str]]]:
+def unreadable_domains(value: str | None) -> list[tuple[str, list[str], str]]:
     """Every address in a sender field with a character inside its domain that no domain can hold, as (the domain as
-    written, those characters): ('tc।еxpress.in', ['।']) for 'billing@tc।еxpress.in', a Devanagari danda. email_domain
-    and sender_domains stop reading at such a character, so that domain gave none and nothing was compared with the
-    vendor's; after the vendor's own domain ('tciexpress.in', a zero width space, '.evil.com') the rest was dropped, and
-    the domain read as the vendor's. A character that shows nothing counts too (ignorable), except a zero width joiner or
-    non-joiner after a virama, which IDNA2008 allows in Indian scripts. A character is inside a domain when the domain
-    before it isn't whole, or when another label follows it: after a whole domain, 'billing@vrlgroup.in!',
-    '…in?subject=…' and '…in|accounts@…' are not, and neither is a domain no character would complete ('vrl|group')."""
+    written, those characters, the domain read without them): ('tc।еxpress.in', ['।'], 'tcеxpress.in') for
+    'billing@tc।еxpress.in', a Devanagari danda. email_domain and sender_domains stop reading at such a character, so
+    that domain gave none and nothing was compared with the vendor's; after the vendor's own domain the rest was
+    dropped ('tciexpress.in', a zero width space, 'fo' read as 'tciexpress.in', though it shows, and is delivered, as
+    'tciexpress.info'). One that shows nothing (ignorable, a space, a format or bidi character) counts anywhere before
+    the domain's end; inside a domain that isn't whole yet, any other such character counts too. After a whole domain,
+    besides one that shows nothing, only one that reads as a dot (NFKC: '․' one dot leader) counts:
+    there, anything visible ('…in!', '…in?subject=…', '…in|accounts@…', '&gt;') makes an address no mail can come
+    from, and is read as before. Without those characters, a dot look-alike read as a dot, it must still be a domain."""
     if not value:
         return []
     text = value.translate(_IDN_DOTS)
-    found: list[tuple[str, list[str]]] = []
+    found: list[tuple[str, list[str], str]] = []
     for part in text.split("@")[1:] if "@" in text else [text.strip()]:
         end = 0
         while end < len(part) and part[end] not in _ADDRESS_ENDS:
             end += 1
         run = part[:end]
-        odd = [i for i, ch in enumerate(run) if not _holds(run, i)]
-        if not odd:
+        holds = [_in_domain(ch) and not ignorable(ch) for ch in run]
+        if all(holds):
             continue
-        # Each odd character taken out, or read as the dot it stands for ('․', one dot leader, is a dot in NFKC).
-        joined = "".join(ch if _holds(run, i) else "." if unicodedata.normalize("NFKC", ch) == "." else ""
-                         for i, ch in enumerate(run))
-        head, rest = run[:odd[0]], run[odd[0]:]
-        label_after = re.search(r"[.\u2024\ufe52]\W*\w", rest)   # another label follows: '.evil.com', '․in'
-        if _domain_at(joined) and (_domain_at(head) is None or label_after):
-            last = max(i for i, ch in enumerate(run) if _holds(run, i) and ch != ".")
-            found.append((run[:last + 1], list(dict.fromkeys(run[i] for i in odd if i < last))))
+        whole = _domain_at(run[:holds.index(False)]) is not None
+        inside = [i for i, ch in enumerate(run) if not holds[i] and any(holds[i + 1:]) and (
+            shows_nothing(ch) or (any(holds[:i]) and (not whole or reads_as_dot(ch))))]
+        read = _domain_at("".join(ch if holds[i] else "." if reads_as_dot(ch) else "" for i, ch in enumerate(run)))
+        if inside and read:
+            last = max(i for i, ok in enumerate(holds) if ok and run[i] != ".")
+            found.append((run[:last + 1], list(dict.fromkeys(run[i] for i in inside)), read))
     return found
 
 
-def _holds(run: str, i: int) -> bool:
-    """Whether run[i] is a character a domain can hold: in _in_domain and showing, or a joiner after a virama (क्\u200cष),
-    or an underscore (a name like mail_srv isn't a host, but nothing that imitates a letter)."""
-    ch = run[i]
-    if ch == "_":
-        return True
-    if ch in _JOINERS:
-        return i > 0 and unicodedata.combining(run[i - 1]) == 9
-    return _in_domain(ch) and not ignorable(ch)
+def reads_as_dot(ch: str) -> bool:
+    """A character NFKC reads as a dot: '․' (one dot leader), '﹒' (small full stop)."""
+    return ch != "." and unicodedata.normalize("NFKC", ch) == "."
 
 
 def from_punycode(domain: str, lenient: bool = True) -> str:
