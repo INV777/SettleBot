@@ -285,16 +285,28 @@ def _scripts(chars: str) -> list[str]:
 
 # Dots that IDNA reads as dots in a domain: the ideographic and full-width full stops.
 _IDN_DOTS = str.maketrans({"\u3002": ".", "\uff0e": ".", "\uff61": "."})
-# What ends an address in a sender field: white space as typed (a space, tab, line break, no-break or ideographic space),
-# and the brackets, quotes and separators put around or between addresses; a slash too, as a web address's path starts
-# with one. A narrow or hair space is read as a character in the address.
-_ADDRESS_ENDS = frozenset("<>()[]{},;:\"'`/\\@ \t\n\r\x0b\x0c\u00a0\u3000\u2028\u2029")
+# What ends an address in a sender field, besides white space: the brackets, quotes and separators put around or
+# between addresses, and a slash, as a web address's path starts with one.
+_ADDRESS_ENDS = frozenset("<>()[]{},;:\"'`/\\@")
 # Unicode's Default_Ignorable_Code_Point (DerivedCoreProperties.txt, 15.0): characters that show nothing, such as a zero
 # width space, a soft hyphen, a combining grapheme joiner, a variation selector or a Hangul filler. UTS #46 drops them
 # from a domain; some are marks or letters, so _in_domain alone would keep them.
 _IGNORABLE = ((0x00AD, 0x00AD), (0x034F, 0x034F), (0x061C, 0x061C), (0x115F, 0x1160), (0x17B4, 0x17B5), (0x180B, 0x180F),
               (0x200B, 0x200F), (0x202A, 0x202E), (0x2060, 0x206F), (0x3164, 0x3164), (0xFE00, 0xFE0F), (0xFEFF, 0xFEFF),
               (0xFFA0, 0xFFA0), (0xFFF0, 0xFFF8), (0x1BCA0, 0x1BCA3), (0x1D173, 0x1D17A), (0xE0000, 0xE0FFF))
+
+# The ones UTS #46 (IdnaMappingTable.txt, 15.0) drops from a domain, so mail can come from the domain without them: a
+# soft hyphen, a combining grapheme joiner, Mongolian variation selectors, a zero width space, a word joiner, an
+# invisible plus, variation selectors, a byte order mark, shorthand format controls. The joiners too, which its
+# transitional reading drops. The other ignorable characters (a Hangul filler, a bidi mark) it refuses outright.
+_DROPPED_BY_IDNA = ((0x00AD, 0x00AD), (0x034F, 0x034F), (0x180B, 0x180D), (0x180F, 0x180F), (0x200B, 0x200D),
+                    (0x2060, 0x2060), (0x2064, 0x2064), (0xFE00, 0xFE0F), (0xFEFF, 0xFEFF), (0x1BCA0, 0x1BCA3),
+                    (0xE0100, 0xE01EF))
+
+
+def dropped_by_idna(ch: str) -> bool:
+    """A character UTS #46 drops from a domain: 'tciexpress.in', a zero width space, 'fo' is tciexpress.info."""
+    return any(lo <= ord(ch) <= hi for lo, hi in _DROPPED_BY_IDNA)
 
 
 def ignorable(ch: str) -> bool:
@@ -341,22 +353,21 @@ def sender_domains(value: str | None) -> list[tuple[str, str]]:
 
 def unreadable_domains(value: str | None) -> list[tuple[str, list[str], str]]:
     """Every address in a sender field with a character inside its domain that no domain can hold, as (the domain as
-    written, those characters, the domain read without them): ('tc।еxpress.in', ['।'], 'tcеxpress.in') for
-    'billing@tc।еxpress.in', a Devanagari danda. email_domain and sender_domains stop reading at such a character, so
-    that domain gave none and nothing was compared with the vendor's; after the vendor's own domain the rest was
-    dropped ('tciexpress.in', a zero width space, 'fo' read as 'tciexpress.in', though it shows, and is delivered, as
-    'tciexpress.info'). One that shows nothing (ignorable, a space, a format or bidi character) counts anywhere before
-    the domain's end; inside a domain that isn't whole yet, any other such character counts too. After a whole domain,
-    besides one that shows nothing, only one that reads as a dot (NFKC: '․' one dot leader) counts:
-    there, anything visible ('…in!', '…in?subject=…', '…in|accounts@…', '&gt;') makes an address no mail can come
-    from, and is read as before. Without those characters, a dot look-alike read as a dot, it must still be a domain."""
+    written, those characters, the domain as UTS #46 reads it, or "" when it refuses one of them): ('tc।еxpress.in',
+    ['।'], '') for 'billing@tc।еxpress.in', a Devanagari danda. email_domain and sender_domains stop reading at such a
+    character, so that domain gave none and nothing was compared with the vendor's; after the vendor's own domain the
+    rest was dropped, and the domain read as the vendor's: 'tciexpress.in', a zero width space, 'fo' is delivered as
+    tciexpress.info, as UTS #46 drops the space. Inside a domain that isn't whole without it, any such character
+    counts. After a whole domain, only one UTS #46 drops or reads as a dot ('․', one dot leader) counts: anything else
+    there ('…in!', '…in?subject=…', '…in|accounts@…', '&gt;', a thin space, a bidi mark) makes an address no mail can
+    come from, and is read as before."""
     if not value:
         return []
     text = value.translate(_IDN_DOTS)
     found: list[tuple[str, list[str], str]] = []
     for part in text.split("@")[1:] if "@" in text else [text.strip()]:
         end = 0
-        while end < len(part) and part[end] not in _ADDRESS_ENDS:
+        while end < len(part) and not part[end].isspace() and part[end] not in _ADDRESS_ENDS:
             end += 1
         run = part[:end]
         holds = [_in_domain(ch) and not ignorable(ch) for ch in run]
@@ -364,12 +375,28 @@ def unreadable_domains(value: str | None) -> list[tuple[str, list[str], str]]:
             continue
         whole = _domain_at(run[:holds.index(False)]) is not None
         inside = [i for i, ch in enumerate(run) if not holds[i] and any(holds[i + 1:]) and (
-            shows_nothing(ch) or (any(holds[:i]) and (not whole or reads_as_dot(ch))))]
-        read = _domain_at("".join(ch if holds[i] else "." if reads_as_dot(ch) else "" for i, ch in enumerate(run)))
-        if inside and read:
-            last = max(i for i, ok in enumerate(holds) if ok and run[i] != ".")
-            found.append((run[:last + 1], list(dict.fromkeys(run[i] for i in inside)), read))
+            dropped_by_idna(ch) or reads_as_dot(ch) or (not whole and (any(holds[:i]) or shows_nothing(ch))))]
+        if not inside or not _domain_at("".join(ch if holds[i] else "." if reads_as_dot(ch) else ""
+                                                for i, ch in enumerate(run))):
+            continue
+        last = max(i for i, ok in enumerate(holds) if ok and run[i] != ".")
+        domain = run[:last + 1]
+        found.append((domain, list(dict.fromkeys(run[i] for i in inside)), idna_reading(domain)))
     return found
+
+
+def idna_reading(domain: str) -> str:
+    """The domain as UTS #46 reads it, when it refuses none of its characters: each it drops taken out, each it reads
+    as a dot made one ('vrlgro\u00adup.in', a soft hyphen from a PDF, is 'vrlgroup.in'); "" when it refuses one ('।')."""
+    out = []
+    for ch in domain:
+        if _in_domain(ch) and not ignorable(ch):
+            out.append(ch)
+        elif reads_as_dot(ch):
+            out.append(".")
+        elif not dropped_by_idna(ch):
+            return ""
+    return _domain_at("".join(out)) or ""
 
 
 def reads_as_dot(ch: str) -> bool:

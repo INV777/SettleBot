@@ -337,7 +337,7 @@ def test_a_character_no_domain_can_hold_inside_a_sender_domain_is_found():
     assert sender_domains(f"billing@{danda}") == [] and email_domain(f"billing@{danda}") == f"billing@{danda}"
     assert sender_domains("billing@tciexpress.in\u200b.evil.com") == [("tciexpress.in",) * 2]   # read as the vendor's
     assert unreadable_domains(f"billing@{danda}") == unreadable_domains(danda) == \
-        [(danda, ["\u0964"], "tc\u0435xpress.in")]
+        [(danda, ["\u0964"], "")]                                                       # UTS #46 refuses it
     assert found(f"TCI Billing <billing@{danda}>") == [(danda, ["\u0964"])]
     assert found("billing@tci\u200bexpress.in") == [("tci\u200bexpress.in", ["\u200b"])]
     assert unreadable_domains("billing@tciexpress.in\u200b.evil.com!") == \
@@ -346,17 +346,16 @@ def test_a_character_no_domain_can_hold_inside_a_sender_domain_is_found():
         [("tciexpress.in\u200bfo", ["\u200b"], "tciexpress.info")]                     # shows as tciexpress.info
     assert unreadable_domains("billing@tciexpress.in\u2024evil.com") == \
         [("tciexpress.in\u2024evil.com", ["\u2024"], "tciexpress.in.evil.com")]        # a dot leader reads as a dot
+    assert unreadable_domains("billing@vrlgro\u00adup.in")[0][2] == "vrlgroup.in"        # a soft hyphen from a PDF
     assert found('"billing@tciexpress.in" <billing@tc|express.in>') == [("tc|express.in", ["|"])]
     assert found("billing@\u202etciexpress.in") == [("\u202etciexpress.in", ["\u202e"])]
     assert found("billing@tci\u00adexpress.in, ap@v\u0964r\u200bl.in") == \
         [("tci\u00adexpress.in", ["\u00ad"]), ("v\u0964r\u200bl.in", ["\u0964", "\u200b"])]
-    # Characters that show nothing though Unicode calls them marks or letters, a narrow space or control character
-    # hiding the rest, a dot leader standing for the only dot, and a joiner (check_invoice keeps a domain on file).
+    # Characters that show nothing though Unicode calls them marks or letters, a dot leader standing for the only dot,
+    # and a joiner (check_invoice keeps a domain on file).
     for value, domain, odd in (("billing@vrlgr\u043eup\u034f.in", "vrlgr\u043eup\u034f.in", ["\u034f"]),
                                ("billing@vrlgr\u043e\ufe0fup.in", "vrlgr\u043e\ufe0fup.in", ["\ufe0f"]),
                                ("billing@vrlgr0\u3164up.in", "vrlgr0\u3164up.in", ["\u3164"]),
-                               ("billing@tciexpress.in\u200a.evil.com", "tciexpress.in\u200a.evil.com", ["\u200a"]),
-                               ("billing@tciexpress.in\x1f.evil.com", "tciexpress.in\x1f.evil.com", ["\x1f"]),
                                ("billing@tclexpress\u2024in", "tclexpress\u2024in", ["\u2024"]),
                                ("billing@tciexpress\u094d\u200c.in", "tciexpress\u094d\u200c.in", ["\u200c"]),
                                ("billing@vrlgroup.in\u200baccounts@x.in", "vrlgroup.in\u200baccounts", ["\u200b"])):
@@ -374,7 +373,10 @@ def test_a_character_no_domain_can_hold_inside_a_sender_domain_is_found():
                      "billing@vrlgroup.in\uff0caccounts@vrlgroup.in", "\u2018billing@vrlgroup.in\u2019s desk",
                      "billing@vrlgroup.in#contact.us",
                      # after a whole domain, nothing follows: the character is not inside it
-                     "billing@evil.com\u2024\u3164", "x@tcs.com\ufe52\uffa0", "billing@vrlgroup.in\u200b"):
+                     "billing@evil.com\u2024\u3164", "x@tcs.com\ufe52\uffa0", "billing@vrlgroup.in\u200b",
+                     # after a whole domain, a character UTS #46 refuses: no mail comes from such an address
+                     "billing@tciexpress.in\u200a.evil.com", "billing@tciexpress.in\x1f.evil.com",
+                     "billing@vrlgroup.in\u2009|\u2009accounts@vrlgroup.in", "billing@vrlgroup.in\u200eVRL Logistics"):
         assert unreadable_domains(readable) == [], readable
 
 

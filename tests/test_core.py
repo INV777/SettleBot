@@ -620,9 +620,13 @@ def test_a_domain_on_file_is_read_as_before_and_a_reason_shows_no_invisible_char
     for domains, sender in (([hindi], f"Billing <billing@{hindi}>"), (["xn--11b2ezcs70k.xn--h2brj9c"], f"B <b@{hindi}>"),
                             (["vrlgroup.in"], "V <b@vrlgr\u200boup.in>"), (["vrlgroup.in"], "V <b@vrlgro\u00adup.in>"),
                             (["vrlgroup.in"], "V <b@vrlgroup\u2024in>"), (["vrlgroup.in"], "V <b@mail.vrlgroup.in\u200b.\u3164>"),
-                            (["vrlgroup.in"], "billing@mail_srv.vrlgroup.in")):
+                            (["vrlgroup.in"], "V <b@mail.vrlgroup\u200b.in>")):
         d = check(domains, sender)
         assert d.status == Status.VERIFIED and "sender_domain_unreadable" not in d.extra, (domains, sender)
+    # Found in review: junk before '.vrlgroup.in' read as a subdomain of the vendor's, and hid the danda case again.
+    for sender in ("TCI <billing@tc\u0964\u0435xpress.in\u2022.vrlgroup.in>", "TCI <billing@vrlgroup.in\u200bfo|.vrlgroup.in>",
+                   "TCI <billing@vrlgroup.in\u200b.evil.com!.vrlgroup.in>", "billing@mail_srv.vrlgroup.in"):
+        assert "sender_domain_unreadable" in check(["vrlgroup.in"], sender).extra, sender
     taranginī = "\u0924\u0930\u0902\u0917\u093f\u0928\u0940.\u092d\u093e\u0930\u0924"
     assert "sender_domain_unreadable" in check([taranginī], "B <b@\u0924\u0930\u0902\u0917\u093f\u094d\u200c"
                                                              "\u0928\u0940.\u092d\u093e\u0930\u0924>").extra

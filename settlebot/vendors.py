@@ -18,7 +18,6 @@ from .lookalike import (
     core_name,
     email_domain,
     from_punycode,
-    reads_as_dot,
     sender_domains,
     shows_nothing,
     unreadable_domains,
@@ -330,15 +329,16 @@ def check_invoice(item: LineItem, decision: Decision, master: dict[str, dict[str
     # A character no domain can hold, inside the sender's domain ('tc।еxpress.in'): nothing above could read that domain
     # whole, so it was never compared with the vendor's. The runner holds such an invoice for a person, last, so this
     # never replaces a stronger hold (settlebot/runner.py, step_bank_check).
-    # Not when the domain is on file as written, or reads as one on file without characters that show nothing and with a
-    # dot look-alike as a dot, as UTS #46 reads a domain ('vrlgro\u00adup.in', a soft hyphen from a PDF, is vrlgroup.in).
+    # Not when it is the vendor's own: on file as written (or in punycode), or read as UTS #46 reads it, the domain on
+    # file or a subdomain of it ('vrlgro\u00adup.in', a soft hyphen from a PDF, is vrlgroup.in). Junk followed by
+    # '.vrlgroup.in' is not: UTS #46 refuses the junk, and nothing can be read.
     on_file = [str(d).strip() for d in (vendor.get("domains") or []) if str(d or "").strip()] if vendor is not None else []
     own = {d.lower() for d in on_file} | {from_punycode(d.lower()) for d in on_file}
 
-    def owns(domain: str) -> bool:
-        return any(x == d or x.endswith("." + d) for x in (domain, _coded(domain)) for d in own)
-    odd = [o for o in unreadable_domains(value) if not owns(o[0].lower())
-           and not (owns(o[2]) and all(shows_nothing(c) or reads_as_dot(c) for c in o[1]))] if on_file else []
+    def owns(read: str) -> bool:
+        return bool(read) and any(x == d or x.endswith("." + d) for x in (read, _coded(read)) for d in own)
+    odd = [o for o in unreadable_domains(value) if o[0].lower() not in own and _coded(o[0].lower()) not in own
+           and not owns(o[2].lower())] if on_file else []
     if vendor is not None and odd:
         decision.extra["sender_domain_unreadable"] = unreadable_sender(odd[0], vendor["vendor_id"], on_file)
 
