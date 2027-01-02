@@ -611,7 +611,7 @@ class RulesDecider:
         hits = next(iter(groups.values()))
         h = hits[0]
         cites = [citation_for(x) for x in hits[:2]]
-        doubt = payee_doubt(hits, norm["merchant"])
+        doubt = payee_doubt(hits, norm["merchant"], item.description)
         extra = {"payee_doubt": doubt} if doubt else {}   # step_bank_check holds a bank line for it
         acct = None
         hint = item.raw.get("account_code")

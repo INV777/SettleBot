@@ -276,6 +276,46 @@ def test_a_lookalike_sender_domain_in_cyrillic_or_punycode_is_blocked(tmp_path, 
         [("PAY", 5), ("PAY", 6)]                                     # no payment action for a held line
 
 
+def test_a_character_no_domain_can_hold_in_the_sender_domain_holds_the_invoice(tmp_path, cfg):
+    """Regression: a Devanagari danda (Unicode lists it as looking like l) or a zero width space inside the sender's
+    domain stopped it being read, so nothing was compared with the vendor's domain on file and the invoice was VERIFIED
+    and payable: behind a display name, beside a second look-alike letter, or after the vendor's own domain, where it
+    hid the rest ('vrlgroup.in', a zero width space, '.evil.com' read as the vendor's). Such an invoice goes to a
+    person, and a stronger hold still comes first."""
+    real = json.loads(INVOICES.read_text(encoding="utf-8"))[0]                  # V001, vrlgroup.in on file
+    senders = ["billing@vr\u0964gr\u043eup.in", "VRL Billing <billing@vr\u0964group.in>",
+               "VRL Billing <billing@vrlgr\u200boup.in>", "billing@vrlgroup.in\u200b.evil.com",
+               "billing@vrlgroup.in\u2024evil.com", '"accounts@vrlgroup.in" <billing@vr|group.in>',
+               "accounts@vrlgroup.in!", "billing@vr\u0964group.in", "billing@vr\u0964gr\u043eup.in, billing@vrlgr0up.in"]
+    batch: list[dict] = [dict(real, invoice_no=f"UN-{n}", sender_email=s) for n, s in enumerate(senders, 1)]
+    batch.append(dict(real, invoice_no="UN-10", sender_email=senders[0],                 # changed bank details too
+                      bank_account={"account_number": "11112222333344", "ifsc": "HDFC0000123"}))
+    batch.append(dict(real, invoice_no="", sender_email=senders[0]))                      # no invoice number too
+    store = run_fake(tmp_path, cfg, run_id="un", input_path=_batch(tmp_path, batch))
+    lines = {r["line"]: r for r in build_report(store, "un")["lines"]}
+    shown = {1: "vr\u0964gr\u043eup.in' holds '\u0964' (U+0964, Devanagari danda)",
+             2: "vr\u0964group.in' holds '\u0964' (U+0964, Devanagari danda)",
+             3: "vrlgr<U+200B>oup.in' holds U+200B (zero width space)",
+             4: "vrlgroup.in<U+200B>.evil.com' holds U+200B (zero width space)",
+             5: "vrlgroup.in\u2024evil.com' holds '\u2024' (U+2024, One dot leader)",
+             6: "vr|group.in' holds '|' (U+007C, Vertical line)"}
+    for n, says in shown.items():
+        assert lines[n]["status"] == "CANNOT_VERIFY", senders[n - 1]
+        assert lines[n]["missing"] == [f"The sender's domain '{says}, which no domain can hold, so it was not compared "
+                                       "with V001's domain on file 'vrlgroup.in'. Check who sent this invoice through a "
+                                       "contact on file before paying."], lines[n]["missing"]
+        assert lines[n]["explanation"] == "The sender's domain can't be read. Held for a person."
+    assert lines[7]["status"] == "VERIFIED"                          # a character after the whole domain: the vendor's
+    assert [lines[n]["status"] for n in (8, 9, 10)] == ["HELD_FRAUD"] * 3   # stronger holds come first, as before
+    assert "imitates V001's domain on file 'vrlgroup.in' ('l' changed to Devanagari '\u0964')" in lines[8]["explanation"]
+    assert "sent from 'vrlgr0up.in', which imitates" in lines[9]["explanation"]
+    assert "Bank details on this invoice" in lines[10]["explanation"]
+    assert lines[11]["status"] == "CANNOT_VERIFY" and len(lines[11]["missing"]) == 2
+    assert "no invoice number" in lines[11]["missing"][0] and "which no domain can hold" in lines[11]["missing"][1]
+    from settlebot import approvals
+    assert [(a["action"], a["item"]["line_no"]) for a in approvals.pending_actions(store, cfg, "un")] == [("PAY", 7)]
+
+
 def test_a_lookalike_in_greek_armenian_or_look_alike_latin_letters_is_blocked(tmp_path, cfg):
     """Regression: only Cyrillic letters were read as the Latin letters they look like. A sender address with two Greek
     letters (billing@vrlgrουp.in), two Armenian ones, a Latin script ɡ beside a Greek ο, or their punycode, and a vendor

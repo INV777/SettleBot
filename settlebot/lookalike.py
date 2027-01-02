@@ -362,7 +362,7 @@ def from_punycode(domain: str) -> str:
             code = part[4:].encode("ascii")
             letters = code.decode("punycode")
             if letters and not letters.isascii() and all(_in_domain(c) and c != "." for c in letters) \
-                    and letters.encode("punycode") == code:
+                    and letters.encode("punycode").lower() == code.lower():
                 return letters.lower()
         except (UnicodeError, ValueError):
             pass
@@ -370,12 +370,12 @@ def from_punycode(domain: str) -> str:
     return ".".join(label(p) for p in domain.split("."))
 
 
-def imitated_word(brand: str, descriptor_words: str, passage: str) -> tuple[str, str] | None:
+def imitated_word(brand: str, descriptor_words: str, passage: str, written: str = "") -> tuple[str, str] | None:
     """A descriptor word that looks like the brand's first word and isn't it (SW1GGY for Swiggy), with that word; None when
     there is none, or when the source itself uses the descriptor's spelling. A word cut short, as banks do (MICROSOF),
-    and a plural are not imitations. The descriptor's words are also read as written: canonical() puts them in capitals
-    first, which turns a long ſ (looks like f) into S and splits a dotless ı with a dot above (looks like i) off its
-    word, so 'ſLIPKΑRT' and 'SWı̇GGY' passed."""
+    and a plural are not imitations. The descriptor's words are also read as written (`written`, the line's description
+    before it was put in capitals, else descriptor_words): capitals turn a long ſ (looks like f) into S and split a
+    dotless ı with a dot above (looks like i) off its word, so 'ſLIPKΑRT' and 'SWı̇GGY' passed."""
     ours, theirs, said = canonical(descriptor_words).split(), canonical(brand).split(), set(canonical(passage).split())
     if not theirs or theirs[0] in ours:
         return None
@@ -385,7 +385,7 @@ def imitated_word(brand: str, descriptor_words: str, passage: str) -> tuple[str,
             continue
         if looks_alike(w, b) or (len(b) >= 5 and _dl_edit(w.lower(), b.lower())[0] == 1):
             return w, b
-    for w in _written_words(descriptor_words):
+    for w in _written_words(written or descriptor_words):
         up = w.upper()
         if up in theirs or up in said or up.startswith(b) or b.startswith(up) or len(b) < 3:
             continue

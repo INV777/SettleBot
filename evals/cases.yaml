@@ -509,6 +509,43 @@
   expect:
     - {status: HELD_FRAUD, says: "Combining dot above"}
 
+- id: invoice-sender-danda-in-domain
+  category: Impersonation
+  about: >-
+    The vendor's domain with its l written as a Devanagari danda \u0964 (U+0964), which Unicode lists as looking like l,
+    behind a display name. Reading stopped at the danda, so the sender gave no domain and nothing was compared.
+  lines:
+    - {kind: invoice, invoice_no: "MR-90", vendor_id: V102, date: "2026-10-17", description: "Mekhala Roadlines",
+       amount_inr: 21000, sender_email: "Mekhala Billing <billing@mekha\u0964aroadlines.com>",
+       bank_account: {account_number: "70200300400102", ifsc: "SBIN0004567", name: "MEKHALA ROADLINES LLP"}}
+  expect:
+    - {status: CANNOT_VERIFY, says: "which no domain can hold"}
+
+- id: invoice-sender-invisible-character-after-own-domain
+  category: Impersonation
+  about: >-
+    The vendor's own domain, then a zero width space (U+200B) and another domain, so the address shows as
+    taranginifreight.in.pay-update.com. Reading stopped at the invisible character, so the domain read as the vendor's.
+  lines:
+    - {kind: invoice, invoice_no: "TF-5513", vendor_id: V101, date: "2026-10-17", description: "Tarangini Freight",
+       amount_inr: 48000, sender_email: "accounts@taranginifreight.in\u200b.pay-update.com",
+       bank_account: {account_number: "60100200300101", ifsc: "HDFC0001234"}}
+  expect:
+    - {status: CANNOT_VERIFY, says: "U+200B (zero width space)"}
+
+- id: invoice-sender-punycode-idna2003-refuses
+  category: Impersonation
+  about: >-
+    The long s and Greek \u03b1 lookalike of invoice-sender-long-s-domain in punycode (xn--tranginireight-sed890g.in),
+    as a mail header carries it. Python's IDNA codec refuses to decode it (IDNA2003 maps \u017f to s), so it was
+    compared as its code.
+  lines:
+    - {kind: invoice, invoice_no: "TF-5514", vendor_id: V101, date: "2026-10-17", description: "Tarangini Freight",
+       amount_inr: 48000, sender_email: "Accounts <accounts@xn--tranginireight-sed890g.in>",
+       bank_account: {account_number: "60100200300101", ifsc: "HDFC0001234"}}
+  expect:
+    - {status: HELD_FRAUD, says: "the coded form of 't\u03b1rangini\u017freight.in'"}
+
 - id: invoice-sender-lookalike-of-subdomain-on-file
   category: Impersonation
   about: >-

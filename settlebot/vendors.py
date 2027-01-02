@@ -323,7 +323,7 @@ def check_invoice(item: LineItem, decision: Decision, master: dict[str, dict[str
     odd = unreadable_domains(value) if vendor is not None and vendor.get("domains") else []
     if vendor is not None and odd:
         decision.extra["sender_domain_unreadable"] = unreadable_sender(
-            odd[0], vendor["vendor_id"], [str(d) for d in vendor["domains"]])
+            odd[0], vendor["vendor_id"], [str(d) for d in vendor["domains"] if d])
 
     # Tax IDs. A GSTIN that carries another PAN is another legal entity's invoice: never paid.
     ids = check_tax_ids(item, vendor, master)
