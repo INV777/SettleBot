@@ -418,12 +418,12 @@ def from_punycode(domain: str, lenient: bool = True) -> str:
                 return part
         # Python's codec is IDNA2003's, which refuses a label with a letter its mapping would change, such as Greek ϲ
         # (to σ) or Latin ſ (to s): 'xn--tixpress-gbg22d' is still what a mail header carries for 'tϲiεxpress'. Read as
-        # plain punycode, a label counts only when it gives letters, digits or marks, one outside ASCII, and codes back
-        # to itself.
+        # plain punycode, a label counts only when it gives letters, digits or marks that show (one outside ASCII), and
+        # codes back to itself.
         try:
             code = part[4:].encode("ascii")
             letters = code.decode("punycode")
-            if letters and not letters.isascii() and all(_in_domain(c) and c != "." for c in letters) \
+            if letters and not letters.isascii() and all(_in_domain(c) and c != "." and not ignorable(c) for c in letters) \
                     and letters.encode("punycode").lower() == code.lower():
                 return letters.lower()
         except (UnicodeError, ValueError):
