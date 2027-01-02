@@ -285,13 +285,21 @@ def _scripts(chars: str) -> list[str]:
 
 # Dots that IDNA reads as dots in a domain: the ideographic and full-width full stops.
 _IDN_DOTS = str.maketrans({"\u3002": ".", "\uff0e": ".", "\uff61": "."})
+# What ends an address in a sender field: white space, and the brackets, quotes and separators put around or between
+# addresses; a slash too, as a web address's path starts with one.
+_ADDRESS_ENDS = frozenset("<>()[]{},;:\"'`/\\@")
+
+
+def _in_domain(ch: str) -> bool:
+    """A character a domain can hold: a letter, digit or mark of any alphabet, a hyphen or a dot."""
+    return ch in ".-" or unicodedata.category(ch)[0] in "LNM"
 
 
 def _domain_at(text: str) -> str | None:
     """The domain at the start of `text`: letters, digits and marks of any alphabet, hyphens and dots, ending in a
     label of 2 or more letters (any alphabet) or a punycode label (xn--…); None when there is none."""
     end = 0
-    while end < len(text) and (text[end] in ".-" or unicodedata.category(text[end])[0] in "LNM"):
+    while end < len(text) and _in_domain(text[end]):
         end += 1
     domain = text[:end].rstrip(".").lower()
     labels = domain.split(".")
@@ -313,6 +321,29 @@ def sender_domains(value: str | None) -> list[tuple[str, str]]:
     return list(dict.fromkeys([(d, d) for d in found] + [(from_punycode(d), d) for d in found]))
 
 
+def unreadable_domains(value: str | None) -> list[tuple[str, list[str]]]:
+    """Every address in a sender field with a character inside its domain that no domain can hold, as (the domain as
+    written, those characters): ('tc।еxpress.in', ['।']) for 'billing@tc।еxpress.in', a Devanagari danda. email_domain
+    and sender_domains stop reading at such a character, so that domain gave none and nothing was compared with the
+    vendor's; after the vendor's own domain ('tciexpress.in', a zero width space, '.evil.com') the rest was dropped, and
+    the domain read as the vendor's. A character after a whole domain ('billing@vrlgroup.in!') is not inside it."""
+    if not value:
+        return []
+    text = value.translate(_IDN_DOTS)
+    found: list[tuple[str, list[str]]] = []
+    for part in text.split("@")[1:] if "@" in text else [text.strip()]:
+        end = 0
+        while end < len(part) and not part[end].isspace() and part[end] not in _ADDRESS_ENDS:
+            end += 1
+        run = part[:end]
+        whole = _domain_at("".join(ch for ch in run if _in_domain(ch)))
+        if not whole or whole == _domain_at(run):
+            continue
+        last = max(i for i, ch in enumerate(run) if _in_domain(ch) and ch != ".")
+        found.append((run[:last + 1], list(dict.fromkeys(ch for ch in run[:last] if not _in_domain(ch)))))
+    return found
+
+
 def from_punycode(domain: str) -> str:
     """'xn--vrlgrup-ejg.in' -> 'vrlgrоup.in': each punycode label as the letters it stands for. A label that isn't
     valid punycode stays as written."""
@@ -322,14 +353,29 @@ def from_punycode(domain: str) -> str:
         try:
             return part.encode("ascii").decode("idna").lower()
         except UnicodeError:
-            return part
+            pass
+        # Python's codec is IDNA2003's, which refuses a label with a letter its mapping would change, such as Greek ϲ
+        # (to σ) or Latin ſ (to s): 'xn--tixpress-gbg22d' is still what a mail header carries for 'tϲiεxpress'. Read as
+        # plain punycode, a label counts only when it gives letters, digits or marks, one outside ASCII, and codes back
+        # to itself.
+        try:
+            code = part[4:].encode("ascii")
+            letters = code.decode("punycode")
+            if letters and not letters.isascii() and all(_in_domain(c) and c != "." for c in letters) \
+                    and letters.encode("punycode") == code:
+                return letters.lower()
+        except (UnicodeError, ValueError):
+            pass
+        return part
     return ".".join(label(p) for p in domain.split("."))
 
 
 def imitated_word(brand: str, descriptor_words: str, passage: str) -> tuple[str, str] | None:
     """A descriptor word that looks like the brand's first word and isn't it (SW1GGY for Swiggy), with that word; None when
     there is none, or when the source itself uses the descriptor's spelling. A word cut short, as banks do (MICROSOF),
-    and a plural are not imitations."""
+    and a plural are not imitations. The descriptor's words are also read as written: canonical() puts them in capitals
+    first, which turns a long ſ (looks like f) into S and splits a dotless ı with a dot above (looks like i) off its
+    word, so 'ſLIPKΑRT' and 'SWı̇GGY' passed."""
     ours, theirs, said = canonical(descriptor_words).split(), canonical(brand).split(), set(canonical(passage).split())
     if not theirs or theirs[0] in ours:
         return None
@@ -339,7 +385,20 @@ def imitated_word(brand: str, descriptor_words: str, passage: str) -> tuple[str,
             continue
         if looks_alike(w, b) or (len(b) >= 5 and _dl_edit(w.lower(), b.lower())[0] == 1):
             return w, b
+    for w in _written_words(descriptor_words):
+        up = w.upper()
+        if up in theirs or up in said or up.startswith(b) or b.startswith(up) or len(b) < 3:
+            continue
+        if looks_alike(w, b):
+            return w, b
     return None
+
+
+def _written_words(text: str) -> list[str]:
+    """The words as written, in NFC: letters, digits and marks of any alphabet ('ſLIPKΑRT', 'SWı̇GGY')."""
+    kept = "".join(ch if ch.isalnum() or unicodedata.category(ch).startswith("M") else " "
+                   for ch in unicodedata.normalize("NFC", text))
+    return kept.split()
 
 
 def core_name(name: str) -> str:
@@ -349,9 +408,7 @@ def core_name(name: str) -> str:
 
 def _written_core(name: str) -> str:
     """The name's words as written, run together, without legal forms: 'TCl Express Pvt. Ltd.' -> 'TClExpress'."""
-    kept = "".join(ch if ch.isalnum() or unicodedata.category(ch).startswith("M") else " "
-                   for ch in unicodedata.normalize("NFC", name))
-    return "".join(w for w in kept.split() if w.upper() not in _LEGAL_FORMS | {"PVT", "LTD"})
+    return "".join(w for w in _written_words(name) if w.upper() not in _LEGAL_FORMS | {"PVT", "LTD"})
 
 
 def _alike_name(changed: str) -> str:

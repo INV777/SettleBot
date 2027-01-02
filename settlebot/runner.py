@@ -361,6 +361,12 @@ class Runner:
                 d = Decision(status=Status.CANNOT_VERIFY, payee=d.payee, citations=d.citations, extra=d.extra,
                              missing=["The invoice has no invoice number, so there is no telling whether it was paid before."],
                              explanation="No invoice number. Held for a person.")
+            unreadable = d.extra.get("sender_domain_unreadable")   # vendors.check_invoice: never compared with the vendor's
+            if unreadable and d.status == Status.CANNOT_VERIFY:
+                d.missing.append(unreadable)
+            elif unreadable:
+                d = Decision(status=Status.CANNOT_VERIFY, payee=d.payee, citations=d.citations, extra=d.extra,
+                             missing=[unreadable], explanation="The sender's domain can't be read. Held for a person.")
             twin = None if d.status != Status.VERIFIED else self._same_invoice(item) or self._same_invoice_by_account(item)
             if twin:
                 d = same_invoice_hold(d, twin, item)

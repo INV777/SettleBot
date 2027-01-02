@@ -6,12 +6,21 @@ from __future__ import annotations
 
 import json
 import re
+import unicodedata
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
 from .entities import canonical
-from .lookalike import compare_domains, compare_names, core_name, email_domain, from_punycode, sender_domains
+from .lookalike import (
+    compare_domains,
+    compare_names,
+    core_name,
+    email_domain,
+    from_punycode,
+    sender_domains,
+    unreadable_domains,
+)
 from .models import Decision, LineItem, Status
 from .pii_guard import mask_account
 from .registry_ids import compact, gstin_problem, mask_pan, pan_of_gstin, pan_problem, state_of_gstin
@@ -51,6 +60,32 @@ def _hold_fraud(decision: Decision, explanation: str, **extra) -> Decision:
     decision.extra.update(extra)
     decision.explanation = explanation
     return decision
+
+
+def unreadable_sender(found: tuple[str, list[str]], vendor_id: str, domains: list[str]) -> str:
+    """What's missing for an invoice whose sender's domain holds a character no domain can hold, as the runner shows it:
+    the domain as written, each character that doesn't show (a zero width space, a control or direction character)
+    written as its code point, so the reason never carries one, and what the characters are."""
+    domain, chars = found
+    shown = "".join(f"<U+{ord(c):04X}>" if _unseen(c) else c for c in domain)
+    said = [_character(c) for c in chars[:3]] + ([f"{len(chars) - 3} more"] if len(chars) > 3 else [])
+    held = said[0] if len(said) == 1 else ", ".join(said[:-1]) + " and " + said[-1]
+    kept = " and ".join(f"'{d}'" for d in domains)
+    return (f"The sender's domain '{shown}' holds {held}, which no domain can hold, so it was not compared with "
+            f"{vendor_id}'s domain{'s' if len(domains) > 1 else ''} on file {kept}. Check who sent this invoice through a "
+            "contact on file before paying.")
+
+
+def _unseen(ch: str) -> bool:
+    """A character that doesn't show as itself: a format, control, private-use or unassigned one, or a separator."""
+    return unicodedata.category(ch)[0] in "CZ"
+
+
+def _character(ch: str) -> str:
+    """"'।' (U+0964, Devanagari danda)", or for one that doesn't show, "U+200B (zero width space)"."""
+    name = unicodedata.name(ch, "").lower() or {"Cc": "a control character", "Co": "a private-use character",
+                                                "Cn": "an unassigned character"}.get(unicodedata.category(ch), "no name")
+    return f"U+{ord(ch):04X} ({name})" if _unseen(ch) else f"'{ch}' (U+{ord(ch):04X}, {name.capitalize()})"
 
 
 def lookalike_vendor(name: str | None, master: dict[str, dict[str, Any]], exclude: str | None = None):
@@ -282,6 +317,13 @@ def check_invoice(item: LineItem, decision: Decision, master: dict[str, dict[str
                         lookalike_domain=sender, domain_on_file=k, lookalike_reason=why)
             if n == 0:
                 decision.extra["sender_domain_not_on_file"] = sender
+    # A character no domain can hold, inside the sender's domain ('tc।еxpress.in'): nothing above could read that domain
+    # whole, so it was never compared with the vendor's. The runner holds such an invoice for a person, last, so this
+    # never replaces a stronger hold (settlebot/runner.py, step_bank_check).
+    odd = unreadable_domains(value) if vendor is not None and vendor.get("domains") else []
+    if vendor is not None and odd:
+        decision.extra["sender_domain_unreadable"] = unreadable_sender(
+            odd[0], vendor["vendor_id"], [str(d) for d in vendor["domains"]])
 
     # Tax IDs. A GSTIN that carries another PAN is another legal entity's invoice: never paid.
     ids = check_tax_ids(item, vendor, master)
