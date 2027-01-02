@@ -276,6 +276,46 @@ def test_a_lookalike_sender_domain_in_cyrillic_or_punycode_is_blocked(tmp_path, 
         [("PAY", 5), ("PAY", 6)]                                     # no payment action for a held line
 
 
+def test_a_character_no_domain_can_hold_in_the_sender_domain_holds_the_invoice(tmp_path, cfg):
+    """Regression: a Devanagari danda (Unicode lists it as looking like l) or a zero width space inside the sender's
+    domain stopped it being read, so nothing was compared with the vendor's domain on file and the invoice was VERIFIED
+    and payable: behind a display name, beside a second look-alike letter, or after the vendor's own domain, where it
+    hid the rest ('vrlgroup.in', a zero width space, '.evil.com' read as the vendor's). Such an invoice goes to a
+    person, and a stronger hold still comes first."""
+    real = json.loads(INVOICES.read_text(encoding="utf-8"))[0]                  # V001, vrlgroup.in on file
+    senders = ["billing@vr\u0964gr\u043eup.in", "VRL Billing <billing@vr\u0964group.in>",
+               "VRL Billing <billing@vrlgroup.in\u200bfo>", "billing@vrlgroup.in\u200b.evil.com",
+               "billing@vrlgroup.in\u2024evil.com", '"accounts@vrlgroup.in" <billing@vr|group.in>',
+               "accounts@vrlgroup.in!", "billing@vr\u0964group.in", "billing@vr\u0964gr\u043eup.in, billing@vrlgr0up.in"]
+    batch: list[dict] = [dict(real, invoice_no=f"UN-{n}", sender_email=s) for n, s in enumerate(senders, 1)]
+    batch.append(dict(real, invoice_no="UN-10", sender_email=senders[0],                 # changed bank details too
+                      bank_account={"account_number": "11112222333344", "ifsc": "HDFC0000123"}))
+    batch.append(dict(real, invoice_no="", sender_email=senders[0]))                      # no invoice number too
+    store = run_fake(tmp_path, cfg, run_id="un", input_path=_batch(tmp_path, batch))
+    lines = {r["line"]: r for r in build_report(store, "un")["lines"]}
+    shown = {1: "vr\u0964gr\u043eup.in' holds '\u0964' (U+0964, Devanagari danda)",
+             2: "vr\u0964group.in' holds '\u0964' (U+0964, Devanagari danda)",
+             3: "vrlgroup.in<U+200B>fo' holds U+200B (zero width space)",
+             4: "vrlgroup.in<U+200B>.evil.com' holds U+200B (zero width space)",
+             5: "vrlgroup.in\u2024evil.com' holds '\u2024' (U+2024, One dot leader)",
+             6: "vr|group.in' holds '|' (U+007C, Vertical line)"}
+    for n, says in shown.items():
+        assert lines[n]["status"] == "CANNOT_VERIFY", senders[n - 1]
+        assert lines[n]["missing"] == [f"The sender's domain '{says}, which no domain can hold, so it was not compared "
+                                       "with V001's domain on file 'vrlgroup.in'. Check who sent this invoice through a "
+                                       "contact on file before paying."], lines[n]["missing"]
+        assert lines[n]["explanation"] == "The sender's domain can't be read. Held for a person."
+    assert lines[7]["status"] == "VERIFIED"                          # a character after the whole domain: the vendor's
+    assert [lines[n]["status"] for n in (8, 9, 10)] == ["HELD_FRAUD"] * 3   # stronger holds come first, as before
+    assert "imitates V001's domain on file 'vrlgroup.in' ('l' changed to Devanagari '\u0964')" in lines[8]["explanation"]
+    assert "sent from 'vrlgr0up.in', which imitates" in lines[9]["explanation"]
+    assert "Bank details on this invoice" in lines[10]["explanation"]
+    assert lines[11]["status"] == "CANNOT_VERIFY" and len(lines[11]["missing"]) == 2
+    assert "no invoice number" in lines[11]["missing"][0] and "which no domain can hold" in lines[11]["missing"][1]
+    from settlebot import approvals
+    assert [(a["action"], a["item"]["line_no"]) for a in approvals.pending_actions(store, cfg, "un")] == [("PAY", 7)]
+
+
 def test_a_lookalike_in_greek_armenian_or_look_alike_latin_letters_is_blocked(tmp_path, cfg):
     """Regression: only Cyrillic letters were read as the Latin letters they look like. A sender address with two Greek
     letters (billing@vrlgrουp.in), two Armenian ones, a Latin script ɡ beside a Greek ο, or their punycode, and a vendor
@@ -545,6 +585,58 @@ def test_sender_domains_on_file_in_another_alphabet(cfg):
     assert status([hindi], f"Billing <billing@{hindi}>") == "VERIFIED"
     assert status(["vrlgr\u043eup.in"], "billing@vrlgroup.in") == "HELD_FRAUD"      # Latin o: not the one on file
     assert status(None, None) == status(["vrlgroup.in", None], None) == "VERIFIED"
+
+
+def test_a_domain_on_file_is_read_as_before_and_a_reason_shows_no_invisible_character(cfg):
+    """Regression (found in review): reading a domain on file as plain punycode too made a sender in its letters the
+    vendor's own, so invoices held before were VERIFIED. Domains on file are read as before; only a sender's domain is
+    read as plain punycode. A reason writes each character that shows nothing as its code point."""
+    from settlebot.models import Decision, LineItem, Status
+    from settlebot.vendors import check_invoice
+    bank = {"account_number": "60100200300101", "ifsc": "HDFC0001234"}
+
+    def check(domains, sender):
+        master = {"V1": {"vendor_id": "V1", "legal_name": "VRL Logistics Limited", "domains": domains, "bank_account": bank}}
+        raw = {"kind": "invoice", "invoice_no": "X-1", "vendor_id": "V1", "amount_inr": 100, "bank_account": bank,
+               "sender_email": sender}
+        item = LineItem(line_no=1, kind="invoice", date="2026-10-17", raw=raw, description="VRL Logistics Limited",
+                        amount_inr=100, vendor_id="V1", invoice_no="X-1", bank_account=bank)
+        return check_invoice(item, Decision(status=Status.VERIFIED, payee="VRL Logistics Limited"), master)
+
+    for domains, sender in ((["strasse.de", "xn--strae-oqa.de"], "Billing <billing@stra\u00dfe.de>"),
+                            (["strasse.de", "xn--strae-oqa.de"], "a@strasse.de, billing@stra\u00dfe.de"),
+                            (["tciexpress.in", "xn--tixpress-gbg22d.in"], "TCI <billing@t\u03f2i\u03b5xpress.in>")):
+        assert check(domains, sender).status == Status.HELD_FRAUD, (domains, sender)          # as on main
+    assert check(["xn--strae-oqa.de"], "billing@strasse.de").status == Status.VERIFIED          # as on main
+    assert check(["tciexpress.in"], "billing@xn--tixpress-gbg22d.in").status == Status.HELD_FRAUD   # the sender's is read
+    d = check(["vrlgroup.in"], "Billing <billing@vrl\u034fgr\ufe0f0up\u200b.in>")
+    reason = d.extra["sender_domain_unreadable"]
+    assert "'vrl<U+034F>gr<U+FE0F>0up<U+200B>.in' holds U+034F (combining grapheme joiner), U+FE0F (variation " \
+           "selector-16) and U+200B (zero width space)" in reason, reason
+    assert all(c.isprintable() for c in reason) and not any(ord(c) in (0x34F, 0xFE0F, 0x200B) for c in reason)
+    # The vendor's own domain: on file as written, in punycode, or read without what shows nothing (a soft hyphen
+    # from a PDF, a dot leader for the dot), or a subdomain of it.
+    hindi = "\u0915\u094d\u200c\u0937.\u092d\u093e\u0930\u0924"                  # a joiner after a virama
+    for domains, sender in (([hindi], f"Billing <billing@{hindi}>"), (["xn--11b2ezcs70k.xn--h2brj9c"], f"B <b@{hindi}>"),
+                            (["vrlgroup.in"], "V <b@vrlgr\u200boup.in>"), (["vrlgroup.in"], "V <b@vrlgro\u00adup.in>"),
+                            (["vrlgroup.in"], "V <b@vrlgroup\u2024in>"), (["vrlgroup.in"], "V <b@mail.vrlgroup.in\u200b.\u3164>"),
+                            (["vrlgroup.in"], "V <b@mail.vrlgroup\u200b.in>")):
+        d = check(domains, sender)
+        assert d.status == Status.VERIFIED and "sender_domain_unreadable" not in d.extra, (domains, sender)
+    # Found in review: junk before '.vrlgroup.in' read as a subdomain of the vendor's, and hid the danda case again.
+    for sender in ("TCI <billing@tc\u0964\u0435xpress.in\u2022.vrlgroup.in>", "TCI <billing@vrlgroup.in\u200bfo|.vrlgroup.in>",
+                   "TCI <billing@vrlgroup.in\u200b.evil.com!.vrlgroup.in>", "billing@mail_srv.vrlgroup.in"):
+        assert "sender_domain_unreadable" in check(["vrlgroup.in"], sender).extra, sender
+    taranginī = "\u0924\u0930\u0902\u0917\u093f\u0928\u0940.\u092d\u093e\u0930\u0924"
+    assert "sender_domain_unreadable" in check([taranginī], "B <b@\u0924\u0930\u0902\u0917\u093f\u094d\u200c"
+                                                             "\u0928\u0940.\u092d\u093e\u0930\u0924>").extra
+    # Found in review: the vendor's own punycode domain, with another on file, read leniently, was held as fraud.
+    for domains, sender in ((["xn--strae-oqa.in", "strasse.in"], "billing@xn--strae-oqa.in"),
+                            (["tciexpress.in", "xn--tixpress-gbg22d.in"], "TCI <billing@xn--tixpress-gbg22d.in>")):
+        assert check(domains, sender).status == Status.VERIFIED, (domains, sender)
+    # Found in review: a Hangul filler after a dot read as a label, and building the reason crashed.
+    for sender in ("billing@evil.com\u2024\u3164", "VRL <billing@mail.evil.com\u200b.\u3164>", "x@tcs.com\ufe52\uffa0"):
+        check(["vrlgroup.in"], sender)
 
 
 def test_a_lookalike_of_a_domain_on_file_with_a_subdomain_is_held(cfg):

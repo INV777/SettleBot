@@ -62,6 +62,20 @@ def test_a_lookalike_of_the_brand_is_held(tmp_path, descriptor, brand, snippet, 
     assert status == "VERIFIED" or "but is not the same name" in line["missing"][0]
 
 
+@pytest.mark.parametrize("descriptor, brand, snippet", [
+    ("SW\u0131\u0307GGY", "Swiggy", "Swiggy Limited is the listed food company."),          # ı with a dot above: i
+    ("UPI/\u017fLIPK\u0391RT", "Flipkart", "Flipkart Internet Private Limited sells online.")])   # ſ looks like f
+def test_a_lookalike_the_capitals_hide_is_held(tmp_path, descriptor, brand, snippet):
+    """Regression: a descriptor is put in capitals before the look-alike check, where a long ſ (looks like f) becomes
+    S and a dotless ı with a dot above (looks like i) becomes İ, so 'ſLIPKΑRT' and 'SWı̇GGY' were posted to the brand's
+    company. The check also reads the descriptor as written."""
+    from settlebot.normalize import normalize_descriptor
+    merchant = normalize_descriptor(descriptor, load_config(ROOT / "config.yaml"))["merchant"]
+    line = check(tmp_path, descriptor, [snippet], brand=brand, key=merchant)
+    assert line["status"] == "CANNOT_VERIFY", line["missing"]
+    assert "which looks like" in line["missing"][0] and "but is not the same name" in line["missing"][0], line["missing"]
+
+
 def test_an_invoice_is_checked_against_the_vendor_master_instead(tmp_path):
     """Its payee must be the vendor's legal name on file, and a doubt never hides a changed bank account."""
     vendor = {"vendor_id": "V1", "legal_name": "Swiggy is Food Private Limited", "domains": [],

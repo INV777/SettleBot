@@ -364,6 +364,14 @@ class Runner:
             twin = None if d.status != Status.VERIFIED else self._same_invoice(item) or self._same_invoice_by_account(item)
             if twin:
                 d = same_invoice_hold(d, twin, item)
+            # vendors.check_invoice: a sender's domain never compared with the vendor's. Last, so a duplicate keeps its
+            # hold and the line it repeats.
+            unreadable = d.extra.get("sender_domain_unreadable")
+            if unreadable and d.status == Status.CANNOT_VERIFY:
+                d.missing.append(unreadable)
+            elif unreadable and d.status == Status.VERIFIED:
+                d = Decision(status=Status.CANNOT_VERIFY, payee=d.payee, citations=d.citations, extra=d.extra,
+                             missing=[unreadable], explanation="The sender's domain can't be read. Held for a person.")
         # Bank lines only: a verified invoice's payee has just been matched to the vendor master's legal name.
         doubt = d.extra.get("payee_doubt")
         if doubt and d.status == Status.VERIFIED and item.kind != "invoice":
@@ -605,7 +613,7 @@ class RulesDecider:
         hits = next(iter(groups.values()))
         h = hits[0]
         cites = [citation_for(x) for x in hits[:2]]
-        doubt = payee_doubt(hits, norm["merchant"])
+        doubt = payee_doubt(hits, norm["merchant"], item.description)
         extra = {"payee_doubt": doubt} if doubt else {}   # step_bank_check holds a bank line for it
         acct = None
         hint = item.raw.get("account_code")
